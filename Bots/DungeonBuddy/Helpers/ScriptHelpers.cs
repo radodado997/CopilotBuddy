@@ -2166,16 +2166,22 @@ namespace Bots.DungeonBuddy.Helpers
         /// </summary>
         public static Composite CreateTankFaceAwayGroupUnit(int maxDistance)
         {
-            return CreateTankFaceAwayGroupUnit(StyxWoW.Me.CurrentTarget, maxDistance);
+            return CreateTankFaceAwayGroupUnit(() => StyxWoW.Me?.CurrentTarget, maxDistance);
         }
 
-        public static Composite CreateTankFaceAwayGroupUnit(WoWUnit unit, int maxDistance)
+        public static Composite CreateTankFaceAwayGroupUnit(WoWUnit? unit, int maxDistance)
+        {
+            return CreateTankFaceAwayGroupUnit(() => unit, maxDistance);
+        }
+
+        internal static Composite CreateTankFaceAwayGroupUnit(Func<WoWUnit?> unitSelector, int maxDistance)
         {
             int maxDistanceSqr = maxDistance * maxDistance;
 
             return new Action(ctx =>
             {
-                if (unit == null || !StyxWoW.Me.IsTank() || !StyxWoW.Me.IsActuallyInCombat || unit.IsFriendly)
+                WoWUnit? unit = unitSelector();
+                if (unit == null || StyxWoW.Me == null || !StyxWoW.Me.IsTank() || !StyxWoW.Me.IsActuallyInCombat || unit.IsFriendly)
                     return RunStatus.Failure;
 
                 WoWPoint unitLocation = unit.Location;

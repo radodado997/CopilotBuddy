@@ -1245,6 +1245,27 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.True(found.HasValue);
             Assert.Equal(149431U, found.Value.Entry);
 
+            var behindDoorWithinTolerance = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                999999U,
+                "behind_door",
+                new WoWPoint(-522.2f, -84.96f, -90.83f));
+
+            var preferredAhead = SquadDungeonService.FindBlockingClosedDoor(
+                playerPos,
+                step,
+                ogomLoc,
+                blockedPath,
+                new[] { behindDoorWithinTolerance, forcefield });
+            Assert.True(preferredAhead.HasValue);
+            Assert.Equal(149431U, preferredAhead.Value.Entry);
+
+            Assert.Null(SquadDungeonService.FindBlockingClosedDoor(
+                playerPos,
+                step,
+                ogomLoc,
+                blockedPath,
+                new[] { behindDoorWithinTolerance }));
+
             var distantPlayer = new WoWPoint(-560.0f, -60.0f, -90.8f);
             Assert.Null(SquadDungeonService.FindBlockingClosedDoor(
                 distantPlayer,
@@ -1264,6 +1285,136 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(
                 1_000_000L + SquadDungeonService.DoorBlockedStepBlacklistCooldownMs,
                 observed.Values.First().UntilUtcMs);
+        }
+
+        [Fact]
+        public void PrimaryBossRoute_SkipsRoutesCrossingObservedDoorsAndAllowsLaterAlternatives()
+        {
+            var playerPos = new WoWPoint(-520.82f, -84.96f, -90.83f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                149431U,
+                "forcefield",
+                new WoWPoint(-518.0f, -85.5f, -90.8f));
+            var crumbInsideLair = new WoWPoint(-460.0f, -88.0f, -90.8f);
+            var bossInsideLair = new WoWPoint(-425.69f, -93.52f, -88.22f);
+            var safeCrumbOutside = new WoWPoint(-467.0f, 95.0f, -90.8f);
+
+            int idx = 0;
+            WoWPoint blockedPrimary = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                playerPos,
+                new[] { crumbInsideLair },
+                bossInsideLair,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                new[] { door },
+                ref idx,
+                _ => false,
+                _ => true,
+                out bool currentBossBlocked,
+                out bool routeComplete,
+                (from, to) => new[] { from, new WoWPoint(-510.0f, -85.2f, -90.8f), to });
+
+            Assert.Equal(WoWPoint.Zero, blockedPrimary);
+            Assert.True(currentBossBlocked);
+            Assert.False(routeComplete);
+
+            int bossOnlyIdx = 0;
+            WoWPoint blockedBossTarget = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                playerPos,
+                Array.Empty<WoWPoint>(),
+                bossInsideLair,
+                eligibleLiveBossLocation: bossInsideLair,
+                livePathDist: 95f,
+                rawLiveBossLocation: bossInsideLair,
+                new[] { door },
+                ref bossOnlyIdx,
+                _ => false,
+                _ => true,
+                out bool bossTargetBlocked,
+                out _,
+                (from, to) => new[] { from, new WoWPoint(-510.0f, -85.2f, -90.8f), to });
+
+            Assert.Equal(WoWPoint.Zero, blockedBossTarget);
+            Assert.True(bossTargetBlocked);
+
+            int safeIdx = 0;
+            WoWPoint unchangedPrimary = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                playerPos,
+                new[] { safeCrumbOutside },
+                bossInsideLair,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                new[] { door },
+                ref safeIdx,
+                _ => false,
+                _ => true,
+                out bool safeBlocked,
+                out _,
+                (from, to) => new[] { from, new WoWPoint(-556.0f, -65.0f, -90.8f), to });
+
+            Assert.Equal(safeCrumbOutside, unchangedPrimary);
+            Assert.False(safeBlocked);
+        }
+
+        [Fact]
+        public void AlternativeBossEligibility_RespectsFactionAndAllowsBlockedFallbackOrder()
+        {
+            var bothBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss
+            {
+                Entry = 5720U,
+                KillOrder = 9,
+                Faction = global::Bots.DungeonBuddy.Enums.BossAvailableToFaction.Both
+            };
+            var hordeOnlyBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss
+            {
+                Entry = 9001U,
+                KillOrder = 10,
+                Faction = global::Bots.DungeonBuddy.Enums.BossAvailableToFaction.Horde
+            };
+            var allianceOnlyBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss
+            {
+                Entry = 9002U,
+                KillOrder = 11,
+                Faction = global::Bots.DungeonBuddy.Enums.BossAvailableToFaction.Alliance
+            };
+
+            Assert.False(SquadDungeonService.IsAlternativeBossEligible(bothBoss, 7, currentBossBlocked: false, killOptionalBosses: false, isHorde: true));
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(bothBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: true));
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(bothBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: false));
+
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(hordeOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: true));
+            Assert.False(SquadDungeonService.IsAlternativeBossEligible(hordeOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: false));
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(hordeOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: null));
+
+            Assert.False(SquadDungeonService.IsAlternativeBossEligible(allianceOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: true));
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(allianceOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: false));
+        }
+
+        [Fact]
+        public void CreateTankFaceAwayGroupUnit_ResolvesSelectorPerTickWithoutThrowingAtBuildTime()
+        {
+            var intOverloadComposite = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.CreateTankFaceAwayGroupUnit(10);
+            intOverloadComposite.Start(null!);
+            Assert.Equal(TreeSharp.RunStatus.Failure, intOverloadComposite.Tick(null!));
+
+            int evaluations = 0;
+            var dynamicComposite = new TreeSharp.PrioritySelector(
+                global::Bots.DungeonBuddy.Helpers.ScriptHelpers.CreateTankFaceAwayGroupUnit(
+                    () =>
+                    {
+                        evaluations++;
+                        return null;
+                    },
+                    10));
+            dynamicComposite.Start(null!);
+            Assert.Equal(TreeSharp.RunStatus.Failure, dynamicComposite.Tick(null!));
+            dynamicComposite.Stop(null!);
+            dynamicComposite.Start(null!);
+            Assert.Equal(TreeSharp.RunStatus.Failure, dynamicComposite.Tick(null!));
+            dynamicComposite.Stop(null!);
+            Assert.Equal(2, evaluations);
         }
 
         [Fact]

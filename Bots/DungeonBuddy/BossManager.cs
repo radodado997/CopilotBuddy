@@ -97,16 +97,19 @@ namespace Bots.DungeonBuddy
                 .FirstOrDefault();
         }
 
-        internal static bool IsBossAvailableToFaction(Boss boss, bool? isHorde)
+        internal static bool IsBossAvailableToFaction(BossAvailableToFaction faction, bool? isHorde)
         {
-            if (boss.Faction == BossAvailableToFaction.Both || !isHorde.HasValue)
+            if (faction == BossAvailableToFaction.Both || !isHorde.HasValue)
                 return true;
             return isHorde.Value
-                ? boss.Faction == BossAvailableToFaction.Horde
-                : boss.Faction == BossAvailableToFaction.Alliance;
+                ? faction == BossAvailableToFaction.Horde
+                : faction == BossAvailableToFaction.Alliance;
         }
 
-        private static bool? TryGetLocalIsHorde()
+        internal static bool IsBossAvailableToFaction(Boss boss, bool? isHorde) =>
+            IsBossAvailableToFaction(boss.Faction, isHorde);
+
+        internal static bool? TryGetLocalIsHorde()
         {
             try
             {

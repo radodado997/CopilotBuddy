@@ -1859,6 +1859,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return currentBossBlocked;
         }
 
+        internal static bool IsAlternativeBossEligible(
+            global::Bots.DungeonBuddy.Profiles.Handlers.Boss candidate,
+            int? currentKillOrder,
+            bool currentBossBlocked,
+            bool killOptionalBosses,
+            bool? isHorde)
+        {
+            if (!BossManager.IsBossAvailableToFaction(candidate.Faction, isHorde))
+                return false;
+            if (candidate.Optional && !killOptionalBosses)
+                return false;
+            return ShouldConsiderAlternativeBoss(candidate.KillOrder, currentKillOrder, currentBossBlocked);
+        }
+
         internal static bool IsPointNearCorridorSegment(
             WoWPoint point,
             WoWPoint from,
@@ -1923,17 +1937,127 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 float playerDist = from.Distance(door.Location);
                 if (playerDist > maxPlayerDistance)
                     continue;
-                if (playerDist <= corridorTolerance)
-                    return door;
-                if (step != WoWPoint.Zero && IsPointNearCorridorSegment(door.Location, from, step, corridorTolerance))
-                    return door;
-                if (objective != WoWPoint.Zero && IsPointNearCorridorSegment(door.Location, from, objective, corridorTolerance))
-                    return door;
-                if (DoesPathCrossPoint(from, pathPoints, objective != WoWPoint.Zero ? objective : step, door.Location, corridorTolerance))
+                bool routeCrossesDoor =
+                    (step != WoWPoint.Zero && IsPointNearCorridorSegment(door.Location, from, step, corridorTolerance)) ||
+                    (objective != WoWPoint.Zero && IsPointNearCorridorSegment(door.Location, from, objective, corridorTolerance)) ||
+                    DoesPathCrossPoint(from, pathPoints, objective != WoWPoint.Zero ? objective : step, door.Location, corridorTolerance);
+                if (routeCrossesDoor)
                     return door;
             }
 
             return null;
+        }
+
+        internal static bool IsPrimaryTargetBlockedByObservedDoors(
+            WoWPoint from,
+            WoWPoint target,
+            IReadOnlyList<ClosedDoorObstacleCandidate>? closedDoors,
+            Func<WoWPoint, WoWPoint, IReadOnlyList<WoWPoint>?>? generatePath = null)
+        {
+            if (closedDoors == null || closedDoors.Count == 0 || from == WoWPoint.Zero || target == WoWPoint.Zero)
+                return false;
+
+            IReadOnlyList<WoWPoint>? path = (generatePath ?? ((start, end) => Navigator.GeneratePath(start, end)))(from, target);
+            return DoesPathCrossAnyClosedDoor(from, path, target, closedDoors);
+        }
+
+        internal static WoWPoint SelectPrimaryBossNavigationTarget(
+            WoWPoint meLocation,
+            IReadOnlyList<WoWPoint> bossPath,
+            WoWPoint bossProfileLocation,
+            WoWPoint? eligibleLiveBossLocation,
+            float? livePathDist,
+            WoWPoint? rawLiveBossLocation,
+            IReadOnlyList<ClosedDoorObstacleCandidate>? activeClosedDoors,
+            ref int breadcrumbIndex,
+            Func<WoWPoint, bool> isPointBlacklisted,
+            Func<WoWPoint, bool> isReachableCandidate,
+            out bool currentBossBlocked,
+            out bool breadcrumbRouteComplete,
+            Func<WoWPoint, WoWPoint, IReadOnlyList<WoWPoint>?>? generatePath = null)
+        {
+            int committedIndex = breadcrumbIndex;
+            int scanIndex = committedIndex;
+            bool anyCrumbBlacklisted = false;
+            bool primaryRouteCrossedDoor = false;
+
+            while (scanIndex < bossPath.Count)
+            {
+                int probeIdx = scanIndex;
+                WoWPoint crumb = AdvanceBossBreadcrumb(
+                    meLocation,
+                    bossPath,
+                    WoWPoint.Zero,
+                    eligibleLiveBossLocation,
+                    livePathDist,
+                    ref probeIdx);
+                if (crumb == WoWPoint.Zero)
+                {
+                    if (!eligibleLiveBossLocation.HasValue && scanIndex == committedIndex)
+                        committedIndex = probeIdx;
+                    break;
+                }
+                if (scanIndex == committedIndex)
+                    committedIndex = probeIdx;
+                if (eligibleLiveBossLocation.HasValue && crumb == eligibleLiveBossLocation.Value)
+                {
+                    if (!IsPrimaryTargetBlockedByObservedDoors(meLocation, crumb, activeClosedDoors, generatePath))
+                    {
+                        breadcrumbIndex = committedIndex;
+                        currentBossBlocked = false;
+                        breadcrumbRouteComplete = bossPath.Count == 0 || breadcrumbIndex >= bossPath.Count;
+                        return crumb;
+                    }
+                    primaryRouteCrossedDoor = true;
+                    break;
+                }
+                if (!isPointBlacklisted(crumb))
+                {
+                    if (!IsPrimaryTargetBlockedByObservedDoors(meLocation, crumb, activeClosedDoors, generatePath))
+                    {
+                        breadcrumbIndex = committedIndex;
+                        currentBossBlocked = false;
+                        breadcrumbRouteComplete = bossPath.Count == 0 || breadcrumbIndex >= bossPath.Count;
+                        return crumb;
+                    }
+                    primaryRouteCrossedDoor = true;
+                }
+                else
+                {
+                    anyCrumbBlacklisted = true;
+                }
+                scanIndex = probeIdx + 1;
+            }
+
+            breadcrumbIndex = committedIndex;
+            breadcrumbRouteComplete = bossPath.Count == 0 || breadcrumbIndex >= bossPath.Count;
+            int bossIdx = committedIndex;
+            WoWPoint bossTarget = AdvanceBossBreadcrumb(
+                meLocation,
+                Array.Empty<WoWPoint>(),
+                bossProfileLocation,
+                eligibleLiveBossLocation,
+                livePathDist,
+                ref bossIdx);
+            if (bossTarget != WoWPoint.Zero &&
+                ((eligibleLiveBossLocation.HasValue && livePathDist.HasValue && bossTarget == eligibleLiveBossLocation.Value) ||
+                 isReachableCandidate(bossTarget)))
+            {
+                if (!IsPrimaryTargetBlockedByObservedDoors(meLocation, bossTarget, activeClosedDoors, generatePath))
+                {
+                    currentBossBlocked = false;
+                    return bossTarget;
+                }
+                primaryRouteCrossedDoor = true;
+            }
+
+            currentBossBlocked =
+                anyCrumbBlacklisted ||
+                primaryRouteCrossedDoor ||
+                isPointBlacklisted(bossProfileLocation) ||
+                (rawLiveBossLocation.HasValue && isPointBlacklisted(rawLiveBossLocation.Value));
+
+            return WoWPoint.Zero;
         }
 
         internal static bool DoesPathCrossAnyClosedDoor(
@@ -2330,6 +2454,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                     WoWUnit? liveCurrentBoss = ObjectManager.GetObjectsOfType<WoWUnit>()
                         .FirstOrDefault(u => u != null && u.IsValid && u.IsAlive && u.Entry == profileBoss.Entry);
+                    WoWPoint? rawLiveBossLocation = liveCurrentBoss?.Location;
                     WoWPoint? eligibleLiveBossLocation = liveCurrentBoss != null &&
                         !IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, liveCurrentBoss.Location, nowUtcMs)
                         ? liveCurrentBoss.Location
@@ -2338,61 +2463,21 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         ? Navigator.PathDistance(me.Location, eligibleLiveBossLocation.Value, 100f)
                         : null;
 
-                    int committedIndex = _breadcrumbIndex;
-                    int scanIndex = committedIndex;
-                    bool anyCrumbBlacklisted = false;
-                    while (scanIndex < profileBoss.Path.Count)
-                    {
-                        int probeIdx = scanIndex;
-                        WoWPoint crumb = AdvanceBossBreadcrumb(
-                            me.Location,
-                            profileBoss.Path,
-                            WoWPoint.Zero,
-                            eligibleLiveBossLocation,
-                            livePathDist,
-                            ref probeIdx);
-                        if (crumb == WoWPoint.Zero)
-                        {
-                            if (!eligibleLiveBossLocation.HasValue && scanIndex == committedIndex)
-                                committedIndex = probeIdx;
-                            break;
-                        }
-                        if (scanIndex == committedIndex)
-                            committedIndex = probeIdx;
-                        if (eligibleLiveBossLocation.HasValue && crumb == eligibleLiveBossLocation.Value)
-                        {
-                            _breadcrumbIndex = committedIndex;
-                            return crumb;
-                        }
-                        if (!IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, crumb, nowUtcMs))
-                        {
-                            _breadcrumbIndex = committedIndex;
-                            return crumb;
-                        }
-                        anyCrumbBlacklisted = true;
-                        scanIndex = probeIdx + 1;
-                    }
-
-                    _breadcrumbIndex = committedIndex;
-                    bool breadcrumbRouteComplete = profileBoss.Path.Count == 0 ||
-                        _breadcrumbIndex >= profileBoss.Path.Count;
-                    int bossIdx = committedIndex;
-                    WoWPoint bossTarget = AdvanceBossBreadcrumb(
+                    WoWPoint primaryTarget = SelectPrimaryBossNavigationTarget(
                         me.Location,
-                        Array.Empty<WoWPoint>(),
+                        profileBoss.Path,
                         profileBoss.Location,
                         eligibleLiveBossLocation,
                         livePathDist,
-                        ref bossIdx);
-                    if (bossTarget != WoWPoint.Zero &&
-                        ((eligibleLiveBossLocation.HasValue && livePathDist.HasValue && bossTarget == eligibleLiveBossLocation.Value) ||
-                         IsReachableDungeonCandidate(me.MapId, me.Location, bossTarget, nowUtcMs)))
-                        return bossTarget;
-
-                    currentBossBlocked =
-                        anyCrumbBlacklisted ||
-                        IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, profileBoss.Location, nowUtcMs) ||
-                        (liveCurrentBoss != null && IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, liveCurrentBoss.Location, nowUtcMs));
+                        rawLiveBossLocation,
+                        activeClosedDoors,
+                        ref _breadcrumbIndex,
+                        pt => IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, pt, nowUtcMs),
+                        pt => IsReachableDungeonCandidate(me.MapId, me.Location, pt, nowUtcMs),
+                        out currentBossBlocked,
+                        out bool breadcrumbRouteComplete);
+                    if (primaryTarget != WoWPoint.Zero)
+                        return primaryTarget;
 
                     if (liveCurrentBoss == null &&
                         breadcrumbRouteComplete &&
@@ -2403,11 +2488,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
                 }
 
+                bool? isHorde = BossManager.TryGetLocalIsHorde();
+                bool killOptionalBosses = BossManager.KillOptionalBossesEnabled;
+
                 var fallbackBoss = ObjectManager.GetObjectsOfType<WoWUnit>()
                     .Where(u => u != null && u.IsValid && u.IsAlive &&
                                 profile.BossEncounters.Any(b => b.Entry == u.Entry &&
-                                    (!b.Optional || BossManager.KillOptionalBossesEnabled) &&
-                                    ShouldConsiderAlternativeBoss(b.KillOrder, profileBoss?.KillOrder, currentBossBlocked)))
+                                    IsAlternativeBossEligible(b, profileBoss?.KillOrder, currentBossBlocked, killOptionalBosses, isHorde)))
                     .Where(u => !IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, u.Location, nowUtcMs))
                     .Where(u => Navigator.PathDistance(me.Location, u.Location, BossFallbackApproachDistance) is float pd &&
                                 pd < BossFallbackApproachDistance)
@@ -2425,11 +2512,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     .ThenBy(b => b.KillOrder);
                 foreach (var altBoss in orderedAltBosses)
                 {
-                    if (profileBoss != null &&
-                        (altBoss.Entry == profileBoss.Entry ||
-                         !ShouldConsiderAlternativeBoss(altBoss.KillOrder, profileBoss.KillOrder, currentBossBlocked)))
+                    if (profileBoss != null && altBoss.Entry == profileBoss.Entry)
                         continue;
-                    if (altBoss.Optional && !BossManager.KillOptionalBossesEnabled)
+                    if (!IsAlternativeBossEligible(altBoss, profileBoss?.KillOrder, currentBossBlocked, killOptionalBosses, isHorde))
                         continue;
                     if (BossManager.Bosses.Any(b => b.Entry == altBoss.Entry && b.IsDead))
                         continue;
