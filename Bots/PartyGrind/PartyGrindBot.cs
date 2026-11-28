@@ -1185,6 +1185,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
         private void HandleFailedDungeonStep(WoWPoint step, WoWPoint objective, uint mapId, long nowUtcMs)
         {
+            WoWPoint[] failedPath = _cachedDungeonAdvancePath;
             ClearDungeonForcedStep();
             _cachedDungeonAdvanceObjective = objective;
             _cachedDungeonAdvancePath = Array.Empty<WoWPoint>();
@@ -1200,12 +1201,48 @@ namespace CopilotBuddy.Bots.PartyGrind
                 nowUtcMs);
             if (shouldBlacklist)
             {
+                WoWPoint meLocation = StyxWoW.Me?.Location ?? WoWPoint.Zero;
+                var blockingDoor = _dungeon.TryRecordBlockingClosedDoor(
+                    mapId,
+                    meLocation,
+                    step,
+                    objective,
+                    failedPath,
+                    nowUtcMs);
+                long cooldownMs = blockingDoor.HasValue
+                    ? SquadDungeonService.DoorBlockedStepBlacklistCooldownMs
+                    : SquadDungeonService.DungeonStepBlacklistCooldownMs;
+
                 if (objective != WoWPoint.Zero)
-                    _dungeon.BlacklistDungeonNavigationPoint(mapId, objective, nowUtcMs);
+                    _dungeon.BlacklistDungeonNavigationPoint(mapId, objective, nowUtcMs, cooldownMs);
                 if (step != WoWPoint.Zero && step.Distance(objective) > SquadDungeonService.HotspotArrivalDistance)
-                    _dungeon.BlacklistDungeonNavigationPoint(mapId, step, nowUtcMs);
-                Logging.WriteDebug("[PartyGrind Dungeon] Blacklisted unreachable advance target ({0:F1},{1:F1},{2:F1}) on map {3} for {4}s",
-                    objective.X, objective.Y, objective.Z, mapId, SquadDungeonService.DungeonStepBlacklistCooldownMs / 1000L);
+                    _dungeon.BlacklistDungeonNavigationPoint(mapId, step, nowUtcMs, cooldownMs);
+
+                if (SquadDungeonService.ShouldClearBlacklistedHotspotPoi(BotPoi.Current.Type, BotPoi.Current.Location, objective) ||
+                    SquadDungeonService.ShouldClearBlacklistedHotspotPoi(BotPoi.Current.Type, BotPoi.Current.Location, step))
+                {
+                    BotPoi.Clear("Blacklisted unreachable dungeon hotspot");
+                }
+
+                if (blockingDoor.HasValue)
+                {
+                    Logging.Write("[PartyGrind Dungeon] Blocked by closed door {0} (entry {1}) near ({2:F1},{3:F1},{4:F1}); blacklisted advance target ({5:F1},{6:F1},{7:F1}) on map {8} for {9}s",
+                        string.IsNullOrWhiteSpace(blockingDoor.Value.Name) ? "Door" : blockingDoor.Value.Name,
+                        blockingDoor.Value.Entry,
+                        blockingDoor.Value.Location.X,
+                        blockingDoor.Value.Location.Y,
+                        blockingDoor.Value.Location.Z,
+                        objective.X,
+                        objective.Y,
+                        objective.Z,
+                        mapId,
+                        cooldownMs / 1000L);
+                }
+                else
+                {
+                    Logging.WriteDebug("[PartyGrind Dungeon] Blacklisted unreachable advance target ({0:F1},{1:F1},{2:F1}) on map {3} for {4}s",
+                        objective.X, objective.Y, objective.Z, mapId, cooldownMs / 1000L);
+                }
             }
         }
 

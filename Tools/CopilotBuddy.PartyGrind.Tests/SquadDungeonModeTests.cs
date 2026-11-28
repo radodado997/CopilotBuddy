@@ -1158,5 +1158,181 @@ namespace CopilotBuddy.PartyGrind.Tests
             });
             Assert.Equal(2, invites);
         }
+
+        private static string FindRepoRelativeFile(string relativePath)
+        {
+            string normalized = relativePath.Replace('/', Path.DirectorySeparatorChar);
+            string direct = Path.Combine(AppContext.BaseDirectory, normalized);
+            if (File.Exists(direct))
+                return direct;
+
+            foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+            {
+                var dir = new DirectoryInfo(start);
+                while (dir != null)
+                {
+                    string candidate = Path.Combine(dir.FullName, normalized);
+                    if (File.Exists(candidate))
+                        return candidate;
+                    dir = dir.Parent;
+                }
+            }
+
+            throw new FileNotFoundException("Could not find repository file.", relativePath);
+        }
+
+        [Fact]
+        public void BlacklistedHotspotPoi_ClearsOnlyMatchingHotspotPoi()
+        {
+            var failedObjective = new WoWPoint(-491.81f, -61.12f, -90.83f);
+            var nearbyHotspot = new WoWPoint(-490.50f, -60.50f, -90.80f);
+            var distantHotspot = new WoWPoint(-486.84f, -112.27f, -90.83f);
+
+            Assert.True(SquadDungeonService.ShouldClearBlacklistedHotspotPoi(
+                Styx.Logic.POI.PoiType.Hotspot,
+                nearbyHotspot,
+                failedObjective));
+            Assert.False(SquadDungeonService.ShouldClearBlacklistedHotspotPoi(
+                Styx.Logic.POI.PoiType.Hotspot,
+                distantHotspot,
+                failedObjective));
+            Assert.False(SquadDungeonService.ShouldClearBlacklistedHotspotPoi(
+                Styx.Logic.POI.PoiType.Kill,
+                nearbyHotspot,
+                failedObjective));
+            Assert.False(SquadDungeonService.ShouldClearBlacklistedHotspotPoi(
+                Styx.Logic.POI.PoiType.Hotspot,
+                WoWPoint.Zero,
+                failedObjective));
+        }
+
+        [Fact]
+        public void ClosedDoorObstacle_DetectsForcefieldBlockingStep_AndFiltersAlternativeBossPaths()
+        {
+            var forcefield = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                149431U,
+                "forcefield",
+                new WoWPoint(-518.0f, -85.5f, -90.8f));
+            var unrelatedDoor = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                149432U,
+                "otherdoor",
+                new WoWPoint(-400.0f, 120.0f, -66.8f));
+
+            var playerPos = new WoWPoint(-520.82f, -84.96f, -90.83f);
+            var ogomLoc = new WoWPoint(-425.69f, -93.52f, -88.22f);
+            var step = new WoWPoint(-505.0f, -85.0f, -90.8f);
+            var blockedPath = new[]
+            {
+                playerPos,
+                new WoWPoint(-510.0f, -85.2f, -90.8f),
+                ogomLoc
+            };
+            var detourPath = new[]
+            {
+                playerPos,
+                new WoWPoint(-556.0f, -65.0f, -90.8f),
+                new WoWPoint(-467.0f, 95.0f, -90.8f),
+                new WoWPoint(-406.19f, 131.07f, -66.91f)
+            };
+
+            var found = SquadDungeonService.FindBlockingClosedDoor(
+                playerPos,
+                step,
+                ogomLoc,
+                blockedPath,
+                new[] { unrelatedDoor, forcefield });
+
+            Assert.True(found.HasValue);
+            Assert.Equal(149431U, found.Value.Entry);
+
+            var distantPlayer = new WoWPoint(-560.0f, -60.0f, -90.8f);
+            Assert.Null(SquadDungeonService.FindBlockingClosedDoor(
+                distantPlayer,
+                new WoWPoint(-545.0f, -60.0f, -90.8f),
+                new WoWPoint(-530.0f, -55.0f, -90.8f),
+                null,
+                new[] { forcefield }));
+
+            Assert.True(SquadDungeonService.DoesPathCrossAnyClosedDoor(
+                playerPos, blockedPath, ogomLoc, new[] { forcefield }));
+            Assert.False(SquadDungeonService.DoesPathCrossAnyClosedDoor(
+                playerPos, detourPath, detourPath[^1], new[] { forcefield }));
+
+            var observed = new Dictionary<(uint Entry, int X, int Y, int Z, uint MapId), SquadDungeonService.ObservedClosedDoor>();
+            SquadDungeonService.RecordObservedClosedDoor(observed, 109U, forcefield, 1_000_000L);
+            Assert.Single(observed);
+            Assert.Equal(
+                1_000_000L + SquadDungeonService.DoorBlockedStepBlacklistCooldownMs,
+                observed.Values.First().UntilUtcMs);
+        }
+
+        [Fact]
+        public void AlternativeBossSelection_OnlyAdvancesPastCurrentKillOrderWhenCurrentBossIsBlocked()
+        {
+            Assert.True(SquadDungeonService.ShouldConsiderAlternativeBoss(1, 3, currentBossBlocked: false));
+            Assert.True(SquadDungeonService.ShouldConsiderAlternativeBoss(3, 3, currentBossBlocked: false));
+            Assert.False(SquadDungeonService.ShouldConsiderAlternativeBoss(4, 3, currentBossBlocked: false));
+            Assert.True(SquadDungeonService.ShouldConsiderAlternativeBoss(4, 3, currentBossBlocked: true));
+            Assert.True(SquadDungeonService.ShouldConsiderAlternativeBoss(4, null, currentBossBlocked: false));
+        }
+
+        [Fact]
+        public void AvoidanceDestinationCheck_RejectsZeroOrUnchangedFallbackPoint()
+        {
+            var here = new WoWPoint(-460f, -90f, -90.8f);
+            Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, WoWPoint.Zero));
+            Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, here));
+            Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, new WoWPoint(-460.2f, -90.2f, -90.8f)));
+            Assert.True(SquadDungeonService.HasUsableAvoidanceDestination(here, new WoWPoint(-468f, -90f, -90.8f)));
+        }
+
+        [Fact]
+        public void SunkenTempleWotlkProfileAndScript_RequireSixDefendersBeforeLairAndParseCleanly()
+        {
+            global::Bots.DungeonBuddy.BossManager.Reset();
+            string xmlPath = FindRepoRelativeFile("Default Profiles/DungeonBuddy/Classic/Sunken Temple.xml");
+            var profile = global::Bots.DungeonBuddy.Profiles.Profile.Load(xmlPath, out var errors);
+
+            Assert.Empty(errors);
+            Assert.Equal(28U, profile.DungeonId);
+
+            global::Bots.DungeonBuddy.BossManager.PopulateFromProfileAndType(profile, null);
+            var requiredBeforeLair = profile.BossEncounters
+                .OrderBy(b => b.KillOrder)
+                .Take(6)
+                .ToList();
+
+            Assert.Equal(
+                new uint[] { 5717U, 5716U, 5712U, 5713U, 5714U, 5715U },
+                requiredBeforeLair.Select(b => b.Entry).ToArray());
+            Assert.All(requiredBeforeLair, b => Assert.False(b.Optional));
+            Assert.NotEmpty(requiredBeforeLair[0].Path);
+
+            var ogom = profile.BossEncounters.First(b => b.Entry == 5711U);
+            var jammalan = profile.BossEncounters.First(b => b.Entry == 5710U);
+            var avatar = profile.BossEncounters.First(b => b.Entry == 8443U);
+            var eranikus = profile.BossEncounters.First(b => b.Entry == 5709U);
+
+            Assert.True(ogom.KillOrder > requiredBeforeLair[^1].KillOrder);
+            Assert.True(jammalan.KillOrder > ogom.KillOrder);
+            Assert.NotEmpty(ogom.Path);
+            Assert.True(avatar.Optional);
+            Assert.True(eranikus.IsFinal);
+            var firstBoss = global::Bots.DungeonBuddy.BossManager.SelectCurrentBoss(false, true);
+            Assert.NotNull(firstBoss);
+            Assert.Equal(5717U, firstBoss!.Entry);
+
+            string scriptPath = FindRepoRelativeFile("Dungeon Scripts/Classic/Sunken Temple.cs");
+            string scriptSource = File.ReadAllText(scriptPath);
+            var syntaxTree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(scriptSource);
+            Assert.DoesNotContain(
+                syntaxTree.GetDiagnostics(),
+                d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+
+            Assert.Contains("149431", scriptSource);
+            Assert.Contains("CallBehaviorMode.CurrentBoss", scriptSource);
+            Assert.DoesNotContain("CallBehaviorMode.Proximity", scriptSource);
+            Assert.DoesNotContain("[EncounterHandler(8317", scriptSource);
+        }
     }
 }
