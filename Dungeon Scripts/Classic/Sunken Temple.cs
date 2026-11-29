@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using Bots.DungeonBuddy.Avoidance;
@@ -424,7 +423,7 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Classic
                            StyxWoW.Me != null &&
                            Targeting.Instance.FirstUnit == null &&
                            Navigator.CanNavigateFully(StyxWoW.Me.Location, targets[0].Location),
-                    new Action(ctx => ScriptHelpers.MoveTankTo(targets[0].Location))));
+                    new TreeSharp.Action(ctx => ScriptHelpers.MoveTankTo(targets[0].Location))));
         }
 
         [EncounterHandler(5720, "Weaver")]
