@@ -1418,6 +1418,55 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void DungeonManager_IsolatesBrokenSiblingScript_AndCompilesRealSunkenTempleAndContinuousEvent()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "CopilotBuddyDungeonManagerTest_" + Guid.NewGuid().ToString("N"));
+            string classicDir = Path.Combine(tempRoot, "Classic");
+            Directory.CreateDirectory(classicDir);
+
+            try
+            {
+                string sunkenTempleSource = FindRepoRelativeFile("Dungeon Scripts/Classic/Sunken Temple.cs");
+                File.Copy(sunkenTempleSource, Path.Combine(classicDir, "Sunken Temple.cs"));
+
+                File.WriteAllText(
+                    Path.Combine(classicDir, "BrokenScript.cs"),
+                    "using Bots.DungeonBuddy;\nnamespace BrokenTest { public class BrokenDungeon : Dungeon { public override uint DungeonId => 99998; void Bad() { Bots.DungeonBuddy.Helpers.ScriptHelpers.MissingHelperMethod(); } } }");
+
+                File.WriteAllText(
+                    Path.Combine(classicDir, "ContinuousEventScript.cs"),
+                    "using Bots.DungeonBuddy;\nusing Bots.DungeonBuddy.Helpers;\nnamespace EventTest { public class ContinuousEventDungeon : Dungeon { public override uint DungeonId => 99999; public void Ping() { ScriptHelpers.NotifyContinuousDungeonEvent(); } } }");
+
+                global::Bots.DungeonBuddy.DungeonManager.ClearRegisteredScriptsForTests();
+                int errors = global::Bots.DungeonBuddy.DungeonManager.LoadDungeonScriptsFromRoot(tempRoot, includeBuiltInTypes: false);
+
+                Assert.Equal(1, errors);
+                Assert.True(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes.ContainsKey(28U));
+                Assert.True(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes.ContainsKey(99999U));
+                Assert.False(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes.ContainsKey(99998U));
+
+                using var dungeon = Activator.CreateInstance(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes[28U]) as global::Bots.DungeonBuddy.Dungeon;
+                Assert.NotNull(dungeon);
+                Assert.Equal(28U, dungeon!.DungeonId);
+
+                global::Bots.DungeonBuddy.Profiles.ProfileManager.LoadFromPath(
+                    FindRepoRelativeFile("Default Profiles/DungeonBuddy/Classic/Sunken Temple.xml"));
+                global::Bots.DungeonBuddy.DungeonManager.SetDungeonById(28U);
+                Assert.NotNull(global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon);
+                Assert.Equal(28U, global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon!.DungeonId);
+                Assert.Equal("SunkenTemple", global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon.GetType().Name);
+                Assert.Equal(14, global::Bots.DungeonBuddy.BossManager.Bosses.Count);
+            }
+            finally
+            {
+                global::Bots.DungeonBuddy.DungeonManager.ClearRegisteredScriptsForTests();
+                global::Bots.DungeonBuddy.BossManager.Reset();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, true);
+            }
+        }
+
+        [Fact]
         public void AlternativeBossSelection_OnlyAdvancesPastCurrentKillOrderWhenCurrentBossIsBlocked()
         {
             Assert.True(SquadDungeonService.ShouldConsiderAlternativeBoss(1, 3, currentBossBlocked: false));

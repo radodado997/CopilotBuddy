@@ -1877,6 +1877,13 @@ namespace Bots.DungeonBuddy.Helpers
         /// </summary>
         public static bool EventInProcess { get; set; }
 
+        public static long LastContinuousDungeonEventUtcMs { get; private set; }
+
+        public static void NotifyContinuousDungeonEvent()
+        {
+            LastContinuousDungeonEventUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        }
+
         private enum MovementBlockType
         {
             MoveTo,
