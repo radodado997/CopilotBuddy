@@ -38,12 +38,19 @@ namespace Bots.DungeonBuddy
         internal static ulong LastActiveObjectGuid { get; private set; }
         internal static string? LastActiveObjectName { get; private set; }
         internal static Composite? LastActiveObjectComposite { get; private set; }
+        internal static bool LastActiveObjectIsContinuousEvent { get; private set; }
+
+        internal static void MarkContinuousObjectEvent()
+        {
+            LastActiveObjectIsContinuousEvent = true;
+        }
 
         internal static void ResetLastActiveObject()
         {
             LastActiveObjectGuid = 0UL;
             LastActiveObjectName = null;
             LastActiveObjectComposite = null;
+            LastActiveObjectIsContinuousEvent = false;
         }
 
         private sealed class ObjectTrackingDecorator : Decorator

@@ -716,5 +716,51 @@ namespace CopilotBuddy.PartyGrind.Tests
                 10_000L, 70U, origin, 6910U, PoiType.None, WoWPoint.Zero, 0, target,
                 10_100L, 70U, new WoWPoint(-234f, 170f, -44.6f), 6910U, PoiType.None, WoWPoint.Zero, 0));
         }
+
+        [Fact]
+        public void SquadDungeonService_ObjectDelegationAndEmptyBossArrivalGuards_WorkAsExpected()
+        {
+            var p1 = new WoWPoint(10f, 20f, 30f);
+            var p2 = new WoWPoint(40f, 50f, 30f);
+
+            Assert.True(SquadDungeonService.ShouldDelegateObjectHotspotAndSkipCooldown(
+                PoiType.None, WoWPoint.Zero, PoiType.Hotspot, p1));
+            Assert.True(SquadDungeonService.ShouldDelegateObjectHotspotAndSkipCooldown(
+                PoiType.Hotspot, p1, PoiType.Hotspot, p2));
+            Assert.False(SquadDungeonService.ShouldDelegateObjectHotspotAndSkipCooldown(
+                PoiType.Hotspot, p1, PoiType.Hotspot, p1));
+            Assert.False(SquadDungeonService.ShouldDelegateObjectHotspotAndSkipCooldown(
+                PoiType.None, WoWPoint.Zero, PoiType.Kill, p1));
+
+            Assert.False(SquadDungeonService.ShouldRecordObjectSuccessCooldown(delegatedHotspotMove: true, isContinuousEvent: false));
+            Assert.False(SquadDungeonService.ShouldRecordObjectSuccessCooldown(delegatedHotspotMove: false, isContinuousEvent: true));
+            Assert.True(SquadDungeonService.ShouldRecordObjectSuccessCooldown(delegatedHotspotMove: false, isContinuousEvent: false));
+
+            var pathOnlyBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss();
+            pathOnlyBoss.Path.Add(p2);
+            Assert.Equal(p2, SquadDungeonService.ResolveProfileBossNavTarget(pathOnlyBoss));
+
+            var pointBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss { X = 1f, Y = 2f, Z = 3f };
+            Assert.Equal(new WoWPoint(1f, 2f, 3f), SquadDungeonService.ResolveProfileBossNavTarget(pointBoss));
+            Assert.Equal(WoWPoint.Zero, SquadDungeonService.ResolveProfileBossNavTarget(new global::Bots.DungeonBuddy.Profiles.Handlers.Boss()));
+
+            long arrivedAt = 50_000L;
+            Assert.False(SquadDungeonService.ShouldMarkMissingProfileBossDead(
+                false, true, p1, p1, SquadDungeonService.HotspotArrivalDistance,
+                arrivedAt, arrivedAt + SquadDungeonService.EmptyBossArrivalGraceMs - 1L,
+                false, false));
+            Assert.False(SquadDungeonService.ShouldMarkMissingProfileBossDead(
+                false, true, p1, p1, SquadDungeonService.HotspotArrivalDistance,
+                arrivedAt, arrivedAt + SquadDungeonService.EmptyBossArrivalGraceMs,
+                false, hasActiveObjectHandler: true));
+            Assert.True(SquadDungeonService.ShouldMarkMissingProfileBossDead(
+                false, true, p1, p1, SquadDungeonService.HotspotArrivalDistance,
+                arrivedAt, arrivedAt + SquadDungeonService.EmptyBossArrivalGraceMs,
+                false, false));
+
+            var talkComposite = Assert.IsType<TreeSharp.Decorator>(
+                global::Bots.DungeonBuddy.Helpers.ScriptHelpers.CreateTalkToNpc(999999));
+            Assert.IsType<TreeSharp.PrioritySelector>(talkComposite.DecoratedChild);
+        }
     }
 }
