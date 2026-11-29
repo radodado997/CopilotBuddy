@@ -24,6 +24,7 @@ namespace Bots.DungeonBuddy
     public static class DungeonManager
     {
         private static readonly Dictionary<uint, Type> _dungeonTypes = new();
+        private static readonly Dictionary<uint, Dungeon> _entranceNavScripts = new();
         private static readonly Dictionary<uint, Dictionary<int, MethodInfo>> _encounterHandlers = new();
         private static readonly Dictionary<uint, Dictionary<int, MethodInfo>> _objectHandlers = new();
         
@@ -298,6 +299,7 @@ namespace Bots.DungeonBuddy
         internal static void ClearRegisteredScriptsForTests()
         {
             Clear();
+            ClearEntranceNavScripts();
             _dungeonTypes.Clear();
             _encounterHandlers.Clear();
             _objectHandlers.Clear();
@@ -305,12 +307,22 @@ namespace Bots.DungeonBuddy
 
         public static void LoadDungeonScripts()
         {
+            ClearEntranceNavScripts();
             _dungeonTypes.Clear();
             _encounterHandlers.Clear();
             _objectHandlers.Clear();
 
             string scriptDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Dungeon Scripts");
             LoadDungeonScriptsFromRoot(scriptDir, includeBuiltInTypes: true);
+        }
+
+        private static void ClearEntranceNavScripts()
+        {
+            foreach (var script in _entranceNavScripts.Values)
+            {
+                try { script.Dispose(); } catch { }
+            }
+            _entranceNavScripts.Clear();
         }
 
         internal static int LoadDungeonScriptsFromRoot(string scriptDir, bool includeBuiltInTypes = false)
@@ -547,6 +559,11 @@ if (Activator.CreateInstance(type) is not Dungeon instance)
             _currentDungeon = null;
             ResetCachedBehaviors();
 
+            if (_entranceNavScripts.Remove(dungeonId, out var cachedScript))
+            {
+                try { cachedScript.Dispose(); } catch { }
+            }
+
             if (_dungeonTypes.TryGetValue(dungeonId, out var dungeonType))
             {
                 if (Activator.CreateInstance(dungeonType) is not Dungeon dungeon)
@@ -615,7 +632,60 @@ if (Activator.CreateInstance(type) is not Dungeon instance)
             LfgManager.DungeonCompletedReason = CompleteReason.None;
             _currentDungeon = null;
             ResetCachedBehaviors();
+            ClearEntranceNavScripts();
             ProfileManager.UnloadProfile();
+        }
+
+        internal static Dungeon? GetDungeonScriptForEntrance(uint dungeonId)
+        {
+            if (_currentDungeon != null && _currentDungeon.DungeonId == dungeonId)
+                return _currentDungeon;
+
+            if (dungeonId == 0)
+                return null;
+
+            if (_entranceNavScripts.TryGetValue(dungeonId, out var cached))
+                return cached;
+
+            if (!_dungeonTypes.TryGetValue(dungeonId, out var dungeonType))
+                return null;
+
+            try
+            {
+                if (Activator.CreateInstance(dungeonType) is not Dungeon dungeon)
+                    return null;
+
+                _entranceNavScripts[dungeonId] = dungeon;
+                return dungeon;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static MoveResult MoveToDungeonEntrance(uint dungeonId, WoWPoint destination, string? reason = null)
+        {
+            var script = GetDungeonScriptForEntrance(dungeonId);
+            if (script != null && script.HandlesEntranceApproach(destination))
+                return script.MoveTo(destination);
+
+            if (script != null)
+            {
+                MoveResult customResult = script.MoveTo(destination);
+                if (customResult != MoveResult.Failed)
+                    return customResult;
+            }
+
+            return string.IsNullOrEmpty(reason)
+                ? Navigator.MoveTo(destination)
+                : Navigator.MoveTo(destination, reason);
+        }
+
+        internal static WoWPoint ResolveEntranceApproachWaypoint(uint dungeonId, WoWPoint currentLocation, WoWPoint destination)
+        {
+            var script = GetDungeonScriptForEntrance(dungeonId);
+            return script != null ? script.GetEntranceApproachWaypoint(currentLocation, destination) : destination;
         }
 
         /// <summary>
@@ -652,6 +722,7 @@ if (Activator.CreateInstance(type) is not Dungeon instance)
             _currentDungeon?.Detach();
             _currentDungeon = null;
             ResetCachedBehaviors();
+            ClearEntranceNavScripts();
             LoadDungeonScripts();
         }
     }

@@ -1534,5 +1534,227 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.DoesNotContain("CallBehaviorMode.Proximity", scriptSource);
             Assert.DoesNotContain("[EncounterHandler(8317", scriptSource);
         }
+
+        [Fact]
+        public void SelectPrimaryBossNavigationTarget_CommitsSkippedBreadcrumbRouteOnceSelectedLaterBreadcrumbIsReached()
+        {
+            var c0 = new WoWPoint(10f, 0f, 0f);
+            var c1 = new WoWPoint(20f, 0f, 0f);
+            var bossLoc = new WoWPoint(40f, 0f, 0f);
+            var crumbs = new[] { c0, c1 };
+            int breadcrumbIndex = 0;
+            int selectedBreadcrumbIndex = -1;
+
+            WoWPoint firstPick = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                new WoWPoint(0f, 0f, 0f),
+                crumbs,
+                bossLoc,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                activeClosedDoors: null,
+                ref breadcrumbIndex,
+                ref selectedBreadcrumbIndex,
+                pt => pt == c0,
+                _ => true,
+                out bool blocked1,
+                out bool complete1);
+
+            Assert.Equal(c1, firstPick);
+            Assert.False(blocked1);
+            Assert.False(complete1);
+            Assert.Equal(0, breadcrumbIndex);
+            Assert.Equal(1, selectedBreadcrumbIndex);
+
+            WoWPoint recoveredPick = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                new WoWPoint(12f, 0f, 0f),
+                crumbs,
+                bossLoc,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                activeClosedDoors: null,
+                ref breadcrumbIndex,
+                ref selectedBreadcrumbIndex,
+                _ => false,
+                _ => true,
+                out _,
+                out bool recoveredComplete);
+
+            Assert.Equal(c0, recoveredPick);
+            Assert.False(recoveredComplete);
+            Assert.Equal(0, breadcrumbIndex);
+            Assert.Equal(0, selectedBreadcrumbIndex);
+
+            breadcrumbIndex = 0;
+            selectedBreadcrumbIndex = 1;
+            WoWPoint afterReachingSkipped = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                c1,
+                crumbs,
+                bossLoc,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                activeClosedDoors: null,
+                ref breadcrumbIndex,
+                ref selectedBreadcrumbIndex,
+                pt => pt == c0,
+                _ => true,
+                out bool blocked2,
+                out bool complete2);
+
+            Assert.Equal(bossLoc, afterReachingSkipped);
+            Assert.False(blocked2);
+            Assert.True(complete2);
+            Assert.Equal(2, breadcrumbIndex);
+            Assert.Equal(-1, selectedBreadcrumbIndex);
+        }
+
+        [Fact]
+        public void ComputeTankFaceAwayPoint_RotatesOppositePartyMidAngleByPi()
+        {
+            var boss = new WoWPoint(100f, 200f, 0f);
+            float distance = 8f;
+
+            WoWPoint oppositeEast = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputeTankFaceAwayPoint(boss, distance, 0f);
+            Assert.Equal(92f, oppositeEast.X, 3);
+            Assert.Equal(200f, oppositeEast.Y, 3);
+
+            WoWPoint oppositeNortheast = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputeTankFaceAwayPoint(boss, distance, (float)(Math.PI / 4.0));
+            Assert.True(oppositeNortheast.X < boss.X);
+            Assert.True(oppositeNortheast.Y < boss.Y);
+            Assert.Equal(distance, boss.Distance2D(oppositeNortheast), 3);
+        }
+
+        [Fact]
+        public void SelectFallbackHotspot_SkipsHotspotsCrossedByObservedClosedDoors()
+        {
+            var player = new WoWPoint(-560f, -65f, -90.8f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                149431U,
+                "Forcefield",
+                new WoWPoint(-518f, -85.5f, -90.8f));
+            var behindDoorHotspot = new WoWPoint(-500f, -85.5f, -90.8f);
+            var reachableHotspot = new WoWPoint(-540f, -50f, -90.8f);
+            int hotspotIndex = 0;
+            var visited = new HashSet<int>();
+
+            WoWPoint selected = SquadDungeonService.SelectFallbackHotspot(
+                player,
+                new[] { behindDoorHotspot, reachableHotspot },
+                ref hotspotIndex,
+                visited,
+                _ => false,
+                new[] { door },
+                (from, to) => to == behindDoorHotspot
+                    ? new[] { from, door.Location, to }
+                    : new[] { from, new WoWPoint(-550f, -55f, -90.8f), to });
+
+            Assert.Equal(reachableHotspot, selected);
+            Assert.Equal(0, hotspotIndex);
+
+            WoWPoint noneReachable = SquadDungeonService.SelectFallbackHotspot(
+                player,
+                new[] { behindDoorHotspot },
+                ref hotspotIndex,
+                new HashSet<int>(),
+                _ => false,
+                new[] { door },
+                (from, to) => new[] { from, door.Location, to });
+
+            Assert.Equal(WoWPoint.Zero, noneReachable);
+        }
+
+        [Fact]
+        public void SunkenTempleUnderwaterEntrance_RoutesSurfaceRoofDiveAndTunnelStagesCleanly()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "CopilotBuddySunkenEntranceTest_" + Guid.NewGuid().ToString("N"));
+            string classicDir = Path.Combine(tempRoot, "Classic");
+            Directory.CreateDirectory(classicDir);
+
+            try
+            {
+                File.Copy(
+                    FindRepoRelativeFile("Dungeon Scripts/Classic/Sunken Temple.cs"),
+                    Path.Combine(classicDir, "Sunken Temple.cs"));
+
+                global::Bots.DungeonBuddy.DungeonManager.ClearRegisteredScriptsForTests();
+                int errors = global::Bots.DungeonBuddy.DungeonManager.LoadDungeonScriptsFromRoot(tempRoot, includeBuiltInTypes: false);
+                Assert.Equal(0, errors);
+                Assert.True(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes.TryGetValue(28U, out var stType));
+
+                using var dungeon = Activator.CreateInstance(stType!) as global::Bots.DungeonBuddy.Dungeon;
+                Assert.NotNull(dungeon);
+
+                WoWPoint entrance = dungeon!.Entrance;
+                Assert.True(dungeon.HandlesEntranceApproach(entrance));
+
+                var resolveMethod = stType!.GetMethod("ResolveEntranceApproach");
+                Assert.NotNull(resolveMethod);
+
+                static (string Phase, WoWPoint Waypoint) Resolve(
+                    System.Reflection.MethodInfo method,
+                    WoWPoint pos,
+                    bool isSwimming,
+                    bool hasLiquid,
+                    WoWPoint dest)
+                {
+                    object?[] args = { pos, isSwimming, hasLiquid, dest, WoWPoint.Zero };
+                    object? result = method.Invoke(null, args);
+                    return (result!.ToString()!, (WoWPoint)args[4]!);
+                }
+
+                var graveyard = Resolve(resolveMethod!, new WoWPoint(-10567.8f, -3377.2f, 22.3f), false, false, entrance);
+                Assert.Equal("SurfaceApproach", graveyard.Phase);
+                Assert.True(graveyard.Waypoint.Y > -3850f);
+
+                var stuckAbovePortal = Resolve(resolveMethod!, new WoWPoint(-10292.5f, -3990.7f, 18.33f), false, true, entrance);
+                Assert.Equal("SurfaceApproach", stuckAbovePortal.Phase);
+                Assert.Equal(graveyard.Waypoint, stuckAbovePortal.Waypoint);
+                Assert.Equal(
+                    stuckAbovePortal.Waypoint,
+                    global::Bots.DungeonBuddy.DungeonManager.ResolveEntranceApproachWaypoint(28U, new WoWPoint(-10292.5f, -3990.7f, 18.33f), entrance));
+
+                var breakSurface = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3844.0f, 18.33f), false, true, entrance);
+                Assert.Equal("BreakWaterSurface", breakSurface.Phase);
+                Assert.True(breakSurface.Waypoint.Z < -30f);
+
+                Assert.True(PartyGrindBot.ShouldResetGhostApproachProgress(stuckAbovePortal.Waypoint, breakSurface.Waypoint));
+
+                var divingDown = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3846.0f, 5.0f), true, false, entrance);
+                Assert.Equal("SwimDiveToDoor", divingDown.Phase);
+                Assert.Equal(breakSurface.Waypoint, divingDown.Waypoint);
+
+                var swimThroughArch = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3856.0f, -35.0f), true, false, entrance);
+                Assert.Equal("SwimToVestibule", swimThroughArch.Phase);
+                Assert.True(swimThroughArch.Waypoint.Y < -3868f && swimThroughArch.Waypoint.Z <= -38f);
+
+                var stillWetPastArch = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3871.0f, -39.0f), true, false, entrance);
+                Assert.Equal("SwimToVestibule", stillWetPastArch.Phase);
+                Assert.True(stillWetPastArch.Waypoint.Y < -3900f);
+
+                var dryVestibule = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3871.0f, -39.0f), false, false, entrance);
+                Assert.Equal("TunnelNavigate", dryVestibule.Phase);
+                Assert.Equal(stillWetPastArch.Waypoint, dryVestibule.Waypoint);
+
+                var stairs = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3915.2f, -55.8f), false, false, entrance);
+                Assert.Equal("TunnelNavigate", stairs.Phase);
+                Assert.True(stairs.Waypoint.Y < -3930f && stairs.Waypoint.Z < -65f);
+
+                var lowerHall = Resolve(resolveMethod!, new WoWPoint(-10282.0f, -3940.4f, -70.9f), false, false, entrance);
+                Assert.Equal("TunnelNavigate", lowerHall.Phase);
+                Assert.True(lowerHall.Waypoint.Y < -3980f);
+
+                var nearPortal = Resolve(resolveMethod!, new WoWPoint(-10290.0f, -3990.5f, -70.8f), false, false, entrance);
+                Assert.Equal("DirectPortal", nearPortal.Phase);
+                Assert.Equal(entrance, nearPortal.Waypoint);
+            }
+            finally
+            {
+                global::Bots.DungeonBuddy.DungeonManager.ClearRegisteredScriptsForTests();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, true);
+            }
+        }
     }
 }

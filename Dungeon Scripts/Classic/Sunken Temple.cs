@@ -1,12 +1,15 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Bots.DungeonBuddy.Avoidance;
 using Styx;
+using Styx.Helpers;
 using Styx.Logic;
 using Styx.Logic.Pathing;
 using Styx.PartyGrind;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
+using Styx.WoWInternals.World;
 using TreeSharp;
 
 #if USE_DUNGEONBUDDY_DLL
@@ -43,6 +46,23 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Classic
         private const uint HazzasEntry = 5722;
 
         private static readonly WoWPoint ForcefieldLocation = new WoWPoint(-518.0f, -85.5f, -90.8f);
+        public static readonly WoWPoint SurfaceDivePoint = new WoWPoint(-10272.6f, -3844.0f, 17.5f);
+        public static readonly WoWPoint DiveDoorPoint = new WoWPoint(-10272.6f, -3856.0f, -36.0f);
+        public static readonly WoWPoint VestibulePoint = new WoWPoint(-10272.6f, -3871.0f, -39.0f);
+        public static readonly WoWPoint StairMidPoint = new WoWPoint(-10272.6f, -3915.2f, -55.8f);
+        public static readonly WoWPoint LowerHallPoint = new WoWPoint(-10282.0f, -3940.4f, -70.9f);
+        public static readonly WoWPoint PortalHallPoint = new WoWPoint(-10281.0f, -3990.2f, -70.7f);
+        private bool _surfaceDiveActive;
+
+        public enum EntranceApproachPhase
+        {
+            SurfaceApproach,
+            BreakWaterSurface,
+            SwimDiveToDoor,
+            SwimToVestibule,
+            TunnelNavigate,
+            DirectPortal
+        }
 
         private static readonly uint[] DefenderEntries =
         {
@@ -60,8 +80,206 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Classic
 
         public override WoWPoint ExitLocation { get { return new WoWPoint(-318.16, 94.90, -91.31); } }
 
+        public override bool HandlesEntranceApproach(WoWPoint location)
+        {
+            return location != WoWPoint.Zero &&
+                   location.Distance(Entrance) <= 25f &&
+                   (StyxWoW.Me == null || StyxWoW.Me.MapId == 0U);
+        }
+
+        public static EntranceApproachPhase ResolveEntranceApproach(
+            WoWPoint currentLocation,
+            bool isSwimming,
+            bool hasLiquidUnderFeet,
+            WoWPoint destination,
+            out WoWPoint waypoint)
+        {
+            if (currentLocation.Distance(destination) <= 20f)
+            {
+                waypoint = destination;
+                return EntranceApproachPhase.DirectPortal;
+            }
+
+            if (!isSwimming && currentLocation.Z <= -32f)
+            {
+                if (currentLocation.Y > -3910f)
+                    waypoint = StairMidPoint;
+                else if (currentLocation.Y > -3936f)
+                    waypoint = LowerHallPoint;
+                else if (currentLocation.Y > -3982f)
+                    waypoint = PortalHallPoint;
+                else
+                    waypoint = destination;
+
+                return EntranceApproachPhase.TunnelNavigate;
+            }
+
+            if (isSwimming)
+            {
+                if (currentLocation.Z <= -30f)
+                {
+                    if (currentLocation.Y > -3868f)
+                        waypoint = VestibulePoint;
+                    else if (currentLocation.Y > -3910f)
+                        waypoint = StairMidPoint;
+                    else if (currentLocation.Y > -3936f)
+                        waypoint = LowerHallPoint;
+                    else
+                        waypoint = destination;
+                    return EntranceApproachPhase.SwimToVestibule;
+                }
+
+                if (currentLocation.Z > -5f &&
+                    (currentLocation.Y < -3875f ||
+                     currentLocation.Y > -3822f ||
+                     currentLocation.X < -10292f ||
+                     currentLocation.X > -10253f))
+                {
+                    waypoint = SurfaceDivePoint;
+                    return EntranceApproachPhase.SurfaceApproach;
+                }
+
+                waypoint = DiveDoorPoint;
+                return EntranceApproachPhase.SwimDiveToDoor;
+            }
+
+            bool inDiveZone =
+                currentLocation.X >= -10282f &&
+                currentLocation.X <= -10263f &&
+                currentLocation.Y >= -3862f &&
+                currentLocation.Y <= -3836f;
+
+            if (inDiveZone &&
+                (hasLiquidUnderFeet ||
+                 (currentLocation.Z <= 18.8f && currentLocation.Distance2D(SurfaceDivePoint) <= 6f)))
+            {
+                waypoint = DiveDoorPoint;
+                return EntranceApproachPhase.BreakWaterSurface;
+            }
+
+            waypoint = SurfaceDivePoint;
+            return EntranceApproachPhase.SurfaceApproach;
+        }
+
+        private static bool HasLiquidUnderFeet(LocalPlayer me)
+        {
+            WoWPoint from = me.GetTraceLinePos();
+            WoWPoint to = new WoWPoint(me.Location.X, me.Location.Y, me.Location.Z - 3.0f);
+            return GameWorld.TraceLine(
+                from,
+                to,
+                GameWorld.CGWorldFrameHitFlags.HitTestLiquid | GameWorld.CGWorldFrameHitFlags.HitTestLiquid2);
+        }
+
+        private void StopSurfaceDiveControls(LocalPlayer me)
+        {
+            bool hasInput = (WoWMovement.ActiveInputControl.Flags &
+                             (WoWMovement.MovementDirection.PitchDown | WoWMovement.MovementDirection.Descend)) != WoWMovement.MovementDirection.None;
+            bool descending = me != null && !me.IsSwimming && !me.IsFlying && me.MovementInfo.IsDescending;
+            if (!_surfaceDiveActive && !hasInput && !descending)
+                return;
+
+            _surfaceDiveActive = false;
+            WoWMovement.MoveStop(
+                WoWMovement.MovementDirection.PitchDown |
+                WoWMovement.MovementDirection.Forward |
+                WoWMovement.MovementDirection.Descend);
+        }
+
+        public override WoWPoint GetEntranceApproachWaypoint(WoWPoint currentLocation, WoWPoint destination)
+        {
+            if (currentLocation == WoWPoint.Zero ||
+                destination == WoWPoint.Zero ||
+                destination.Distance(Entrance) > 25f)
+            {
+                return destination;
+            }
+
+            LocalPlayer me = StyxWoW.Me;
+            if (me != null && me.MapId != 0U)
+                return destination;
+
+            bool isSwimming = me != null && me.IsSwimming;
+            bool hasLiquid = me != null && HasLiquidUnderFeet(me);
+            ResolveEntranceApproach(currentLocation, isSwimming, hasLiquid, destination, out WoWPoint waypoint);
+            return waypoint;
+        }
+
+        public override MoveResult MoveTo(WoWPoint location)
+        {
+            LocalPlayer me = StyxWoW.Me;
+            if (me == null || !HandlesEntranceApproach(location))
+                return base.MoveTo(location);
+
+            bool hasLiquid = !me.IsSwimming && HasLiquidUnderFeet(me);
+            EntranceApproachPhase phase = ResolveEntranceApproach(
+                me.Location,
+                me.IsSwimming,
+                hasLiquid,
+                location,
+                out WoWPoint waypoint);
+
+            switch (phase)
+            {
+                case EntranceApproachPhase.BreakWaterSurface:
+                    if (!me.IsGhost && me.Mounted)
+                    {
+                        Mount.Dismount("Sunken Temple underwater entrance");
+                        return MoveResult.Moved;
+                    }
+                    if (WoWMovement.ClickToMoveInfo.IsClickMoving)
+                        WoWMovement.ClickToMoveStop();
+                    if (!WoWMathHelper.IsFacing(me.Location, me.Rotation, DiveDoorPoint, 0.2f))
+                        WoWMovement.Face(DiveDoorPoint);
+                    _surfaceDiveActive = true;
+                    WoWMovement.Move(WoWMovement.MovementDirection.PitchDown, true);
+                    WoWMovement.Move(WoWMovement.MovementDirection.Forward, true);
+                    WoWMovement.Move(WoWMovement.MovementDirection.Descend, true);
+                    return MoveResult.Moved;
+
+                case EntranceApproachPhase.SwimDiveToDoor:
+                    if (_surfaceDiveActive)
+                    {
+                        _surfaceDiveActive = false;
+                        WoWMovement.MoveStop(WoWMovement.MovementDirection.PitchDown | WoWMovement.MovementDirection.Forward);
+                    }
+                    if (me.Location.Distance2D(DiveDoorPoint) <= 8f && me.Location.Z > -28f)
+                    {
+                        WoWMovement.Move(WoWMovement.MovementDirection.Descend, true);
+                    }
+                    else if (me.MovementInfo.IsDescending ||
+                             (WoWMovement.ActiveInputControl.Flags & WoWMovement.MovementDirection.Descend) != WoWMovement.MovementDirection.None)
+                    {
+                        WoWMovement.MoveStop(WoWMovement.MovementDirection.Descend);
+                    }
+                    WoWMovement.ClickToMove(waypoint);
+                    return MoveResult.Moved;
+
+                case EntranceApproachPhase.SwimToVestibule:
+                    StopSurfaceDiveControls(me);
+                    WoWMovement.ClickToMove(waypoint);
+                    return MoveResult.Moved;
+
+                case EntranceApproachPhase.TunnelNavigate:
+                case EntranceApproachPhase.DirectPortal:
+                    StopSurfaceDiveControls(me);
+                    MoveResult tunnelResult = Navigator.MoveTo(waypoint);
+                    if (tunnelResult == MoveResult.PathGenerationFailed || tunnelResult == MoveResult.Failed)
+                    {
+                        WoWMovement.ClickToMove(waypoint);
+                        return MoveResult.Moved;
+                    }
+                    return tunnelResult;
+
+                default:
+                    StopSurfaceDiveControls(me);
+                    return Navigator.MoveTo(waypoint);
+            }
+        }
+
         public override void OnEnter()
         {
+            StopSurfaceDiveControls(StyxWoW.Me);
             ClearAvoids();
             AddAvoid(new AvoidInfo(
                 ctx => true,

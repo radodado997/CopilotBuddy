@@ -2209,7 +2209,7 @@ namespace Bots.DungeonBuddy.Helpers
                 float distance = Math.Min((float)unit.Distance, unit.MeleeRange());
 
                 WoWPoint destination = Avoidance.Helpers.SnapToNavHeight(
-                    WoWMathHelper.GetPointAt(unitLocation, distance, -midAngle, 0f));
+                    ComputeTankFaceAwayPoint(unitLocation, distance, midAngle));
 
                 if (StyxWoW.Me.Location.DistanceSqr(destination) <= 0.5
                     || !Navigator.CanNavigateFully(StyxWoW.Me.Location, destination))
@@ -2226,6 +2226,11 @@ namespace Bots.DungeonBuddy.Helpers
 
                 return RunStatus.Success;
             });
+        }
+
+        internal static WoWPoint ComputeTankFaceAwayPoint(WoWPoint unitLocation, float distance, float midAngle)
+        {
+            return WoWMathHelper.GetPointAt(unitLocation, distance, midAngle + (float)Math.PI, 0f);
         }
 
         /// <summary>

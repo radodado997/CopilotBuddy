@@ -145,6 +145,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private readonly HashSet<int> _visitedFallbackHotspots = new();
         private uint _breadcrumbBossEntry;
         private int _breadcrumbIndex;
+        private int _selectedBreadcrumbIndex = -1;
         private readonly Dictionary<(int X, int Y, int Z, uint MapId), long> _blacklistedNavPoints = new();
         private readonly Dictionary<(uint Entry, int X, int Y, int Z, uint MapId), ObservedClosedDoor> _observedClosedDoors = new();
 
@@ -224,6 +225,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _visitedFallbackHotspots.Clear();
             _breadcrumbBossEntry = 0;
             _breadcrumbIndex = 0;
+            _selectedBreadcrumbIndex = -1;
             _blacklistedNavPoints.Clear();
             _observedClosedDoors.Clear();
             ClearLeaderTargetCache();
@@ -260,6 +262,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _visitedFallbackHotspots.Clear();
             _breadcrumbBossEntry = 0;
             _breadcrumbIndex = 0;
+            _selectedBreadcrumbIndex = -1;
             _blacklistedNavPoints.Clear();
             _observedClosedDoors.Clear();
             ClearLeaderTargetCache();
@@ -378,6 +381,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     _visitedFallbackHotspots.Clear();
                     _breadcrumbBossEntry = 0;
                     _breadcrumbIndex = 0;
+                    _selectedBreadcrumbIndex = -1;
                     _blacklistedNavPoints.Clear();
                     _observedClosedDoors.Clear();
                     ClearLeaderTargetCache();
@@ -1232,7 +1236,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (dist > 14f)
             {
                 SquadPartySyncService.LogAction("Dungeon: moving to entrance portal");
-                Navigator.MoveTo(portal, "Moving to dungeon portal");
+                global::Bots.DungeonBuddy.DungeonManager.MoveToDungeonEntrance(targetId, portal, "Moving to dungeon portal");
                 return true;
             }
 
@@ -1976,7 +1980,49 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             out bool breadcrumbRouteComplete,
             Func<WoWPoint, WoWPoint, IReadOnlyList<WoWPoint>?>? generatePath = null)
         {
+            int selectedBreadcrumbIndex = -1;
+            return SelectPrimaryBossNavigationTarget(
+                meLocation,
+                bossPath,
+                bossProfileLocation,
+                eligibleLiveBossLocation,
+                livePathDist,
+                rawLiveBossLocation,
+                activeClosedDoors,
+                ref breadcrumbIndex,
+                ref selectedBreadcrumbIndex,
+                isPointBlacklisted,
+                isReachableCandidate,
+                out currentBossBlocked,
+                out breadcrumbRouteComplete,
+                generatePath);
+        }
+
+        internal static WoWPoint SelectPrimaryBossNavigationTarget(
+            WoWPoint meLocation,
+            IReadOnlyList<WoWPoint> bossPath,
+            WoWPoint bossProfileLocation,
+            WoWPoint? eligibleLiveBossLocation,
+            float? livePathDist,
+            WoWPoint? rawLiveBossLocation,
+            IReadOnlyList<ClosedDoorObstacleCandidate>? activeClosedDoors,
+            ref int breadcrumbIndex,
+            ref int selectedBreadcrumbIndex,
+            Func<WoWPoint, bool> isPointBlacklisted,
+            Func<WoWPoint, bool> isReachableCandidate,
+            out bool currentBossBlocked,
+            out bool breadcrumbRouteComplete,
+            Func<WoWPoint, WoWPoint, IReadOnlyList<WoWPoint>?>? generatePath = null)
+        {
             int committedIndex = breadcrumbIndex;
+            if (selectedBreadcrumbIndex >= committedIndex &&
+                selectedBreadcrumbIndex < bossPath.Count &&
+                meLocation.Distance(bossPath[selectedBreadcrumbIndex]) <= HotspotArrivalDistance)
+            {
+                committedIndex = selectedBreadcrumbIndex + 1;
+                selectedBreadcrumbIndex = -1;
+            }
+
             int scanIndex = committedIndex;
             bool anyCrumbBlacklisted = false;
             bool primaryRouteCrossedDoor = false;
@@ -2004,6 +2050,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (!IsPrimaryTargetBlockedByObservedDoors(meLocation, crumb, activeClosedDoors, generatePath))
                     {
                         breadcrumbIndex = committedIndex;
+                        selectedBreadcrumbIndex = -1;
                         currentBossBlocked = false;
                         breadcrumbRouteComplete = bossPath.Count == 0 || breadcrumbIndex >= bossPath.Count;
                         return crumb;
@@ -2016,6 +2063,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (!IsPrimaryTargetBlockedByObservedDoors(meLocation, crumb, activeClosedDoors, generatePath))
                     {
                         breadcrumbIndex = committedIndex;
+                        selectedBreadcrumbIndex = probeIdx;
                         currentBossBlocked = false;
                         breadcrumbRouteComplete = bossPath.Count == 0 || breadcrumbIndex >= bossPath.Count;
                         return crumb;
@@ -2030,6 +2078,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             breadcrumbIndex = committedIndex;
+            selectedBreadcrumbIndex = -1;
             breadcrumbRouteComplete = bossPath.Count == 0 || breadcrumbIndex >= bossPath.Count;
             int bossIdx = committedIndex;
             WoWPoint bossTarget = AdvanceBossBreadcrumb(
@@ -2056,6 +2105,53 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 primaryRouteCrossedDoor ||
                 isPointBlacklisted(bossProfileLocation) ||
                 (rawLiveBossLocation.HasValue && isPointBlacklisted(rawLiveBossLocation.Value));
+
+            return WoWPoint.Zero;
+        }
+
+        internal static WoWPoint SelectFallbackHotspot(
+            WoWPoint meLocation,
+            IReadOnlyList<WoWPoint> hotSpots,
+            ref int hotspotIndex,
+            HashSet<int> visitedFallbackHotspots,
+            Func<WoWPoint, bool> isPointBlacklisted,
+            IReadOnlyList<ClosedDoorObstacleCandidate>? activeClosedDoors = null,
+            Func<WoWPoint, WoWPoint, IReadOnlyList<WoWPoint>?>? generatePath = null)
+        {
+            while (hotspotIndex < hotSpots.Count)
+            {
+                WoWPoint hs = hotSpots[hotspotIndex];
+                if (hs == WoWPoint.Zero ||
+                    visitedFallbackHotspots.Contains(hotspotIndex) ||
+                    meLocation.Distance(hs) <= HotspotArrivalDistance)
+                {
+                    visitedFallbackHotspots.Remove(hotspotIndex);
+                    hotspotIndex++;
+                    continue;
+                }
+                break;
+            }
+
+            for (int i = hotspotIndex; i < hotSpots.Count; i++)
+            {
+                WoWPoint hotspot = hotSpots[i];
+                if (hotspot == WoWPoint.Zero || visitedFallbackHotspots.Contains(i))
+                    continue;
+                if (meLocation.Distance(hotspot) <= HotspotArrivalDistance)
+                {
+                    visitedFallbackHotspots.Add(i);
+                    continue;
+                }
+                if (isPointBlacklisted(hotspot))
+                    continue;
+                if (activeClosedDoors != null &&
+                    activeClosedDoors.Count > 0 &&
+                    IsPrimaryTargetBlockedByObservedDoors(meLocation, hotspot, activeClosedDoors, generatePath))
+                {
+                    continue;
+                }
+                return hotspot;
+            }
 
             return WoWPoint.Zero;
         }
@@ -2434,6 +2530,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     {
                         _breadcrumbBossEntry = profileBoss.Entry;
                         _breadcrumbIndex = 0;
+                        _selectedBreadcrumbIndex = -1;
                         if (profileBoss.Path.Count > 1)
                         {
                             int closestIdx = 0;
@@ -2472,6 +2569,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         rawLiveBossLocation,
                         activeClosedDoors,
                         ref _breadcrumbIndex,
+                        ref _selectedBreadcrumbIndex,
                         pt => IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, pt, nowUtcMs),
                         pt => IsReachableDungeonCandidate(me.MapId, me.Location, pt, nowUtcMs),
                         out currentBossBlocked,
@@ -2536,33 +2634,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
                 }
 
-                while (_hotspotIndex < profile.HotSpots.Count)
-                {
-                    WoWPoint hs = profile.HotSpots[_hotspotIndex];
-                    if (hs == WoWPoint.Zero ||
-                        _visitedFallbackHotspots.Contains(_hotspotIndex) ||
-                        me.Location.Distance(hs) <= HotspotArrivalDistance)
-                    {
-                        _visitedFallbackHotspots.Remove(_hotspotIndex);
-                        _hotspotIndex++;
-                        continue;
-                    }
-                    break;
-                }
-
-                for (int i = _hotspotIndex; i < profile.HotSpots.Count; i++)
-                {
-                    WoWPoint hotspot = profile.HotSpots[i];
-                    if (hotspot == WoWPoint.Zero || _visitedFallbackHotspots.Contains(i))
-                        continue;
-                    if (me.Location.Distance(hotspot) <= HotspotArrivalDistance)
-                    {
-                        _visitedFallbackHotspots.Add(i);
-                        continue;
-                    }
-                    if (!IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, hotspot, nowUtcMs))
-                        return hotspot;
-                }
+                WoWPoint fallbackHotspot = SelectFallbackHotspot(
+                    me.Location,
+                    profile.HotSpots,
+                    ref _hotspotIndex,
+                    _visitedFallbackHotspots,
+                    pt => IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, pt, nowUtcMs),
+                    activeClosedDoors);
+                if (fallbackHotspot != WoWPoint.Zero)
+                    return fallbackHotspot;
             }
 
             return WoWPoint.Zero;

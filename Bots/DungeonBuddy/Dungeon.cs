@@ -195,6 +195,16 @@ namespace Bots.DungeonBuddy
             return MoveResult.Failed;
         }
 
+        public virtual bool HandlesEntranceApproach(WoWPoint location)
+        {
+            return false;
+        }
+
+        public virtual WoWPoint GetEntranceApproachWaypoint(WoWPoint currentLocation, WoWPoint destination)
+        {
+            return destination;
+        }
+
         // ═══════════════════════════════════════════════════════════
         // IDISPOSABLE
         // ═══════════════════════════════════════════════════════════
