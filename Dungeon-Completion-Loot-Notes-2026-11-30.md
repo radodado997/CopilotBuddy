@@ -73,7 +73,7 @@ leader `Ksionc`, tank `Bedogie`, healer `Bedoes`, `Sentino`, `Belmondo`).
 ## Validation still required
 
 No .NET SDK is available in this environment, so `dotnet build CopilotBuddy.csproj -c Release
-/p:Platform=x86` and `dotnet test Tools/CopilotBuddy.PartyGrind.Tests/… -c Release /p:Platform=x86`
+/p:Platform=x86` and `dotnet test Tools/CopilotBuddy.PartyGrind.Tests/CopilotBuddy.PartyGrind.Tests.csproj -c Release /p:Platform=x86`
 must be run on Windows. `CONTRIBUTING.md` also requires an in-client log: 5-box Ramparts, and the log
 should show `Dungeon: teleporting out of completed LFG instance` only after the tank logged
 `Looting Reinforced Fel Iron Chest` (or the chest is gone), with the lockout/requeue cycle unchanged.

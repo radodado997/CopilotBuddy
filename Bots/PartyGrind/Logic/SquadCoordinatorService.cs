@@ -662,9 +662,22 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     phase = SquadPhase.DungeonClearing;
                 }
                 else if (_dungeonResetPhase == SquadDungeonResetPhase.Exiting ||
-                         (anyInsideDungeon && _dungeonCompleted && !_inLootWindow && !_awaitingCompletionLoot))
+                         (anyInsideDungeon && _dungeonCompleted && !_inLootWindow))
                 {
-                    phase = SquadPhase.DungeonCompleteExit;
+                    if (_awaitingCompletionLoot)
+                    {
+                        if (_dungeonResetPhase != SquadDungeonResetPhase.Completed)
+                        {
+                            _dungeonResetPhase = SquadDungeonResetPhase.Completed;
+                            _dungeonResetStateSinceUtcMs = nowUtcMs;
+                            _lastExitingWarnUtcMs = 0;
+                        }
+                        phase = SquadPhase.Looting;
+                    }
+                    else
+                    {
+                        phase = SquadPhase.DungeonCompleteExit;
+                    }
                 }
                 else if (_dungeonResetPhase is SquadDungeonResetPhase.Disbanding or SquadDungeonResetPhase.Resetting or SquadDungeonResetPhase.Reinviting)
                 {

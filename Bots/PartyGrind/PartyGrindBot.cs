@@ -3794,7 +3794,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             var me = StyxWoW.Me;
             return LootTargeting.Instance.LootingList.FirstOrDefault(o =>
                 o != null && !LootRetry.ContainsKey(o.Guid) &&
-                IsEligibleLootObject(o, bossesOnly, canLootDungeonChests, leader, me));
+                IsEligibleLootObject(o, bossesOnly, canLootDungeonChests, leader, me, allowLockedChest: !insideDungeon));
         }
 
         private static bool IsEligibleLootObject(
@@ -3802,7 +3802,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool bossesOnly,
             bool canLootDungeonChests,
             SquadLeaderState? leader,
-            LocalPlayer? me)
+            LocalPlayer? me,
+            bool allowLockedChest = false)
         {
             if (o == null || !o.IsValid || LootTargeting.Instance.AlreadyLooted.ContainsKey(o.Guid))
                 return false;
@@ -3811,7 +3812,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return false;
             if (o is WoWGameObject go)
             {
-                if (go.IsChest && !canLootDungeonChests)
+                if (go.IsChest && (!canLootDungeonChests || (go.Locked && !allowLockedChest)))
                     return false;
                 return !bossesOnly || go.IsChest;
             }
@@ -3852,11 +3853,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                     continue;
                 if (Blacklist.Contains(go.Guid))
                     continue;
-                bool scriptOwned = !go.CanLoot &&
-                    global::Bots.DungeonBuddy.DungeonManager.HasObjectHandlerForEntry(go.Entry);
-                if (!go.CanLoot && !scriptOwned)
+                bool genericCanLoot = !go.Locked && go.CanLoot;
+                bool scriptCanHandle = !genericCanLoot &&
+                    global::Bots.DungeonBuddy.DungeonManager.HasObjectHandlerForEntry(go.Entry) &&
+                    global::Bots.DungeonBuddy.DungeonManager.IsObjectHandlerSuppressed?.Invoke(go) != true;
+                if (!genericCanLoot && !scriptCanHandle)
                     continue;
-                if (IsEligibleLootObject(go, bossesOnly, canLootDungeonChests, leader, me))
+                if (IsEligibleLootObject(go, bossesOnly, canLootDungeonChests, leader, me, allowLockedChest: scriptCanHandle))
                     return true;
             }
             return false;

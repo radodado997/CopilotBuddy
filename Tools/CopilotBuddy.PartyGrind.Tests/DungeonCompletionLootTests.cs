@@ -85,7 +85,7 @@ namespace CopilotBuddy.PartyGrind.Tests
             };
         }
 
-        private static SquadDungeonSnapshot CompletedRampartsSnapshot(uint killedBosses = 4) => new SquadDungeonSnapshot
+        private static SquadDungeonSnapshot CompletedRampartsSnapshot(int killedBosses = 4) => new SquadDungeonSnapshot
         {
             IsInsideDungeon = true,
             ActiveDungeonId = 543U,
@@ -239,6 +239,39 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(SquadPhase.DungeonCompleteExit, afterSettle.Phase);
             Assert.True(afterSettle.TeleportOutOrder);
             Assert.Equal(SquadDungeonResetPhase.Exiting, afterSettle.DungeonResetPhase);
+        }
+
+        [Fact]
+        public void Coordinator_PendingChestAfterExitStarts_ResumesLootingUntilOriginalCap()
+        {
+            var coord = new SquadCoordinatorService();
+            var settings = CreateDungeonSettings();
+            var leader = MakeMemberState("TankA", 1UL, SquadRole.TankLeader, WoWClass.Warrior, insideDungeon: true);
+            var heal = WrapClient(MakeMemberState("HealB", 2UL, SquadRole.Healer, WoWClass.Priest, insideDungeon: true), 10_000L);
+            var snapshot = CompletedRampartsSnapshot();
+
+            var exiting = coord.EvaluateTick(
+                settings, leader, new[] { heal }, new SquadProfileSnapshot(), 0, 0, 0, 0f, 10_000L,
+                dungeon: snapshot);
+            Assert.Equal(SquadPhase.DungeonCompleteExit, exiting.Phase);
+            Assert.True(exiting.TeleportOutOrder);
+
+            leader.HasPendingDungeonLoot = true;
+            var hold = coord.EvaluateTick(
+                settings, leader, new[] { heal }, new SquadProfileSnapshot(), 0, 0, 0, 0f, 12_000L,
+                dungeon: snapshot);
+            Assert.True(hold.AwaitingCompletionLoot);
+            Assert.Equal(SquadPhase.Looting, hold.Phase);
+            Assert.Equal(SquadDungeonResetPhase.Completed, hold.DungeonResetPhase);
+            Assert.False(hold.DungeonResetPendingOutside);
+            Assert.False(hold.TeleportOutOrder);
+
+            var capped = coord.EvaluateTick(
+                settings, leader, new[] { heal }, new SquadProfileSnapshot(), 0, 0, 0, 0f, 40_000L,
+                dungeon: snapshot);
+            Assert.False(capped.AwaitingCompletionLoot);
+            Assert.Equal(SquadPhase.DungeonCompleteExit, capped.Phase);
+            Assert.True(capped.TeleportOutOrder);
         }
 
         [Fact]
