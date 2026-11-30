@@ -346,12 +346,12 @@ namespace Styx.PartyGrind
         public SquadDungeonLootMode DungeonLootMode { get; set; } = SquadDungeonLootMode.BossesOnly;
 
         [Setting]
-        [Styx.Helpers.DefaultValueAttribute(8)]
-        public int DungeonCompletionLootGraceSeconds { get; set; } = 8;
+        [Styx.Helpers.DefaultValueAttribute(15)]
+        public int DungeonCompletionLootGraceSeconds { get; set; } = 15;
 
         [Setting]
-        [Styx.Helpers.DefaultValueAttribute(30)]
-        public int DungeonCompletionLootMaxSeconds { get; set; } = 30;
+        [Styx.Helpers.DefaultValueAttribute(60)]
+        public int DungeonCompletionLootMaxSeconds { get; set; } = 60;
 
         [Setting]
         [Styx.Helpers.DefaultValueAttribute(true)]

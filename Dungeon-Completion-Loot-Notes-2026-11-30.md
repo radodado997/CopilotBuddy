@@ -18,10 +18,9 @@ leader `Ksionc`, tank `Bedogie`, healer `Bedoes`, `Sentino`, `Belmondo`).
   `16:04:27` with `Coordinator connection lost` + `Bot stopping! Reason: Main window is closing`.
   There is **no** `Looting Reinforced Fel Iron Chest` line and no exit line, because the session was
   closed while Nazan was still alive.
-- Consequence: the logs prove the loot machinery and the instant `dungeon complete` latch, but they do
-  not contain the end-of-run teleport that skips the chest. That step still needs an in-client rerun
-  (see "Validation" below); the code path itself is unambiguous in
-  `SquadCoordinatorService.EvaluateTick` / `SquadDungeonService.RunCompleteExitTick`.
+- Consequence: this run proves the loot machinery and the instant `dungeon complete` latch, but it was
+  stopped before the end-of-run teleport. The later 22:22 logs do contain that teleport — see the
+  "Second run" section below.
 
 ## Implemented (Phase 1 of the plan — PartyGrind)
 
@@ -59,6 +58,59 @@ leader `Ksionc`, tank `Bedogie`, healer `Bedoes`, `Sentino`, `Belmondo`).
    `WalkInPortalFarm` never sets `TeleportOutOrder`, and `HasAnyPendingCompletionLoot` ignores
    combat/dead members.
 
+## Second run (22:22 logs) — what the first iteration got wrong
+
+The 22:22 logs are from a build that already contains the Phase 1 gate, so they show it running:
+
+```
+22:35:54.497  Reset phase: Idle -> Completed                      (Nazan dies)
+22:35:54.905  Dungeon complete: holding exit for completion loot (grace=8s, cap=30s)
+22:35:54.905  [PartyGrind Phase] DungeonClearing -> Looting
+22:35:56.080  [PartyGrind Sync Bedogie] Resting                   (tank eats/drinks, rest branch > loot branch)
+22:35:57.261  [PartyGrind Sync Bedoes] Looting Vazruden           (warlock, boss corpse)
+22:35:59.955  [PartyGrind Sync Ksionc] Looting Nazan              (healer, boss corpse)
+22:36:09.027  Completion loot wait over: loot collected, exiting
+22:36:09.029  Dungeon: teleporting out of completed LFG instance
+```
+
+The gate opened, but it released 14 s later with the chest still unlooted. Three separate reasons:
+
+1. **The chest never entered the loot list.** `FindEligibleLoot`/`HasPendingDungeonLoot` required the
+   target to be within **25 yd of the leader**; the end chest sits on the Vazruden/Nazan platform ~30–35 yd
+   from where the tank stopped (-1394, 1744). That guard (meant to stop followers wandering) also hid the
+   chest from detection, so the settle window expired 8 s after the last boss corpse was looted.
+2. **Rest outranks loot.** The paladin tank was low on mana and the rest decorator (root #6) sits above the
+   loot decorator (root #9), so it ate/drank through the whole window and never walked to the chest.
+   `IsRestingPhaseActive()` is also part of `CanRunDungeonObjectScripts`, so the script chest handler was
+   blocked too.
+3. **A script-owned chest is not a `CanLoot` chest.** The include filter only accepted
+   `IsChest && CanLoot && !Locked` objects and `BossesOnly` mode only accepted `IsChest` objects, so a
+   chest that is locked / not yet `Ready` / classified as a mineral stayed invisible to the generic path.
+
+### Follow-up changes (second commit on this branch)
+
+- The loot path now knows the dungeon script's `[ObjectHandler]` entries
+  (`DungeonManager.GetObjectHandlerEntries()`). A registered object matches **by entry**, needs neither
+  `IsChest` nor `CanLoot` nor an unlocked state, and is accepted up to `CompletionChestRadius` (60 yd)
+  instead of 25 yd — in `SquadIncludeLootsFilter`, in `FindEligibleLoot` and in the pending-loot scan. That
+  makes the Ramparts chest visible to the tank (the designated chest looter) so it can be walked to and
+  `Interact()`ed.
+- `IsRestingPhaseActive()` returns false while `AwaitingCompletionLoot` is set and an eligible loot target
+  exists: the tank loots first and rests afterwards. Rest is unchanged when there is nothing to loot, and
+  the gate is still time-capped.
+- `RunLootBehavior` had the same 25 yd leader gate hard-coded after `FindEligibleLoot`, so a chest found at
+  34 yd was handed back as `RunStatus.Failure` and never approached. Both places now share
+  `MaxLootDistanceFromLeader()` (script object 60 yd, chest `LootTargeting.LootRadius`, corpse 25 yd).
+- Residual risk: the settle window still starts from the last *reported* pending loot, so if every member
+  already looted everything at the exact tick the instance flips to complete, the exit starts immediately and
+  a chest that spawns a moment later is missed. In the reported run the corpses kept the window open, so this
+  remained unchanged to avoid re-timing the existing coordinator tests.
+- Defaults raised: `DungeonCompletionLootGraceSeconds` 8 → 15, `DungeonCompletionLootMaxSeconds` 30 → 60.
+- **New diagnostic line** while the gate is open (coordinator, every 5 s):
+  `[PartyGrind Dungeon] Completion loot scan: 185168:Reinforced Fel Iron Chest d=34 my=34 sub=Chest chest=True canLoot=True locked=False inUse=False state=Ready script=True looted=False`
+  — that line settles the remaining unknown (does the chest exist, where, and how does the client classify
+  it) on the next run.
+
 ## Not done yet
 
 - **Phase 2 (DungeonBuddy)** — `ShouldMarkDungeonCompletedFromCurrentDungeon`,
@@ -75,5 +127,12 @@ leader `Ksionc`, tank `Bedogie`, healer `Bedoes`, `Sentino`, `Belmondo`).
 No .NET SDK is available in this environment, so `dotnet build CopilotBuddy.csproj -c Release
 /p:Platform=x86` and `dotnet test Tools/CopilotBuddy.PartyGrind.Tests/CopilotBuddy.PartyGrind.Tests.csproj -c Release /p:Platform=x86`
 must be run on Windows. `CONTRIBUTING.md` also requires an in-client log: 5-box Ramparts, and the log
-should show `Dungeon: teleporting out of completed LFG instance` only after the tank logged
-`Looting Reinforced Fel Iron Chest` (or the chest is gone), with the lockout/requeue cycle unchanged.
+should show
+- `Completion loot scan: … Reinforced Fel Iron Chest …` lines while the gate is open (chest is seen, at what
+  distance, and how the client classifies it),
+- `Moving to loot Reinforced Fel Iron Chest` / `Looting Reinforced Fel Iron Chest` from the tank,
+- and only then `Dungeon: teleporting out of completed LFG instance`, with the lockout/requeue cycle unchanged.
+
+If the scan line reports `no chest or script object within 60 yd` for the whole window, the chest is not
+reaching the object manager (server-side spawn delay or a different entry) and the next step is a
+spawn/entry dump rather than more engine changes.
