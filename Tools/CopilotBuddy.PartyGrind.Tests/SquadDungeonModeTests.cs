@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using CopilotBuddy.Bots.PartyGrind;
 using CopilotBuddy.Bots.PartyGrind.Forms;
 using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx;
@@ -1157,6 +1159,677 @@ namespace CopilotBuddy.PartyGrind.Tests
                 return "invited";
             });
             Assert.Equal(2, invites);
+        }
+
+        private static string FindRepoRelativeFile(string relativePath)
+        {
+            string normalized = relativePath.Replace('/', Path.DirectorySeparatorChar);
+            string direct = Path.Combine(AppContext.BaseDirectory, normalized);
+            if (File.Exists(direct))
+                return direct;
+
+            foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+            {
+                var dir = new DirectoryInfo(start);
+                while (dir != null)
+                {
+                    string candidate = Path.Combine(dir.FullName, normalized);
+                    if (File.Exists(candidate))
+                        return candidate;
+                    dir = dir.Parent;
+                }
+            }
+
+            throw new FileNotFoundException("Could not find repository file.", relativePath);
+        }
+
+        [Fact]
+        public void BlacklistedHotspotPoi_ClearsOnlyMatchingHotspotPoi()
+        {
+            var failedObjective = new WoWPoint(-491.81f, -61.12f, -90.83f);
+            var nearbyHotspot = new WoWPoint(-490.50f, -60.50f, -90.80f);
+            var distantHotspot = new WoWPoint(-486.84f, -112.27f, -90.83f);
+
+            Assert.True(SquadDungeonService.ShouldClearBlacklistedHotspotPoi(
+                Styx.Logic.POI.PoiType.Hotspot,
+                nearbyHotspot,
+                failedObjective));
+            Assert.False(SquadDungeonService.ShouldClearBlacklistedHotspotPoi(
+                Styx.Logic.POI.PoiType.Hotspot,
+                distantHotspot,
+                failedObjective));
+            Assert.False(SquadDungeonService.ShouldClearBlacklistedHotspotPoi(
+                Styx.Logic.POI.PoiType.Kill,
+                nearbyHotspot,
+                failedObjective));
+            Assert.False(SquadDungeonService.ShouldClearBlacklistedHotspotPoi(
+                Styx.Logic.POI.PoiType.Hotspot,
+                WoWPoint.Zero,
+                failedObjective));
+        }
+
+        [Fact]
+        public void ClosedDoorObstacle_DetectsForcefieldBlockingStep_AndFiltersAlternativeBossPaths()
+        {
+            var forcefield = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                149431U,
+                "forcefield",
+                new WoWPoint(-518.0f, -85.5f, -90.8f));
+            var unrelatedDoor = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                149432U,
+                "otherdoor",
+                new WoWPoint(-400.0f, 120.0f, -66.8f));
+
+            var playerPos = new WoWPoint(-520.82f, -84.96f, -90.83f);
+            var ogomLoc = new WoWPoint(-425.69f, -93.52f, -88.22f);
+            var step = new WoWPoint(-505.0f, -85.0f, -90.8f);
+            var blockedPath = new[]
+            {
+                playerPos,
+                new WoWPoint(-510.0f, -85.2f, -90.8f),
+                ogomLoc
+            };
+            var detourPath = new[]
+            {
+                playerPos,
+                new WoWPoint(-556.0f, -65.0f, -90.8f),
+                new WoWPoint(-467.0f, 95.0f, -90.8f),
+                new WoWPoint(-406.19f, 131.07f, -66.91f)
+            };
+
+            var found = SquadDungeonService.FindBlockingClosedDoor(
+                playerPos,
+                step,
+                ogomLoc,
+                blockedPath,
+                new[] { unrelatedDoor, forcefield });
+
+            Assert.True(found.HasValue);
+            Assert.Equal(149431U, found.Value.Entry);
+
+            var behindDoorWithinTolerance = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                999999U,
+                "behind_door",
+                new WoWPoint(-522.2f, -84.96f, -90.83f));
+
+            var preferredAhead = SquadDungeonService.FindBlockingClosedDoor(
+                playerPos,
+                step,
+                ogomLoc,
+                blockedPath,
+                new[] { behindDoorWithinTolerance, forcefield });
+            Assert.True(preferredAhead.HasValue);
+            Assert.Equal(149431U, preferredAhead.Value.Entry);
+
+            Assert.Null(SquadDungeonService.FindBlockingClosedDoor(
+                playerPos,
+                step,
+                ogomLoc,
+                blockedPath,
+                new[] { behindDoorWithinTolerance }));
+
+            var distantPlayer = new WoWPoint(-560.0f, -60.0f, -90.8f);
+            Assert.Null(SquadDungeonService.FindBlockingClosedDoor(
+                distantPlayer,
+                new WoWPoint(-545.0f, -60.0f, -90.8f),
+                new WoWPoint(-530.0f, -55.0f, -90.8f),
+                null,
+                new[] { forcefield }));
+
+            Assert.True(SquadDungeonService.DoesPathCrossAnyClosedDoor(
+                playerPos, blockedPath, ogomLoc, new[] { forcefield }));
+            Assert.False(SquadDungeonService.DoesPathCrossAnyClosedDoor(
+                playerPos, detourPath, detourPath[^1], new[] { forcefield }));
+
+            var observed = new Dictionary<(uint Entry, int X, int Y, int Z, uint MapId), SquadDungeonService.ObservedClosedDoor>();
+            SquadDungeonService.RecordObservedClosedDoor(observed, 109U, forcefield, 1_000_000L);
+            Assert.Single(observed);
+            Assert.Equal(
+                1_000_000L + SquadDungeonService.DoorBlockedStepBlacklistCooldownMs,
+                observed.Values.First().UntilUtcMs);
+        }
+
+        [Fact]
+        public void ClosedDoorObstacle_UsesLegEndpointsAndIgnoresObjectiveChordWhenPathExists()
+        {
+            var from = new WoWPoint(10f, 10f, 0f);
+            var step = new WoWPoint(10f, 20f, 0f);
+            var objective = new WoWPoint(30f, 10f, 0f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(1U, "Door", new WoWPoint(18f, 10f, 0f));
+            var detour = new[] { from, step, new WoWPoint(30f, 20f, 0f), objective };
+
+            Assert.True(SquadDungeonService.IsPointNearCorridorSegment(new WoWPoint(10f, 19f, 0f), from, step));
+            Assert.True(SquadDungeonService.IsPointNearCorridorSegment(step, from, step));
+            Assert.False(SquadDungeonService.IsPointNearCorridorSegment(new WoWPoint(10f, 21f, 0f), from, step));
+            Assert.Null(SquadDungeonService.FindBlockingClosedDoor(from, step, objective, detour, new[] { door }));
+            Assert.Equal(door, SquadDungeonService.FindBlockingClosedDoor(from, step, objective, null, new[] { door }));
+        }
+
+        [Fact]
+        public void FailedStepPathFallback_SkipsPassedLegsAndEndsAtTheFailedStep()
+        {
+            var from = new WoWPoint(20f, 16f, 0f);
+            var step = new WoWPoint(30f, 20f, 0f);
+            var turn = new WoWPoint(20f, 20f, 0f);
+            var path = new[]
+            {
+                new WoWPoint(10f, 10f, 0f),
+                new WoWPoint(20f, 10f, 0f),
+                turn,
+                new WoWPoint(40f, 20f, 0f),
+                new WoWPoint(40f, 30f, 0f),
+            };
+
+            Assert.Equal(new[] { turn, step }, SquadDungeonService.GetRemainingCachedPathToStep(from, step, path));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void PrimaryBossRoute_PrefersLiveBossButFallsBackToBreadcrumbWhenItsRouteIsBlocked(bool doorBlocksBoss)
+        {
+            var from = new WoWPoint(10f, 10f, 0f);
+            var crumb = new WoWPoint(10f, 25f, 0f);
+            var liveBoss = new WoWPoint(30f, 10f, 0f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(1U, "Door", new WoWPoint(18f, 10f, 0f));
+            int index = 0;
+            int selectedIndex = -1;
+
+            WoWPoint target = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                from, new[] { crumb }, liveBoss, liveBoss, 20f, liveBoss,
+                doorBlocksBoss ? new[] { door } : null,
+                ref index, ref selectedIndex, _ => false, _ => true,
+                out bool blocked, out bool complete, (start, end) => new[] { start, end });
+
+            Assert.Equal(doorBlocksBoss ? crumb : liveBoss, target);
+            Assert.Equal(0, index);
+            Assert.Equal(doorBlocksBoss ? 0 : -1, selectedIndex);
+            Assert.False(blocked);
+            Assert.False(complete);
+        }
+
+        [Fact]
+        public void PrimaryBossRoute_SkipsRoutesCrossingObservedDoorsAndAllowsLaterAlternatives()
+        {
+            var playerPos = new WoWPoint(-520.82f, -84.96f, -90.83f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                149431U,
+                "forcefield",
+                new WoWPoint(-518.0f, -85.5f, -90.8f));
+            var crumbInsideLair = new WoWPoint(-460.0f, -88.0f, -90.8f);
+            var bossInsideLair = new WoWPoint(-425.69f, -93.52f, -88.22f);
+            var safeCrumbOutside = new WoWPoint(-467.0f, 95.0f, -90.8f);
+
+            int idx = 0;
+            WoWPoint blockedPrimary = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                playerPos,
+                new[] { crumbInsideLair },
+                bossInsideLair,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                new[] { door },
+                ref idx,
+                _ => false,
+                _ => true,
+                out bool currentBossBlocked,
+                out bool routeComplete,
+                (from, to) => new[] { from, new WoWPoint(-510.0f, -85.2f, -90.8f), to });
+
+            Assert.Equal(WoWPoint.Zero, blockedPrimary);
+            Assert.True(currentBossBlocked);
+            Assert.False(routeComplete);
+
+            int bossOnlyIdx = 0;
+            WoWPoint blockedBossTarget = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                playerPos,
+                Array.Empty<WoWPoint>(),
+                bossInsideLair,
+                eligibleLiveBossLocation: bossInsideLair,
+                livePathDist: 95f,
+                rawLiveBossLocation: bossInsideLair,
+                new[] { door },
+                ref bossOnlyIdx,
+                _ => false,
+                _ => true,
+                out bool bossTargetBlocked,
+                out _,
+                (from, to) => new[] { from, new WoWPoint(-510.0f, -85.2f, -90.8f), to });
+
+            Assert.Equal(WoWPoint.Zero, blockedBossTarget);
+            Assert.True(bossTargetBlocked);
+
+            int safeIdx = 0;
+            WoWPoint unchangedPrimary = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                playerPos,
+                new[] { safeCrumbOutside },
+                bossInsideLair,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                new[] { door },
+                ref safeIdx,
+                _ => false,
+                _ => true,
+                out bool safeBlocked,
+                out _,
+                (from, to) => new[] { from, new WoWPoint(-556.0f, -65.0f, -90.8f), to });
+
+            Assert.Equal(safeCrumbOutside, unchangedPrimary);
+            Assert.False(safeBlocked);
+        }
+
+        [Fact]
+        public void AlternativeBossEligibility_RespectsFactionAndAllowsBlockedFallbackOrder()
+        {
+            var bothBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss
+            {
+                Entry = 5720U,
+                KillOrder = 9,
+                Faction = global::Bots.DungeonBuddy.Enums.BossAvailableToFaction.Both
+            };
+            var hordeOnlyBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss
+            {
+                Entry = 9001U,
+                KillOrder = 10,
+                Faction = global::Bots.DungeonBuddy.Enums.BossAvailableToFaction.Horde
+            };
+            var allianceOnlyBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss
+            {
+                Entry = 9002U,
+                KillOrder = 11,
+                Faction = global::Bots.DungeonBuddy.Enums.BossAvailableToFaction.Alliance
+            };
+
+            Assert.False(SquadDungeonService.IsAlternativeBossEligible(bothBoss, 7, currentBossBlocked: false, killOptionalBosses: false, isHorde: true));
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(bothBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: true));
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(bothBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: false));
+
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(hordeOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: true));
+            Assert.False(SquadDungeonService.IsAlternativeBossEligible(hordeOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: false));
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(hordeOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: null));
+
+            Assert.False(SquadDungeonService.IsAlternativeBossEligible(allianceOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: true));
+            Assert.True(SquadDungeonService.IsAlternativeBossEligible(allianceOnlyBoss, 7, currentBossBlocked: true, killOptionalBosses: false, isHorde: false));
+        }
+
+        [Fact]
+        public void CreateTankFaceAwayGroupUnit_ResolvesSelectorPerTickWithoutThrowingAtBuildTime()
+        {
+            var intOverloadComposite = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.CreateTankFaceAwayGroupUnit(10);
+            intOverloadComposite.Start(null!);
+            Assert.Equal(TreeSharp.RunStatus.Failure, intOverloadComposite.Tick(null!));
+
+            int evaluations = 0;
+            var dynamicComposite = new TreeSharp.PrioritySelector(
+                global::Bots.DungeonBuddy.Helpers.ScriptHelpers.CreateTankFaceAwayGroupUnit(
+                    () =>
+                    {
+                        evaluations++;
+                        return null;
+                    },
+                    10));
+            dynamicComposite.Start(null!);
+            Assert.Equal(TreeSharp.RunStatus.Failure, dynamicComposite.Tick(null!));
+            dynamicComposite.Stop(null!);
+            dynamicComposite.Start(null!);
+            Assert.Equal(TreeSharp.RunStatus.Failure, dynamicComposite.Tick(null!));
+            dynamicComposite.Stop(null!);
+            Assert.Equal(2, evaluations);
+        }
+
+        [Fact]
+        public void DungeonManager_IsolatesBrokenSiblingScript_AndCompilesRealSunkenTempleAndContinuousEvent()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "CopilotBuddyDungeonManagerTest_" + Guid.NewGuid().ToString("N"));
+            string classicDir = Path.Combine(tempRoot, "Classic");
+            Directory.CreateDirectory(classicDir);
+
+            try
+            {
+                string sunkenTempleSource = FindRepoRelativeFile("Dungeon Scripts/Classic/Sunken Temple.cs");
+                File.Copy(sunkenTempleSource, Path.Combine(classicDir, "Sunken Temple.cs"));
+
+                File.WriteAllText(
+                    Path.Combine(classicDir, "BrokenScript.cs"),
+                    "using Bots.DungeonBuddy;\nnamespace BrokenTest { public class BrokenDungeon : Dungeon { public override uint DungeonId => 99998; void Bad() { Bots.DungeonBuddy.Helpers.ScriptHelpers.MissingHelperMethod(); } } }");
+
+                File.WriteAllText(
+                    Path.Combine(classicDir, "ContinuousEventScript.cs"),
+                    "using Bots.DungeonBuddy;\nusing Bots.DungeonBuddy.Helpers;\nnamespace EventTest { public class ContinuousEventDungeon : Dungeon { public override uint DungeonId => 99999; public void Ping() { ScriptHelpers.NotifyContinuousDungeonEvent(); } } }");
+
+                global::Bots.DungeonBuddy.DungeonManager.ClearRegisteredScriptsForTests();
+                int errors = global::Bots.DungeonBuddy.DungeonManager.LoadDungeonScriptsFromRoot(tempRoot, includeBuiltInTypes: false);
+
+                Assert.Equal(1, errors);
+                Assert.True(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes.ContainsKey(28U));
+                Assert.True(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes.ContainsKey(99999U));
+                Assert.False(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes.ContainsKey(99998U));
+
+                using var dungeon = Activator.CreateInstance(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes[28U]) as global::Bots.DungeonBuddy.Dungeon;
+                Assert.NotNull(dungeon);
+                Assert.Equal(28U, dungeon!.DungeonId);
+
+                global::Bots.DungeonBuddy.Profiles.ProfileManager.LoadFromPath(
+                    FindRepoRelativeFile("Default Profiles/DungeonBuddy/Classic/Sunken Temple.xml"));
+                global::Bots.DungeonBuddy.DungeonManager.SetDungeonById(28U);
+                Assert.NotNull(global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon);
+                Assert.Equal(28U, global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon!.DungeonId);
+                Assert.Equal("SunkenTemple", global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon.GetType().Name);
+                Assert.Equal(14, global::Bots.DungeonBuddy.BossManager.Bosses.Count);
+            }
+            finally
+            {
+                global::Bots.DungeonBuddy.DungeonManager.ClearRegisteredScriptsForTests();
+                global::Bots.DungeonBuddy.BossManager.Reset();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, true);
+            }
+        }
+
+        [Fact]
+        public void AlternativeBossSelection_OnlyAdvancesPastCurrentKillOrderWhenCurrentBossIsBlocked()
+        {
+            Assert.True(SquadDungeonService.ShouldConsiderAlternativeBoss(1, 3, currentBossBlocked: false));
+            Assert.True(SquadDungeonService.ShouldConsiderAlternativeBoss(3, 3, currentBossBlocked: false));
+            Assert.False(SquadDungeonService.ShouldConsiderAlternativeBoss(4, 3, currentBossBlocked: false));
+            Assert.True(SquadDungeonService.ShouldConsiderAlternativeBoss(4, 3, currentBossBlocked: true));
+            Assert.True(SquadDungeonService.ShouldConsiderAlternativeBoss(4, null, currentBossBlocked: false));
+        }
+
+        [Fact]
+        public void AvoidanceDestinationCheck_RejectsZeroOrUnchangedFallbackPoint()
+        {
+            var here = new WoWPoint(-460f, -90f, -90.8f);
+            Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, WoWPoint.Zero));
+            Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, here));
+            Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, new WoWPoint(-460.2f, -90.2f, -90.8f)));
+            Assert.True(SquadDungeonService.HasUsableAvoidanceDestination(here, new WoWPoint(-468f, -90f, -90.8f)));
+        }
+
+        [Fact]
+        public void SunkenTempleWotlkProfileAndScript_RequireSixDefendersBeforeLairAndParseCleanly()
+        {
+            global::Bots.DungeonBuddy.BossManager.Reset();
+            string xmlPath = FindRepoRelativeFile("Default Profiles/DungeonBuddy/Classic/Sunken Temple.xml");
+            var profile = global::Bots.DungeonBuddy.Profiles.Profile.Load(xmlPath, out var errors);
+
+            Assert.Empty(errors);
+            Assert.Equal(28U, profile.DungeonId);
+
+            global::Bots.DungeonBuddy.BossManager.PopulateFromProfileAndType(profile, null);
+            var requiredBeforeLair = profile.BossEncounters
+                .OrderBy(b => b.KillOrder)
+                .Take(6)
+                .ToList();
+
+            Assert.Equal(
+                new uint[] { 5717U, 5716U, 5712U, 5713U, 5714U, 5715U },
+                requiredBeforeLair.Select(b => b.Entry).ToArray());
+            Assert.All(requiredBeforeLair, b => Assert.False(b.Optional));
+            Assert.NotEmpty(requiredBeforeLair[0].Path);
+
+            var ogom = profile.BossEncounters.First(b => b.Entry == 5711U);
+            var jammalan = profile.BossEncounters.First(b => b.Entry == 5710U);
+            var avatar = profile.BossEncounters.First(b => b.Entry == 8443U);
+            var eranikus = profile.BossEncounters.First(b => b.Entry == 5709U);
+
+            Assert.True(ogom.KillOrder > requiredBeforeLair[^1].KillOrder);
+            Assert.True(jammalan.KillOrder > ogom.KillOrder);
+            Assert.NotEmpty(ogom.Path);
+            Assert.True(avatar.Optional);
+            Assert.True(eranikus.IsFinal);
+            var firstBoss = global::Bots.DungeonBuddy.BossManager.SelectCurrentBoss(false, true);
+            Assert.NotNull(firstBoss);
+            Assert.Equal(5717U, firstBoss!.Entry);
+
+            string scriptPath = FindRepoRelativeFile("Dungeon Scripts/Classic/Sunken Temple.cs");
+            string scriptSource = File.ReadAllText(scriptPath);
+            var syntaxTree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(scriptSource);
+            Assert.DoesNotContain(
+                syntaxTree.GetDiagnostics(),
+                d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+
+            Assert.Contains("149431", scriptSource);
+            Assert.Contains("CallBehaviorMode.CurrentBoss", scriptSource);
+            Assert.DoesNotContain("CallBehaviorMode.Proximity", scriptSource);
+            Assert.DoesNotContain("[EncounterHandler(8317", scriptSource);
+        }
+
+        [Fact]
+        public void SelectPrimaryBossNavigationTarget_CommitsSkippedBreadcrumbRouteOnceSelectedLaterBreadcrumbIsReached()
+        {
+            var c0 = new WoWPoint(10f, 0f, 0f);
+            var c1 = new WoWPoint(20f, 0f, 0f);
+            var bossLoc = new WoWPoint(40f, 0f, 0f);
+            var crumbs = new[] { c0, c1 };
+            int breadcrumbIndex = 0;
+            int selectedBreadcrumbIndex = -1;
+
+            WoWPoint firstPick = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                new WoWPoint(0f, 0f, 0f),
+                crumbs,
+                bossLoc,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                activeClosedDoors: null,
+                ref breadcrumbIndex,
+                ref selectedBreadcrumbIndex,
+                pt => pt == c0,
+                _ => true,
+                out bool blocked1,
+                out bool complete1);
+
+            Assert.Equal(c1, firstPick);
+            Assert.False(blocked1);
+            Assert.False(complete1);
+            Assert.Equal(0, breadcrumbIndex);
+            Assert.Equal(1, selectedBreadcrumbIndex);
+
+            WoWPoint recoveredPick = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                new WoWPoint(5f, 0f, 0f),
+                crumbs,
+                bossLoc,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                activeClosedDoors: null,
+                ref breadcrumbIndex,
+                ref selectedBreadcrumbIndex,
+                _ => false,
+                _ => true,
+                out _,
+                out bool recoveredComplete);
+
+            Assert.Equal(c0, recoveredPick);
+            Assert.False(recoveredComplete);
+            Assert.Equal(0, breadcrumbIndex);
+            Assert.Equal(0, selectedBreadcrumbIndex);
+
+            breadcrumbIndex = 0;
+            selectedBreadcrumbIndex = 1;
+            WoWPoint afterReachingSkipped = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                c1,
+                crumbs,
+                bossLoc,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                activeClosedDoors: null,
+                ref breadcrumbIndex,
+                ref selectedBreadcrumbIndex,
+                pt => pt == c0,
+                _ => true,
+                out bool blocked2,
+                out bool complete2);
+
+            Assert.Equal(bossLoc, afterReachingSkipped);
+            Assert.False(blocked2);
+            Assert.True(complete2);
+            Assert.Equal(2, breadcrumbIndex);
+            Assert.Equal(-1, selectedBreadcrumbIndex);
+        }
+
+        [Fact]
+        public void ComputeTankFaceAwayPoint_RotatesOppositePartyMidAngleByPi()
+        {
+            var boss = new WoWPoint(100f, 200f, 0f);
+            float distance = 8f;
+
+            WoWPoint oppositeEast = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputeTankFaceAwayPoint(boss, distance, 0f);
+            Assert.Equal(92f, oppositeEast.X, 3);
+            Assert.Equal(200f, oppositeEast.Y, 3);
+
+            WoWPoint oppositeNortheast = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputeTankFaceAwayPoint(boss, distance, (float)(Math.PI / 4.0));
+            Assert.True(oppositeNortheast.X < boss.X);
+            Assert.True(oppositeNortheast.Y < boss.Y);
+            Assert.Equal(distance, boss.Distance2D(oppositeNortheast), 3);
+        }
+
+        [Fact]
+        public void ComputePartyMidAngle_FacesTankAwayFromPartyAcrossPiBoundary()
+        {
+            var boss = new WoWPoint(100f, 200f, 0f);
+            float midAngle = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputePartyMidAngle(
+                [MathF.PI - 0.1f, -MathF.PI + 0.1f]);
+
+            Assert.Equal(MathF.PI, MathF.Abs(midAngle), 3);
+            WoWPoint destination = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputeTankFaceAwayPoint(boss, 8f, midAngle);
+            Assert.Equal(108f, destination.X, 3);
+            Assert.Equal(200f, destination.Y, 3);
+            Assert.Equal(-1.25f, global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputePartyMidAngle([-1.25f]));
+        }
+
+        [Fact]
+        public void SelectFallbackHotspot_SkipsHotspotsCrossedByObservedClosedDoors()
+        {
+            var player = new WoWPoint(-560f, -65f, -90.8f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                149431U,
+                "Forcefield",
+                new WoWPoint(-518f, -85.5f, -90.8f));
+            var behindDoorHotspot = new WoWPoint(-500f, -85.5f, -90.8f);
+            var reachableHotspot = new WoWPoint(-540f, -50f, -90.8f);
+            int hotspotIndex = 0;
+            var visited = new HashSet<int>();
+
+            WoWPoint selected = SquadDungeonService.SelectFallbackHotspot(
+                player,
+                new[] { behindDoorHotspot, reachableHotspot },
+                ref hotspotIndex,
+                visited,
+                _ => false,
+                new[] { door },
+                (from, to) => to == behindDoorHotspot
+                    ? new[] { from, door.Location, to }
+                    : new[] { from, new WoWPoint(-550f, -55f, -90.8f), to });
+
+            Assert.Equal(reachableHotspot, selected);
+            Assert.Equal(0, hotspotIndex);
+
+            WoWPoint noneReachable = SquadDungeonService.SelectFallbackHotspot(
+                player,
+                new[] { behindDoorHotspot },
+                ref hotspotIndex,
+                new HashSet<int>(),
+                _ => false,
+                new[] { door },
+                (from, to) => new[] { from, door.Location, to });
+
+            Assert.Equal(WoWPoint.Zero, noneReachable);
+        }
+
+        [Fact]
+        public void SunkenTempleUnderwaterEntrance_RoutesSurfaceRoofDiveAndTunnelStagesCleanly()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "CopilotBuddySunkenEntranceTest_" + Guid.NewGuid().ToString("N"));
+            string classicDir = Path.Combine(tempRoot, "Classic");
+            Directory.CreateDirectory(classicDir);
+
+            try
+            {
+                File.Copy(
+                    FindRepoRelativeFile("Dungeon Scripts/Classic/Sunken Temple.cs"),
+                    Path.Combine(classicDir, "Sunken Temple.cs"));
+
+                global::Bots.DungeonBuddy.DungeonManager.ClearRegisteredScriptsForTests();
+                int errors = global::Bots.DungeonBuddy.DungeonManager.LoadDungeonScriptsFromRoot(tempRoot, includeBuiltInTypes: false);
+                Assert.Equal(0, errors);
+                Assert.True(global::Bots.DungeonBuddy.DungeonManager.RegisteredDungeonTypes.TryGetValue(28U, out var stType));
+
+                using var dungeon = Activator.CreateInstance(stType!) as global::Bots.DungeonBuddy.Dungeon;
+                Assert.NotNull(dungeon);
+
+                WoWPoint entrance = dungeon!.Entrance;
+                Assert.True(dungeon.HandlesEntranceApproach(entrance));
+
+                var resolveMethod = stType!.GetMethod("ResolveEntranceApproach");
+                Assert.NotNull(resolveMethod);
+
+                static (string Phase, WoWPoint Waypoint) Resolve(
+                    System.Reflection.MethodInfo method,
+                    WoWPoint pos,
+                    bool isSwimming,
+                    bool hasLiquid,
+                    WoWPoint dest)
+                {
+                    object?[] args = { pos, isSwimming, hasLiquid, dest, WoWPoint.Zero };
+                    object? result = method.Invoke(null, args);
+                    return (result!.ToString()!, (WoWPoint)args[4]!);
+                }
+
+                var graveyard = Resolve(resolveMethod!, new WoWPoint(-10567.8f, -3377.2f, 22.3f), false, false, entrance);
+                Assert.Equal("SurfaceApproach", graveyard.Phase);
+                Assert.True(graveyard.Waypoint.Y > -3850f);
+
+                var stuckAbovePortal = Resolve(resolveMethod!, new WoWPoint(-10292.5f, -3990.7f, 18.33f), false, true, entrance);
+                Assert.Equal("SurfaceApproach", stuckAbovePortal.Phase);
+                Assert.Equal(graveyard.Waypoint, stuckAbovePortal.Waypoint);
+                Assert.Equal(
+                    stuckAbovePortal.Waypoint,
+                    global::Bots.DungeonBuddy.DungeonManager.ResolveEntranceApproachWaypoint(28U, new WoWPoint(-10292.5f, -3990.7f, 18.33f), entrance));
+
+                var breakSurface = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3844.0f, 18.33f), false, true, entrance);
+                Assert.Equal("BreakWaterSurface", breakSurface.Phase);
+                Assert.True(breakSurface.Waypoint.Z < -30f);
+
+                Assert.True(PartyGrindBot.ShouldResetGhostApproachProgress(stuckAbovePortal.Waypoint, breakSurface.Waypoint));
+
+                var divingDown = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3846.0f, 5.0f), true, false, entrance);
+                Assert.Equal("SwimDiveToDoor", divingDown.Phase);
+                Assert.Equal(breakSurface.Waypoint, divingDown.Waypoint);
+
+                var swimThroughArch = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3856.0f, -35.0f), true, false, entrance);
+                Assert.Equal("SwimToVestibule", swimThroughArch.Phase);
+                Assert.True(swimThroughArch.Waypoint.Y < -3868f && swimThroughArch.Waypoint.Z <= -38f);
+
+                var stillWetPastArch = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3871.0f, -39.0f), true, false, entrance);
+                Assert.Equal("SwimToVestibule", stillWetPastArch.Phase);
+                Assert.True(stillWetPastArch.Waypoint.Y < -3900f);
+
+                var dryVestibule = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3871.0f, -39.0f), false, false, entrance);
+                Assert.Equal("TunnelNavigate", dryVestibule.Phase);
+                Assert.Equal(stillWetPastArch.Waypoint, dryVestibule.Waypoint);
+
+                var stairs = Resolve(resolveMethod!, new WoWPoint(-10272.6f, -3915.2f, -55.8f), false, false, entrance);
+                Assert.Equal("TunnelNavigate", stairs.Phase);
+                Assert.True(stairs.Waypoint.Y < -3930f && stairs.Waypoint.Z < -65f);
+
+                var lowerHall = Resolve(resolveMethod!, new WoWPoint(-10282.0f, -3940.4f, -70.9f), false, false, entrance);
+                Assert.Equal("TunnelNavigate", lowerHall.Phase);
+                Assert.True(lowerHall.Waypoint.Y < -3980f);
+
+                var nearPortal = Resolve(resolveMethod!, new WoWPoint(-10290.0f, -3990.5f, -70.8f), false, false, entrance);
+                Assert.Equal("DirectPortal", nearPortal.Phase);
+                Assert.Equal(entrance, nearPortal.Waypoint);
+            }
+            finally
+            {
+                global::Bots.DungeonBuddy.DungeonManager.ClearRegisteredScriptsForTests();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, true);
+            }
         }
 
         [Fact]

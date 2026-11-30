@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<DungeonBuddyProfile>
+  <Name>Sunken Temple</Name>
+  <DungeonId>28</DungeonId>
+  <BossEncounters>
+    <Boss isFinal="false" entry="5717" name="Zul'Lor" killOrder="1" optional="false" X="-406.189" Y="131.068" Z="-66.914">
+      <Path>
+        <Hotspot X="-345.3" Y="145.3" Z="-69.5" />
+        <Hotspot X="-378.1" Y="141.5" Z="-53.9" />
+        <Hotspot X="-394.1" Y="156.2" Z="-53.9" />
+      </Path>
+    </Boss>
+    <Boss isFinal="false" entry="5716" name="Mijan" killOrder="2" optional="false" X="-467.396" Y="165.997" Z="-66.703">
+      <Path>
+        <Hotspot X="-442.4" Y="187.5" Z="-53.9" />
+      </Path>
+    </Boss>
+    <Boss isFinal="false" entry="5712" name="Zolo" killOrder="3" optional="false" X="-528.646" Y="130.163" Z="-66.753">
+      <Path>
+        <Hotspot X="-526.9" Y="167.7" Z="-54.1" />
+        <Hotspot X="-557.2" Y="133.7" Z="-53.9" />
+      </Path>
+    </Boss>
+    <Boss isFinal="false" entry="5713" name="Gasher" killOrder="4" optional="false" X="-527.969" Y="59.452" Z="-66.719">
+      <Path>
+        <Hotspot X="-555.9" Y="82.1" Z="-53.9" />
+      </Path>
+    </Boss>
+    <Boss isFinal="false" entry="5714" name="Loro" killOrder="5" optional="false" X="-466.655" Y="24.426" Z="-66.791">
+      <Path>
+        <Hotspot X="-521.5" Y="22.2" Z="-53.9" />
+        <Hotspot X="-475.3" Y="0.6" Z="-53.9" />
+      </Path>
+    </Boss>
+    <Boss isFinal="false" entry="5715" name="Hukku" killOrder="6" optional="false" X="-405.506" Y="60.457" Z="-67.068">
+      <Path>
+        <Hotspot X="-400.1" Y="30.8" Z="-53.9" />
+      </Path>
+    </Boss>
+    <Boss isFinal="false" entry="5711" name="Ogom the Wretched" killOrder="7" optional="false" X="-425.694" Y="-93.524" Z="-88.224">
+      <Path>
+        <Hotspot X="-380.9" Y="48.9" Z="-53.9" />
+        <Hotspot X="-359.4" Y="7.0" Z="-69.4" />
+        <Hotspot X="-425.2" Y="5.7" Z="-90.8" />
+        <Hotspot X="-517.2" Y="-9.4" Z="-90.8" />
+        <Hotspot X="-541.4" Y="-67.5" Z="-90.8" />
+        <Hotspot X="-483.7" Y="-91.8" Z="-90.7" />
+      </Path>
+    </Boss>
+    <Boss isFinal="false" entry="5710" name="Jammal'an the Prophet" killOrder="8" optional="false" X="-425.894" Y="-86.075" Z="-88.224" />
+    <Boss isFinal="false" entry="5720" name="Weaver" killOrder="9" optional="false" X="-447.360" Y="106.484" Z="-90.757">
+      <Path>
+        <Hotspot X="-483.7" Y="-91.8" Z="-90.7" />
+        <Hotspot X="-541.4" Y="-67.5" Z="-90.8" />
+        <Hotspot X="-517.2" Y="-9.4" Z="-90.8" />
+        <Hotspot X="-463.9" Y="62.4" Z="-91.5" />
+      </Path>
+    </Boss>
+    <Boss isFinal="false" entry="5721" name="Dreamscythe" killOrder="10" optional="false" X="-431.1" Y="78.4" Z="-91.0" />
+    <Boss isFinal="false" entry="8443" name="Avatar of Hakkar" killOrder="11" optional="true" X="-467.922" Y="257.830" Z="-90.744" />
+    <Boss isFinal="false" entry="5719" name="Morphaz" killOrder="12" optional="false" X="-673.356" Y="93.970" Z="-90.833">
+      <Path>
+        <Hotspot X="-542.7" Y="94.3" Z="-90.9" />
+        <Hotspot X="-587.1" Y="93.5" Z="-90.9" />
+        <Hotspot X="-657.5" Y="96.1" Z="-90.7" />
+      </Path>
+    </Boss>
+    <Boss isFinal="false" entry="5722" name="Hazzas" killOrder="13" optional="false" X="-673.369" Y="83.966" Z="-90.834" />
+    <Boss isFinal="true" entry="5709" name="Shade of Eranikus" killOrder="14" optional="false" X="-659.994" Y="-34.033" Z="-90.752" />
+  </BossEncounters>
+  <Blackspots>
+  </Blackspots>
+</DungeonBuddyProfile>

@@ -1877,6 +1877,14 @@ namespace Bots.DungeonBuddy.Helpers
         /// </summary>
         public static bool EventInProcess { get; set; }
 
+        public static long LastContinuousDungeonEventUtcMs { get; private set; }
+
+        public static void NotifyContinuousDungeonEvent()
+        {
+            LastContinuousDungeonEventUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            DungeonManager.MarkContinuousObjectEvent();
+        }
+
         private enum MovementBlockType
         {
             MoveTo,
@@ -2166,16 +2174,22 @@ namespace Bots.DungeonBuddy.Helpers
         /// </summary>
         public static Composite CreateTankFaceAwayGroupUnit(int maxDistance)
         {
-            return CreateTankFaceAwayGroupUnit(StyxWoW.Me.CurrentTarget, maxDistance);
+            return CreateTankFaceAwayGroupUnit(() => StyxWoW.Me?.CurrentTarget, maxDistance);
         }
 
-        public static Composite CreateTankFaceAwayGroupUnit(WoWUnit unit, int maxDistance)
+        public static Composite CreateTankFaceAwayGroupUnit(WoWUnit? unit, int maxDistance)
+        {
+            return CreateTankFaceAwayGroupUnit(() => unit, maxDistance);
+        }
+
+        internal static Composite CreateTankFaceAwayGroupUnit(Func<WoWUnit?> unitSelector, int maxDistance)
         {
             int maxDistanceSqr = maxDistance * maxDistance;
 
             return new Action(ctx =>
             {
-                if (unit == null || !StyxWoW.Me.IsTank() || !StyxWoW.Me.IsActuallyInCombat || unit.IsFriendly)
+                WoWUnit? unit = unitSelector();
+                if (unit == null || StyxWoW.Me == null || !StyxWoW.Me.IsTank() || !StyxWoW.Me.IsActuallyInCombat || unit.IsFriendly)
                     return RunStatus.Failure;
 
                 WoWPoint unitLocation = unit.Location;
@@ -2192,11 +2206,11 @@ namespace Bots.DungeonBuddy.Helpers
                     .Select(direction => (float)Math.Atan2(direction.Y, direction.X))
                     .ToArray();
 
-                float midAngle = (angles.Max() + angles.Min()) / 2f;
+                float midAngle = ComputePartyMidAngle(angles);
                 float distance = Math.Min((float)unit.Distance, unit.MeleeRange());
 
                 WoWPoint destination = Avoidance.Helpers.SnapToNavHeight(
-                    WoWMathHelper.GetPointAt(unitLocation, distance, -midAngle, 0f));
+                    ComputeTankFaceAwayPoint(unitLocation, distance, midAngle));
 
                 if (StyxWoW.Me.Location.DistanceSqr(destination) <= 0.5
                     || !Navigator.CanNavigateFully(StyxWoW.Me.Location, destination))
@@ -2213,6 +2227,19 @@ namespace Bots.DungeonBuddy.Helpers
 
                 return RunStatus.Success;
             });
+        }
+
+        internal static float ComputePartyMidAngle(float[] angles)
+        {
+            if (angles.Length == 1)
+                return angles[0];
+
+            return (float)Math.Atan2(angles.Sum(angle => Math.Sin(angle)), angles.Sum(angle => Math.Cos(angle)));
+        }
+
+        internal static WoWPoint ComputeTankFaceAwayPoint(WoWPoint unitLocation, float distance, float midAngle)
+        {
+            return WoWMathHelper.GetPointAt(unitLocation, distance, midAngle + (float)Math.PI, 0f);
         }
 
         /// <summary>
@@ -2269,11 +2296,6 @@ namespace Bots.DungeonBuddy.Helpers
         public static Composite CreateTalkToNpc(Func<WoWUnit> unitSelector)
         {
             return CreateTalkToNpc(unitSelector, 0);
-        }
-
-        public static void NotifyContinuousDungeonEvent()
-        {
-            DungeonManager.MarkContinuousObjectEvent();
         }
 
         public static Composite CreateTalkToNpc(Func<WoWUnit> unitSelector, int gossipIndex)

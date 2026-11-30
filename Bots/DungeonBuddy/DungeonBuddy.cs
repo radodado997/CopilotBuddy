@@ -1580,7 +1580,7 @@ namespace Bots.DungeonBuddy
                                     // method_95: Navigator.MoveTo(entrance)
                                     var entrance = GetDungeonEntrance();
                                     if (entrance != WoWPoint.Zero)
-                                        Navigator.MoveTo(entrance);
+                                        DungeonManager.MoveToDungeonEntrance(DungeonManager.CurrentDungeon?.DungeonId ?? 0U, entrance);
                                     return RunStatus.Running;
                                 })
                             )
@@ -1643,7 +1643,7 @@ namespace Bots.DungeonBuddy
                         {
                             var entrance = GetDungeonEntrance();
                             if (entrance != WoWPoint.Zero)
-                                Navigator.MoveTo(entrance);
+                                DungeonManager.MoveToDungeonEntrance(DungeonManager.CurrentDungeon?.DungeonId ?? 0U, entrance);
                             return RunStatus.Running;
                         }),
 
@@ -1839,7 +1839,7 @@ namespace Bots.DungeonBuddy
                         }
 
                         // HB outside-instance portal travel keeps driving toward entrance until map changes.
-                        Navigator.MoveTo(entrance);
+                        DungeonManager.MoveToDungeonEntrance(selectedDungeonId, entrance);
                         return RunStatus.Success;
                     })
                 )
