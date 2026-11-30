@@ -120,8 +120,9 @@ namespace Singular.ClassSpecific.Paladin
                         Spell.Cast("Hammer of the Righteous"),
                         Spell.Cast("Hammer of Justice", ctx => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty),
                         Spell.Cast("Consecration", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
-                        // WotLK: Holy Wrath only affects undead/demon targets.
-                        Spell.Cast("Holy Wrath", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsUndeadOrDemon()),
+                        // WotLK: Holy Wrath is a self-centred AoE — it hits undead/demons within 10 yds of us,
+                        // regardless of what the current target is.
+                        Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
                         Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly),
                         // WotLK: one judgement slot — prefer Wisdom, fall back to Light only if Wisdom is unknown.
                         Spell.Cast("Judgement of Wisdom", ret => SpellManager.HasSpell("Judgement of Wisdom")),
@@ -131,7 +132,8 @@ namespace Singular.ClassSpecific.Paladin
                         Movement.CreateFaceTargetBehavior(),
                         Helpers.Common.CreateAutoAttack(true),
                         Spell.Cast("Judgement of Light", ret => !SpellManager.HasSpell("Judgement of Wisdom") && SpellManager.HasSpell("Judgement of Light")),
-                        // WotLK Level 60: Shield of Righteousness needs level 75 — Exorcism fills vs undead/demon.
+                        // WotLK Level 60: Shield of Righteousness needs level 75 — guarded, so 75+ keeps the filler.
+                        Spell.Cast("Shield of Righteousness", ret => SpellManager.HasSpell("Shield of Righteousness")),
                         Spell.Cast("Exorcism", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsUndeadOrDemon()),
                         Movement.CreateMoveToMeleeBehavior(true)
                         )),
@@ -139,7 +141,8 @@ namespace Singular.ClassSpecific.Paladin
 		// WotLK Level 60: Divine Plea needs level 71 — guarded, so it is simply skipped at 60.
 		Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
                 Safers.EnsureTarget(),
-                // WotLK Level 60: Shield of Righteousness needs level 75 — guarded out of the rotation.
+                // WotLK Level 60: Shield of Righteousness needs level 75 — guarded, so 75+ keeps the filler.
+                Spell.Cast("Shield of Righteousness", ret => SpellManager.HasSpell("Shield of Righteousness")),
                 Spell.Cast("Hammer of Justice", ret => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty),
                 Spell.Cast("Judgement of Wisdom", ret => SpellManager.HasSpell("Judgement of Wisdom")),
                 Spell.WaitForCast(false),
@@ -148,13 +151,14 @@ namespace Singular.ClassSpecific.Paladin
                 Helpers.Common.CreateAutoAttack(true),
                 Spell.Cast("Judgement of Light", ret => !SpellManager.HasSpell("Judgement of Wisdom") && SpellManager.HasSpell("Judgement of Light")),
                 Spell.Cast("Exorcism", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsUndeadOrDemon()),
-                // WotLK: Hammer of Wrath also usable on undead/demon above 20%.
-                Spell.Cast("Hammer of Wrath", ret => StyxWoW.Me.CurrentTarget != null && (StyxWoW.Me.CurrentTarget.HealthPercent <= 20 || StyxWoW.Me.CurrentTarget.IsUndeadOrDemon())),
+                // WotLK: Hammer of Wrath is usable only on targets at 20% health or less.
+                Spell.Cast("Hammer of Wrath", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.HealthPercent <= 20),
                 Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly),
                 // Don't waste mana on cons if its not a boss.
                 Spell.Cast("Consecration", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
-                // WotLK: Holy Wrath only affects undead/demon targets.
-                Spell.Cast("Holy Wrath", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsUndeadOrDemon()),
+                // WotLK: Holy Wrath is a self-centred AoE — it hits undead/demons within 10 yds of us,
+                // regardless of what the current target is.
+                Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
                 Movement.CreateMoveToMeleeBehavior(true));
         }
 
@@ -192,7 +196,8 @@ namespace Singular.ClassSpecific.Paladin
                         "Hand of Reckoning",
                         ret => TankManager.Instance.NeedToTaunt.FirstOrDefault(),
                         ret => SingularSettings.Instance.EnableTaunting && !Styx.PartyGrind.SquadContext.IsActive && TankManager.Instance.NeedToTaunt.Count != 0),
-                    // WotLK: Avenging Wrath is a Retribution talent — not available to Protection.
+                    // WotLK Level 60: Avenging Wrath is a level 70 trainer ability — guarded, used again from 70.
+                    Spell.BuffSelf("Avenging Wrath", ret => SpellManager.HasSpell("Avenging Wrath")),
                     Spell.BuffSelf(
                         "Lay on Hands",
                         ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.LayOnHandsHealth && !StyxWoW.Me.HasAura("Forbearance")),

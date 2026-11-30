@@ -45,15 +45,15 @@ wiedza o poziomach jest w tym dokumencie.
 | Judgement of Wisdom / Light | 44 / 44 | ✔ | jeden slot debuffa → priorytet Wisdom, Light tylko jako fallback |
 | Consecration | 20 | ✔ | bez zmian |
 | Exorcism | 20 | ✔ | **dodane** jako wypełniacz vs undead/demon |
-| Holy Wrath | 50 | ✔ | **dodany warunek** undead/demon (inaczej tylko marnuje GCD) |
-| Hammer of Wrath | 44 | ✔ | **dodany warunek** undead/demon także powyżej 20% HP |
+| Holy Wrath | 50 | ✔ | **warunek**: okoliczne undead/demony w promieniu 10 j od paladyna |
+| Hammer of Wrath | 44 | ✔ | **warunek**: tylko cel na ≤20% HP (bez wyjątku undead/demon w 3.3.5a) |
 | Hammer of Justice | 8 | ✔ | bez zmian |
 | Divine Protection | 6 | ✔ | bez zmian |
 | Divine Shield | 34 | ✔ | bez zmian (tylko BG, ≤20% HP) |
 | Lay on Hands | 10 | ✔ | bez zmian |
 | Hand of Freedom / Reckoning | 42 / 16 | ✔ | bez zmian |
-| Shield of Righteousness | **75** | ✘ | **usunięte** z rotacji (było martwą pozycją) |
-| Avenging Wrath | **talent Ret (41 pkt)** | ✘ dla Prot | **usunięte** z CombatBuffs |
+| Shield of Righteousness | **75** | ✘ | bramka `HasSpell` — 60 pomija, 75+ używa jako filler |
+| Avenging Wrath | **70 (trener, wszystkie specy)** | ✘ | bramka `HasSpell` w CombatBuffs — od 70 znów używane |
 | Divine Plea | **71** | ✘ | bramka `HasSpell` + warunek HP > 70% (kara −50% do leczenia) |
 | Crusader Aura | 62 | ✘ | bramka `HasSpell` w `Paladin/Common.cs` |
 
@@ -65,8 +65,10 @@ wiedza o poziomach jest w tym dokumencie.
    pomijane na 60.
 3. Judgement: koniec z „ping-pongiem” Wisdom/Light — Wisdom (mana dla tanka) ma priorytet, Light tylko gdy Wisdom
    nie jest znane.
-4. `Holy Wrath` i `Hammer of Wrath` dostają poprawne warunki celu (undead/demon), więc nie blokują kolejnych pozycji.
-5. `Exorcism` jako wypełniacz na undead/demon tam, gdzie wcześniej stało `Shield of Righteousness` (75).
+4. `Holy Wrath` sprawdza teraz okoliczne undead/demony w promieniu 10 j od paladyna (to AoE wokół nas, a nie
+   zaklęcie na aktualny cel), a `Hammer of Wrath` wymaga celu na ≤20% HP — w 3.3.5a nie ma wyjątku dla undead/demonów.
+5. `Exorcism` jako wypełniacz na undead/demon; `Shield of Righteousness` i `Avenging Wrath` zostały przywrócone za
+   bramką `HasSpell`, więc postać 75+/70+ nadal ich używa, a 60. poziom po prostu je pomija.
 
 ---
 
@@ -79,7 +81,8 @@ wiedza o poziomach jest w tym dokumencie.
 | Cat Form / Bear Form / Dire Bear Form | 20 / 10 / 40 | ✔ | bez zmian |
 | Prowl, Pounce, Dash, Cower | ≤42 | ✔ | bez zmian |
 | Shred, Claw, Rake, Rip, Ferocious Bite | ≤32 | ✔ | bez zmian |
-| Mangle (Cat), Mangle (Bear), Lacerate | talenty Feral | ✔ | bez zmian (bramką jest `CanCast`) |
+| Mangle (Cat), Mangle (Bear) | talenty Feral | ✔ | bez zmian (bramką jest `CanCast`) |
+| Lacerate | **66 (trener)** | ✘ | tylko sekcja bear; na 60 pomijane przez `CanCast` (rola: cat DPS) |
 | Tiger's Fury | 40 | ✔ | **zmieniony warunek** (tylko przy niedoborze energii) |
 | Berserk | talent 51 pkt Feral | ✔ (przy pełnym drzewie) | bramki `HasSpell` już były |
 | Survival Instincts, Barkskin, Frenzied Regeneration, Enrage | ≤50 / talent | ✔ | bez zmian |
@@ -202,11 +205,11 @@ postać po prostu pominie zaklęcie albo użyje go, jeśli je ma.)
 - `Crusader Aura` — potwierdzić poziom (62) na konkretnym serwerze.
 - `Seal of Vengeance` / `Seal of Corruption` — potwierdzić czy serwer nie udostępnia ich wcześniej (64).
 - `Exorcism` — sprawdzić zachowanie `IsUndeadOrDemon()` dla nietypowych mobów (np. demonskie addy w dungeonach).
-- `Holy Wrath` — czy serwer poprawnie odrzuca rzut na cel inny niż undead/demon.
+- `Holy Wrath` — czy zaklęcie wymaga jakiegokolwiek celu (jeśli nie, warunek „okoliczne undead/demony w 10 j” jest jedynym potrzebnym).
 
 **Feral Druid**
 - `Berserk` — czy postać z 51 punktami w Feral ma go na 60 (przy drzewie hybrydowym bramka go pominie).
-- `Lacerate`, `Mangle`, `Survival Instincts` — dostępność zależy od konkretnego builda talentów.
+- `Lacerate` (66, trener) — potwierdzić poziom nauki; `Mangle`, `Survival Instincts` — zależą od builda talentów.
 - Kolejność Rip/Ferocious Bite na 60 — ocenić w logach czy nie warto odświeżać Rip wcześniej przy niskim AP.
 
 **Frost Mage**
@@ -223,10 +226,34 @@ postać po prostu pominie zaklęcie albo użyje go, jeśli je ma.)
 - `Prayer of Mending` — potwierdzić poziom (68 w 3.3.5a); jeśli serwer daje wcześniej, bramka automatycznie ją włączy.
 - `Inner Focus` — czy postać ma ten talent (bez niego wpis jest pomijany).
 - `Guardian Spirit`, `Circle of Healing`, `Lightwell` — zależą od buildu Holy.
-- `Prayer of Healing` bez Serendipity — ocenić w logach zużycie many na 60 (można podnieść próg z 40% many w
-  `PriestSettings`).
+- `Prayer of Healing` bez Serendipity — ocenić w logach zużycie many na 60; próg jest zahardkodowany w
+  `Priest/Holy.cs` (`StyxWoW.Me.ManaPercent > 40`), więc zmiana wymaga edycji tego warunku (nie ma go w `PriestSettings`).
 
 ---
+
+## Uwagi z review PR #39 — co poprawiono, co odrzucono
+
+**Poprawione w kodzie**
+
+| Uwaga | Zmiana |
+|---|---|
+| Rake używał `Spell.Buff`, więc warunek odświeżenia przy ≤3 s był martwy | `Spell.Cast` z tą samą predykacją (60 i 80) |
+| Feral: bez `Swipe (Cat)` gałęzie AoE (PvP, instance) nie miały żadnej akcji ofensywnej | warunek dekoratora AoE wymaga `HasSwipeCat`, więc na 60 działa rotacja single-target |
+| `Shield of Righteousness` i `Avenging Wrath` usunięte także dla postaci 75+/70+ | przywrócone za bramką `HasSpell` |
+| `Holy Wrath` sprawdzał typ aktualnego celu, a jest AoE wokół paladyna | warunek: okoliczne undead/demony w promieniu 10 j |
+| `Hammer of Wrath` miał nieistniejący w 3.3.5a wyjątek undead/demon | tylko cel na ≤20% HP |
+| Priest: Prayer of Healing mógł wyprzedzić Guardian Spirit | PoH przeniesione za Guardian Spirit |
+| Priest: PoH liczył wszystkich graczy w 40 j od kapłana | liczy członków grupy w promieniu 30 j od celu |
+| Warlock: 0 many i HP 40–50% → brak Life Tapa i brak różdżki | predykat różdżki akceptuje też stan, w którym bramka HP blokuje Life Tap |
+| Raport: błędne wiersze o `Avenging Wrath` i `Lacerate` oraz notka o progu many PoH | poprawione |
+
+**Odrzucone (z uzasadnieniem)**
+
+- **Brain Freeze → fallback `Fireball`**: w 3.3.5a Brain Freeze czyni instant tylko Frostfire Bolt; `Fireball` pozostaje
+  3,5-sekundowym castem gorszym od Frostbolta. Przywrócenie tego fallbacku na 60. poziomie byłoby stratą DPS w reakcji
+  na proc, który nic nie daje — gałąź pozostaje nieaktywna bez FFB.
+- **„Dołącz gotowe logi z testów w grze”**: nie da się wykonać w środowisku pracy (brak klienta 3.3.5a). Test w kliencie
+  i log pozostają po stronie osoby testującej, zgodnie z `CONTRIBUTING.md`; nie wpisujemy nieistniejących wyników.
 
 ## Czego nie udało się wykonać
 

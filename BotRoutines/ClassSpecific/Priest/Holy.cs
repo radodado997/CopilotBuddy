@@ -108,16 +108,19 @@ namespace Singular.ClassSpecific.Priest
                         Spell.Heal("Circle of Healing",
                             ret => (WoWUnit)ret,
                             ret => Unit.NearbyFriendlyPlayers.Count(p => p.HealthPercent <= SingularSettings.Instance.Priest.CircleOfHealingHealth) >= SingularSettings.Instance.Priest.CircleOfHealingCount),
+                        // Guardian Spirit at 25% so the heal still lands — emergency protection before any group heal.
+                        Spell.Buff("Guardian Spirit",
+                            ret => (WoWUnit)ret,
+                            ret => ((WoWUnit)ret).HealthPercent <= 25),
                         // Group response: Prayer of Healing on three hurt members when mana allows.
+                        // Prayer of Healing only reaches the target's group within 30 yds, so count exactly those.
                         Spell.Heal("Prayer of Healing",
                             ret => (WoWUnit)ret,
                             ret => !StyxWoW.Me.HasAura("Serendipity", 2) &&
                                    StyxWoW.Me.ManaPercent > 40 &&
-                                   Unit.NearbyFriendlyPlayers.Count(p => p.HealthPercent <= 75) >= 3),
-                        // Guardian Spirit at 25% so the heal still lands.
-                        Spell.Buff("Guardian Spirit",
-                            ret => (WoWUnit)ret,
-                            ret => ((WoWUnit)ret).HealthPercent <= 25),
+                                   Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid &&
+                                                                         p.HealthPercent <= 75 &&
+                                                                         p.Location.Distance(((WoWUnit)ret).Location) <= 30) >= 3),
 
                         Spell.Cast("Lightwell"), // WotLK: Lightwell is not ground-targeted, it's placed at caster's feet
                         Spell.Heal(

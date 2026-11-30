@@ -53,7 +53,10 @@ namespace Singular.ClassSpecific.Warlock
                     (StyxWoW.Me.CurrentTarget != null &&
                      (StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire) ||
                       !SpellManager.CanCast("Incinerate", StyxWoW.Me.CurrentTarget, false, false)))),
-                Helpers.Common.CreateUseWand(ret => StyxWoW.Me.ManaPercent < 15 && !SpellManager.CanCast("Life Tap"))
+                // Wand when mana is gone and Life Tap is not an option: either it cannot be cast, or the
+                // health gate in Warlock.Common (HealthPercent > 50) blocks it — otherwise we would stand idle.
+                Helpers.Common.CreateUseWand(ret => StyxWoW.Me.ManaPercent < 15 &&
+                                                    (!SpellManager.CanCast("Life Tap") || StyxWoW.Me.HealthPercent <= 50))
                 );
         }
 

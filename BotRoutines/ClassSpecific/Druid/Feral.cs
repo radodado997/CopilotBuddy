@@ -262,8 +262,8 @@ namespace Singular.ClassSpecific.Druid
                     ret => StyxWoW.Me.ComboPoints == 5 &&
                            (StyxWoW.Me.CurrentTarget.HealthPercent < 35 ||
                             StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds >= 8)),
-                // Bleed upkeep before builders.
-                Spell.Buff("Rake", true, ret => StyxWoW.Me.CurrentTarget,
+                // Bleed upkeep before builders. Cast (not Buff) so a Rake about to expire can be refreshed.
+                Spell.Cast("Rake",
                     ret => StyxWoW.Me.CurrentTarget != null &&
                            (!StyxWoW.Me.CurrentTarget.HasMyAura("Rake") ||
                             StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rake", true).TotalSeconds <= 3)),
@@ -730,7 +730,7 @@ namespace Singular.ClassSpecific.Druid
                 /*AOE*/
                 new Decorator(
                     ret => EnemyUnitsPvP.Count >=
-                           4,
+                           4 && HasSwipeCat,
                     new PrioritySelector(
                         // WotLK Level 60: Swipe (Cat) is level 72.
                         Spell.Cast("Swipe (Cat)", ret => HasSwipeCat),
@@ -1265,7 +1265,8 @@ return Action.RAKE;*/
                 Helpers.Common.CreateAutoAttack(true),
                 /*AOE*/
                 new Decorator(
-                    ret => EnemyUnits.Count >=
+                    ret => HasSwipeCat &&
+                           EnemyUnits.Count >=
                            SingularSettings.Instance.Druid.CatRaidAoe,
                     new PrioritySelector(
                         // WotLK Level 60: Swipe (Cat) is level 72.
