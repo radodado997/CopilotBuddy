@@ -2297,6 +2297,11 @@ namespace Bots.DungeonBuddy.Helpers
             return CreateTalkToNpc(unitSelector, 0);
         }
 
+        public static void NotifyContinuousDungeonEvent()
+        {
+            DungeonManager.MarkContinuousObjectEvent();
+        }
+
         public static Composite CreateTalkToNpc(Func<WoWUnit> unitSelector, int gossipIndex)
         {
             WoWUnit npc = null;
@@ -2307,17 +2312,37 @@ namespace Bots.DungeonBuddy.Helpers
                     npc = unitSelector();
                     return npc != null && StyxWoW.Me.IsTank();
                 },
-                new Sequence(
+                new PrioritySelector(
                     new Decorator(
-                        ctx => npc.DistanceSqr > 5*5,
-                        new Action(ctx => Navigator.MoveTo(npc.Location))
+                        ctx => npc.DistanceSqr > 5 * 5,
+                        new Action(ctx =>
+                        {
+                            MoveResult moveResult = Navigator.MoveTo(
+                                npc.Location,
+                                Math.Min(Navigator.PathPrecision, 3.0f),
+                                "Moving to " + npc.Name);
+                            if (moveResult == MoveResult.Failed ||
+                                moveResult == MoveResult.PathGenerationFailed ||
+                                moveResult == MoveResult.ReachedDestination)
+                                return RunStatus.Failure;
+                            return RunStatus.Running;
+                        })
                     ),
                     new Decorator(
-                        ctx => npc.DistanceSqr <= 5*5,
+                        ctx => npc.DistanceSqr <= 5 * 5,
                         new Sequence(
+                            new DecoratorContinue(
+                                ctx => StyxWoW.Me.IsMoving,
+                                new Sequence(
+                                    new Action(ctx => WoWMovement.MoveStop()),
+                                    new WaitContinue(2, ctx => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed()))),
                             new Action(ctx => npc.Interact()),
                             new WaitContinue(2, ctx => GossipFrame.Instance.IsVisible,
-                                new Action(ctx => GossipFrame.Instance.SelectGossipOption(gossipIndex)))
+                                new Action(ctx =>
+                                {
+                                    if (GossipFrame.Instance.IsVisible)
+                                        GossipFrame.Instance.SelectGossipOption(gossipIndex);
+                                }))
                         )
                     )
                 )

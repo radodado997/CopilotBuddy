@@ -870,10 +870,10 @@
     "semantic_hash": "a3c0cb410b74ec1c07aca90cc7770375"
   },
   "Bots/DungeonBuddy/BossManager.cs": {
-    "mtime": 1795778732.377771,
-    "seen": 1795783548.9553506,
-    "ast_hash": "2d6f29763db05cdf49ca69263c74ba7d",
-    "semantic_hash": "2d6f29763db05cdf49ca69263c74ba7d"
+    "mtime": 1795884249.1873355,
+    "seen": 1795884600.4265602,
+    "ast_hash": "1c7cb190e11b55457b6ba052c643c5cf",
+    "semantic_hash": ""
   },
   "Bots/DungeonBuddy/Dungeon.cs": {
     "mtime": 1794846237.8809443,
@@ -894,9 +894,9 @@
     "semantic_hash": "7b16b14d8136cfca3f4c638d85f02e35"
   },
   "Bots/DungeonBuddy/DungeonManager.cs": {
-    "mtime": 1795800299.4288032,
-    "seen": 1795800408.4381733,
-    "ast_hash": "83b7e5880bd4a45c6708af4aaed78c63",
+    "mtime": 1795884250.6184635,
+    "seen": 1795884600.4265602,
+    "ast_hash": "4194c8196f3cea3c8b5c9aa58e5f740b",
     "semantic_hash": ""
   },
   "Bots/DungeonBuddy/DungeonTargeting.cs": {
@@ -1056,9 +1056,9 @@
     "semantic_hash": "46f9bd39009060d147f7491f4a5cb788"
   },
   "Bots/DungeonBuddy/Helpers/ScriptHelpers.cs": {
-    "mtime": 1795807451.837286,
-    "seen": 1795807533.3905575,
-    "ast_hash": "10f183d17f02b03c1c0e161e582a8cec",
+    "mtime": 1795884339.9494026,
+    "seen": 1795884600.4265602,
+    "ast_hash": "66134315019fce5f7a084cb1b226933a",
     "semantic_hash": ""
   },
   "Bots/DungeonBuddy/Helpers/TargetingHelper.cs": {
@@ -1260,26 +1260,26 @@
     "semantic_hash": "e2321716a990ce0aa7be818675d480b6"
   },
   "Bots/PartyGrind/Logic/SquadApproach.cs": {
-    "mtime": 1795796682.6935008,
-    "seen": 1795796808.2549417,
+    "mtime": 1795868160.7065496,
+    "seen": 1795884600.4265602,
     "ast_hash": "58f878450d29023675892b25d215a4f4",
     "semantic_hash": ""
   },
   "Bots/PartyGrind/Logic/SquadCoordinatorService.cs": {
-    "mtime": 1795796690.2836988,
-    "seen": 1795796808.2549417,
+    "mtime": 1795868160.7085497,
+    "seen": 1795884600.4265602,
     "ast_hash": "f8078c029ee548d93247c4f73c49162a",
     "semantic_hash": ""
   },
   "Bots/PartyGrind/Logic/SquadDungeonService.cs": {
-    "mtime": 1795806539.1189575,
-    "seen": 1795806630.2084694,
-    "ast_hash": "b5c632aae86d185c46fad42e8f40ed13",
+    "mtime": 1795884391.1069324,
+    "seen": 1795884600.4265602,
+    "ast_hash": "ab7f23460b483e4bd22f395a4be22e6e",
     "semantic_hash": ""
   },
   "Bots/PartyGrind/Logic/SquadFormationService.cs": {
-    "mtime": 1795796000.944764,
-    "seen": 1795796079.5900455,
+    "mtime": 1795868160.7125535,
+    "seen": 1795884600.4265602,
     "ast_hash": "dd2afed3d60c3bcc2fd2c078845b7858",
     "semantic_hash": ""
   },
@@ -1296,20 +1296,20 @@
     "semantic_hash": "46957ef71d86bf1f02ff3cfac674ff99"
   },
   "Bots/PartyGrind/Logic/SquadPartySyncService.cs": {
-    "mtime": 1795784606.9743452,
-    "seen": 1795785726.4675968,
+    "mtime": 1795868160.7135534,
+    "seen": 1795884600.4265602,
     "ast_hash": "9a5b661b896046a24dfca2d5c01e5c69",
     "semantic_hash": ""
   },
   "Bots/PartyGrind/Logic/SquadProvisioningService.cs": {
-    "mtime": 1795800994.54265,
-    "seen": 1795801112.123655,
+    "mtime": 1795868160.71555,
+    "seen": 1795884600.4265602,
     "ast_hash": "45fac2d3a0b1e162eb2308a44a231ffc",
     "semantic_hash": ""
   },
   "Bots/PartyGrind/Logic/SquadTankBridge.cs": {
-    "mtime": 1795805035.6267157,
-    "seen": 1795805196.3631458,
+    "mtime": 1795868160.7175503,
+    "seen": 1795884600.4265602,
     "ast_hash": "9af9d2ae236dbc0032cf193d85d68112",
     "semantic_hash": ""
   },
@@ -1320,8 +1320,8 @@
     "semantic_hash": "d3eac6624386ec287078c119e2045a40"
   },
   "Bots/PartyGrind/PartyGrindBot.cs": {
-    "mtime": 1795807459.2673776,
-    "seen": 1795807533.3905575,
+    "mtime": 1795868160.7205474,
+    "seen": 1795884600.4265602,
     "ast_hash": "0edded22f3dd2c373208b0b808338d2d",
     "semantic_hash": ""
   },
@@ -1836,8 +1836,8 @@
     "semantic_hash": "969c943b172eb4ce7faaad7d0524e9ba"
   },
   "CopilotBuddy.csproj": {
-    "mtime": 1795790988.531788,
-    "seen": 1795791279.1012876,
+    "mtime": 1795868160.721547,
+    "seen": 1795884600.4265602,
     "ast_hash": "7690ccdd9c70b4579dfbb7567f13196b",
     "semantic_hash": ""
   },
@@ -3288,8 +3288,8 @@
     "semantic_hash": "fc922794a064ec9ee434c43d91d7329c"
   },
   "Styx/Logic/Inventory/Frames/LootFrame/LootFrame.cs": {
-    "mtime": 1795793451.497594,
-    "seen": 1795793633.407129,
+    "mtime": 1795868160.725545,
+    "seen": 1795884600.427563,
     "ast_hash": "9be90a42bf3fdd61f3ab4303bbf9cbc6",
     "semantic_hash": ""
   },
@@ -4452,8 +4452,8 @@
     "semantic_hash": "cf2131d546d367a65a5ef525170644c6"
   },
   "Styx/PartyGrind/IPC/SquadMessages.cs": {
-    "mtime": 1795791892.0813332,
-    "seen": 1795792144.3804264,
+    "mtime": 1795868160.7275481,
+    "seen": 1795884600.4285636,
     "ast_hash": "3a2761eebb55104205e35802ddd0ccbb",
     "semantic_hash": ""
   },
@@ -5256,8 +5256,8 @@
     "semantic_hash": "ca5d137b0c603f8f104955e9d505e2ea"
   },
   "Styx/WoWInternals/WoWObjects/WoWGameObject.cs": {
-    "mtime": 1795790832.3814607,
-    "seen": 1795791279.1032856,
+    "mtime": 1795868160.7295468,
+    "seen": 1795884600.4285636,
     "ast_hash": "496925cb4229afd028c2748ca476e446",
     "semantic_hash": ""
   },
@@ -5586,9 +5586,9 @@
     "semantic_hash": "da9b37fa3932da90958cebd780df3694"
   },
   "Tools/CopilotBuddy.PartyGrind.Tests/DungeonPullAndManaGuardTests.cs": {
-    "mtime": 1795807460.9358978,
-    "seen": 1795807533.3905575,
-    "ast_hash": "5bd59bebb3965fea462178ac1c85563f",
+    "mtime": 1795884463.4495554,
+    "seen": 1795884600.4295628,
+    "ast_hash": "180ae80580037cd5274484b30ae88b0f",
     "semantic_hash": ""
   },
   "Tools/CopilotBuddy.PartyGrind.Tests/RequeueAndRestGuardTests.cs": {
@@ -5598,8 +5598,8 @@
     "semantic_hash": "d423deea56acc00755f48cc67a7f0253"
   },
   "Tools/CopilotBuddy.PartyGrind.Tests/SingularRoutineCompileTests.cs": {
-    "mtime": 1795798080.3706558,
-    "seen": 1795798169.7008026,
+    "mtime": 1795868160.7325487,
+    "seen": 1795884600.4295628,
     "ast_hash": "3f7a25f5337c06c31980d8a30c0d6744",
     "semantic_hash": ""
   },
@@ -5610,10 +5610,10 @@
     "semantic_hash": "4d92ca1b5b3e5a6265e94218b914667d"
   },
   "Tools/CopilotBuddy.PartyGrind.Tests/SquadDungeonModeTests.cs": {
-    "mtime": 1795778732.396771,
-    "seen": 1795783548.957349,
-    "ast_hash": "098b22b1e99b45c80c13ec2152793797",
-    "semantic_hash": "098b22b1e99b45c80c13ec2152793797"
+    "mtime": 1795884536.367212,
+    "seen": 1795884600.4295628,
+    "ast_hash": "357efd7054f873f7313bd5113c9a4d83",
+    "semantic_hash": ""
   },
   "Tools/CopilotBuddy.PartyGrind.Tests/SquadFormationAndRolesTests.cs": {
     "mtime": 1795713219.895383,
@@ -5640,8 +5640,8 @@
     "semantic_hash": "687316e1ccb79a4bbde0dc9a1b2eb0ba"
   },
   "Tools/CopilotBuddy.PartyGrind.Tests/SquadProvisioningAndTradeTests.cs": {
-    "mtime": 1795799712.1507547,
-    "seen": 1795799802.5719247,
+    "mtime": 1795868160.7345471,
+    "seen": 1795884600.4295628,
     "ast_hash": "612f4e5b4b1179a38f6366751698560f",
     "semantic_hash": ""
   },
@@ -6198,9 +6198,15 @@
     "semantic_hash": "25d07a3148e132fae885f7376132a2e6"
   },
   "Dungeon Scripts/Classic/Uldaman.cs": {
-    "mtime": 1795807457.7506318,
-    "seen": 1795807533.3905575,
+    "mtime": 1795868174.053192,
+    "seen": 1795884600.4265602,
     "ast_hash": "be69f977faa102ed477542f10a6acf3b",
+    "semantic_hash": ""
+  },
+  "Dungeon Scripts/Classic/Zul'Farrak.cs": {
+    "mtime": 1795884460.3894992,
+    "seen": 1795884600.4265602,
+    "ast_hash": "42c33b3d4df560bde2d38b0fc576261b",
     "semantic_hash": ""
   }
 }

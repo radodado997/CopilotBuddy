@@ -146,6 +146,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private uint _breadcrumbBossEntry;
         private int _breadcrumbIndex;
         private int _selectedBreadcrumbIndex = -1;
+        internal const long EmptyBossArrivalGraceMs = 4000L;
+        private uint _emptyBossArrivalEntry;
+        private long _emptyBossArrivalSinceUtcMs;
+        private readonly HashSet<uint> _visitedEmptyAltBosses = new();
         private readonly Dictionary<(int X, int Y, int Z, uint MapId), long> _blacklistedNavPoints = new();
         private readonly Dictionary<(uint Entry, int X, int Y, int Z, uint MapId), ObservedClosedDoor> _observedClosedDoors = new();
 
@@ -224,14 +228,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _lastTeleportOutUtcMs = 0;
             _lastInstanceResetAttemptUtcMs = 0;
             _lastObservedResetGenOnFollower = 0;
-            _hotspotIndex = 0;
-            _visitedFallbackHotspots.Clear();
-            _breadcrumbBossEntry = 0;
-            _breadcrumbIndex = 0;
-            _selectedBreadcrumbIndex = -1;
-            _blacklistedNavPoints.Clear();
-            _observedClosedDoors.Clear();
-            ClearLeaderTargetCache();
+            ResetLeaderNavigationState();
             _lfgRunCompletedAwaitingRequeue = false;
             ClearResetPendingOutside();
             ClearObjectScriptTracking();
@@ -261,18 +258,25 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _runtimeInitialized = false;
             _lastSyncedMapId = 0;
             _lastSyncedDungeonId = 0;
+            ResetLeaderNavigationState();
+            _lfgRunCompletedAwaitingRequeue = false;
+            _lastInstanceResetAttemptUtcMs = 0;
+            _lastObservedResetGenOnFollower = 0;
+            ClearWalkInRun();
+        }
+
+        private void ResetLeaderNavigationState()
+        {
             _hotspotIndex = 0;
             _visitedFallbackHotspots.Clear();
             _breadcrumbBossEntry = 0;
             _breadcrumbIndex = 0;
             _selectedBreadcrumbIndex = -1;
+            ClearEmptyBossArrival();
+            _visitedEmptyAltBosses.Clear();
             _blacklistedNavPoints.Clear();
             _observedClosedDoors.Clear();
             ClearLeaderTargetCache();
-            _lfgRunCompletedAwaitingRequeue = false;
-            _lastInstanceResetAttemptUtcMs = 0;
-            _lastObservedResetGenOnFollower = 0;
-            ClearWalkInRun();
         }
 
         public void StopActiveEncounter()
@@ -347,6 +351,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     DungeonManager.Clear();
                     BossManager.Reset();
                     _currentRunKilledBosses.Clear();
+                    ResetLeaderNavigationState();
                     ClearObjectScriptTracking();
                     _lastSyncedDungeonId = 0;
                     _lastResetGeneration = currentGen;
@@ -380,14 +385,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     StopActiveEncounter();
                     StopActiveObjectBehavior();
-                    _hotspotIndex = 0;
-                    _visitedFallbackHotspots.Clear();
-                    _breadcrumbBossEntry = 0;
-                    _breadcrumbIndex = 0;
-                    _selectedBreadcrumbIndex = -1;
-                    _blacklistedNavPoints.Clear();
-                    _observedClosedDoors.Clear();
-                    ClearLeaderTargetCache();
+                    ResetLeaderNavigationState();
                     ClearObjectScriptTracking();
                     DungeonManager.SetDungeonById(desiredDungeonId);
                     BossManager.RestoreKilledBosses(_currentRunKilledBosses);
@@ -407,8 +405,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     DungeonManager.Clear();
                     BossManager.Reset();
                     _lastSyncedDungeonId = 0;
-                    _hotspotIndex = 0;
-                    _visitedFallbackHotspots.Clear();
+                    ResetLeaderNavigationState();
                     _currentRunKilledBosses.Clear();
                     ClearObjectScriptTracking();
                 }
@@ -567,7 +564,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ClearResetPendingOutside();
             _walkInRunDungeonId = 0;
             _walkInRunMapId = 0;
-            _hotspotIndex = 0;
+            ResetLeaderNavigationState();
             _countedCurrentWalkInEntry = false;
             _lfgRunCompletedAwaitingRequeue = false;
             _currentRunKilledBosses.Clear();
@@ -1506,6 +1503,24 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static bool ShouldDelegateObjectHotspotAndSkipCooldown(
+            PoiType prePoiType,
+            WoWPoint prePoiLoc,
+            PoiType postPoiType,
+            WoWPoint postPoiLoc)
+        {
+            return postPoiType == PoiType.Hotspot &&
+                   postPoiLoc != WoWPoint.Zero &&
+                   (prePoiType != PoiType.Hotspot || prePoiLoc != postPoiLoc);
+        }
+
+        internal static bool ShouldRecordObjectSuccessCooldown(
+            bool delegatedHotspotMove,
+            bool isContinuousEvent)
+        {
+            return !delegatedHotspotMove && !isContinuousEvent;
+        }
+
         public bool TryRunDungeonObjectBehaviors()
         {
             var me = StyxWoW.Me;
@@ -1528,6 +1543,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             long now = Environment.TickCount64;
+            PoiType prePoiType = BotPoi.Current.Type;
+            WoWPoint prePoiLoc = BotPoi.Current.Location;
             DungeonManager.ResetLastActiveObject();
             if (!objectScript.IsRunning)
                 objectScript.Start(null);
@@ -1563,7 +1580,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
 
                 bool isCastingOrChanneling = me.IsCasting || me.IsChanneling;
-                if (isCastingOrChanneling)
+                if (isCastingOrChanneling || DungeonManager.LastActiveObjectIsContinuousEvent)
                     _activeObjectRunningSinceMs = now;
 
                 if (ShouldTimeOutDungeonObjectHandler(_activeObjectRunningSinceMs, now, isCastingOrChanneling))
@@ -1583,17 +1600,23 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (scriptStatus == RunStatus.Success)
             {
-                ulong completedGuid = handledGuid != 0UL
-                    ? handledGuid
-                    : (ReferenceEquals(_activeObjectHandler, handledComposite) ? _activeObjectGuid : 0UL);
-                if (completedGuid != 0UL)
-                    RecordObjectScriptSuccess(completedGuid, now);
-                else if (handledComposite != null)
-                    _suppressedObjectHandlersUntilMs[handledComposite] = now + ObjectFirstCompletionCooldownMs;
+                bool delegatedHotspot = ShouldDelegateObjectHotspotAndSkipCooldown(
+                    prePoiType, prePoiLoc, BotPoi.Current.Type, BotPoi.Current.Location);
+                bool continuousEvent = DungeonManager.LastActiveObjectIsContinuousEvent;
+                if (ShouldRecordObjectSuccessCooldown(delegatedHotspot, continuousEvent))
+                {
+                    ulong completedGuid = handledGuid != 0UL
+                        ? handledGuid
+                        : (ReferenceEquals(_activeObjectHandler, handledComposite) ? _activeObjectGuid : 0UL);
+                    if (completedGuid != 0UL)
+                        RecordObjectScriptSuccess(completedGuid, now);
+                    else if (handledComposite != null)
+                        _suppressedObjectHandlersUntilMs[handledComposite] = now + ObjectFirstCompletionCooldownMs;
+                }
                 _activeObjectHandler = null;
                 _activeObjectGuid = 0UL;
                 _activeObjectRunningSinceMs = 0L;
-                return true;
+                return !delegatedHotspot;
             }
 
             _activeObjectHandler = null;
@@ -2538,6 +2561,73 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return result;
         }
 
+        internal static WoWPoint ResolveProfileBossNavTarget(global::Bots.DungeonBuddy.Profiles.Handlers.Boss? boss)
+        {
+            if (boss == null)
+                return WoWPoint.Zero;
+            if (boss.Location != WoWPoint.Zero)
+                return boss.Location;
+            if (boss.Path != null)
+            {
+                for (int i = 0; i < boss.Path.Count; i++)
+                {
+                    if (boss.Path[i] != WoWPoint.Zero)
+                        return boss.Path[i];
+                }
+            }
+            return WoWPoint.Zero;
+        }
+
+        internal static bool ShouldMarkMissingProfileBossDead(
+            bool liveBossPresent,
+            bool breadcrumbRouteComplete,
+            WoWPoint arrivalPoint,
+            WoWPoint meLocation,
+            float arrivalDistance,
+            long arrivedSinceUtcMs,
+            long nowUtcMs,
+            bool isBlockedByCombatOrCast,
+            bool hasActiveObjectHandler)
+        {
+            if (liveBossPresent || !breadcrumbRouteComplete || arrivalPoint == WoWPoint.Zero)
+                return false;
+            if (meLocation.Distance(arrivalPoint) > arrivalDistance)
+                return false;
+            if (isBlockedByCombatOrCast || hasActiveObjectHandler)
+                return false;
+            return arrivedSinceUtcMs > 0L && nowUtcMs - arrivedSinceUtcMs >= EmptyBossArrivalGraceMs;
+        }
+
+        private bool UpdateEmptyBossArrivalAndCheckExpired(
+            uint bossEntry,
+            long nowUtcMs,
+            bool isBlockedByCombatOrCast,
+            bool hasActiveObjectHandler)
+        {
+            if (_emptyBossArrivalEntry != bossEntry || _emptyBossArrivalSinceUtcMs == 0L || isBlockedByCombatOrCast || hasActiveObjectHandler)
+            {
+                _emptyBossArrivalEntry = bossEntry;
+                _emptyBossArrivalSinceUtcMs = nowUtcMs;
+                return false;
+            }
+
+            if (nowUtcMs - _emptyBossArrivalSinceUtcMs < EmptyBossArrivalGraceMs)
+                return false;
+
+            _emptyBossArrivalEntry = 0;
+            _emptyBossArrivalSinceUtcMs = 0L;
+            return true;
+        }
+
+        private void ClearEmptyBossArrival(uint bossEntry = 0U)
+        {
+            if (bossEntry == 0U || _emptyBossArrivalEntry == bossEntry)
+            {
+                _emptyBossArrivalEntry = 0;
+                _emptyBossArrivalSinceUtcMs = 0L;
+            }
+        }
+
         private WoWPoint ComputeLeaderNextDungeonPointUncached(LocalPlayer me, uint? currentBossEntry, long nowUtcMs)
         {
             PruneAndRefreshObservedClosedDoors(me.MapId, me.Location, nowUtcMs);
@@ -2560,6 +2650,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 var profileBoss = !currentBossEntry.HasValue
                     ? null
                     : profile.BossEncounters.FirstOrDefault(b => b.Entry == currentBossEntry.Value);
+                bool profileBossMissingNav = profileBoss == null ||
+                    (profileBoss.Path.Count == 0 && profileBoss.Location == WoWPoint.Zero);
+                int? currentKillOrder = profileBossMissingNav ? null : profileBoss!.KillOrder;
+                bool isBlockedByCombatOrCast = me.Combat || me.IsCasting || me.IsChanneling;
+                bool hasActiveObjectHandler = _activeObjectHandler != null;
 
                 bool currentBossBlocked = false;
                 if (profileBoss != null)
@@ -2569,6 +2664,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         _breadcrumbBossEntry = profileBoss.Entry;
                         _breadcrumbIndex = 0;
                         _selectedBreadcrumbIndex = -1;
+                        ClearEmptyBossArrival();
                         if (profileBoss.Path.Count > 1)
                         {
                             int closestIdx = 0;
@@ -2613,14 +2709,33 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         out currentBossBlocked,
                         out bool breadcrumbRouteComplete);
                     if (primaryTarget != WoWPoint.Zero)
+                    {
+                        ClearEmptyBossArrival(profileBoss.Entry);
                         return primaryTarget;
+                    }
 
+                    WoWPoint arrivalPoint = profileBoss.Location != WoWPoint.Zero
+                        ? profileBoss.Location
+                        : (profileBoss.Path.Count > 0 ? profileBoss.Path[profileBoss.Path.Count - 1] : WoWPoint.Zero);
                     if (liveCurrentBoss == null &&
                         breadcrumbRouteComplete &&
-                        me.Location.Distance(profileBoss.Location) <= HotspotArrivalDistance)
+                        arrivalPoint != WoWPoint.Zero &&
+                        me.Location.Distance(arrivalPoint) <= HotspotArrivalDistance)
                     {
-                        BossManager.MarkBossDead(profileBoss.Entry);
-                        _currentRunKilledBosses.Add(profileBoss.Entry);
+                        if (UpdateEmptyBossArrivalAndCheckExpired(profileBoss.Entry, nowUtcMs, isBlockedByCombatOrCast, hasActiveObjectHandler))
+                        {
+                            BossManager.MarkBossDead(profileBoss.Entry);
+                            _currentRunKilledBosses.Add(profileBoss.Entry);
+                            ClearLeaderTargetCache();
+                        }
+                        else if (!isBlockedByCombatOrCast && !hasActiveObjectHandler)
+                        {
+                            return WoWPoint.Zero;
+                        }
+                    }
+                    else
+                    {
+                        ClearEmptyBossArrival(profileBoss.Entry);
                     }
                 }
 
@@ -2630,7 +2745,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 var fallbackBoss = ObjectManager.GetObjectsOfType<WoWUnit>()
                     .Where(u => u != null && u.IsValid && u.IsAlive &&
                                 profile.BossEncounters.Any(b => b.Entry == u.Entry &&
-                                    IsAlternativeBossEligible(b, profileBoss?.KillOrder, currentBossBlocked, killOptionalBosses, isHorde)))
+                                    IsAlternativeBossEligible(b, currentKillOrder, currentBossBlocked, killOptionalBosses, isHorde) &&
+                                    BossManager.Bosses.All(bm => bm.Entry != b.Entry || BossManager.IsBossAvailableToFaction(bm, isHorde))))
                     .Where(u => !IsDungeonNavigationPointBlacklisted(me.MapId, u.Location, nowUtcMs))
                     .Where(u => Navigator.PathDistance(me.Location, u.Location, BossFallbackApproachDistance) is float pd &&
                                 pd < BossFallbackApproachDistance)
@@ -2644,31 +2760,63 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     return fallbackBoss.Location;
 
                 var orderedAltBosses = profile.BossEncounters
-                    .OrderBy(b => profileBoss != null && b.KillOrder > profileBoss.KillOrder ? 1 : 0)
+                    .OrderBy(b => currentKillOrder.HasValue && b.KillOrder > currentKillOrder.Value ? 1 : 0)
                     .ThenBy(b => b.KillOrder);
                 foreach (var altBoss in orderedAltBosses)
                 {
                     if (profileBoss != null && altBoss.Entry == profileBoss.Entry)
                         continue;
-                    if (!IsAlternativeBossEligible(altBoss, profileBoss?.KillOrder, currentBossBlocked, killOptionalBosses, isHorde))
+                    if (!IsAlternativeBossEligible(altBoss, currentKillOrder, currentBossBlocked, killOptionalBosses, isHorde))
+                        continue;
+                    var altBmBoss = BossManager.Bosses.FirstOrDefault(b => b.Entry == altBoss.Entry);
+                    if (altBmBoss != null && !BossManager.IsBossAvailableToFaction(altBmBoss, isHorde))
+                        continue;
+                    if (_visitedEmptyAltBosses.Contains(altBoss.Entry))
                         continue;
                     if (BossManager.Bosses.Any(b => b.Entry == altBoss.Entry && b.IsDead))
                         continue;
-                    if (altBoss.Location != WoWPoint.Zero &&
-                        me.Location.Distance(altBoss.Location) > HotspotArrivalDistance &&
-                        !IsDungeonNavigationPointBlacklisted(me.MapId, altBoss.Location, nowUtcMs) &&
-                        Navigator.CanNavigateFully(me.Location, altBoss.Location))
+
+                    WoWPoint altTarget = ResolveProfileBossNavTarget(altBoss);
+                    if (altTarget == WoWPoint.Zero)
+                        continue;
+
+                    if (me.Location.Distance(altTarget) <= HotspotArrivalDistance)
+                    {
+                        bool liveAlt = ObjectManager.GetObjectsOfType<WoWUnit>()
+                            .Any(u => u != null && u.IsValid && u.IsAlive && u.Entry == altBoss.Entry);
+                        if (!liveAlt)
+                        {
+                            if (UpdateEmptyBossArrivalAndCheckExpired(
+                                    altBoss.Entry,
+                                    nowUtcMs,
+                                    isBlockedByCombatOrCast,
+                                    hasActiveObjectHandler))
+                            {
+                                _visitedEmptyAltBosses.Add(altBoss.Entry);
+                                ClearLeaderTargetCache();
+                            }
+                            else if (!isBlockedByCombatOrCast && !hasActiveObjectHandler)
+                            {
+                                return WoWPoint.Zero;
+                            }
+                        }
+                        continue;
+                    }
+
+                    if (!IsDungeonNavigationPointBlacklisted(me.MapId, altTarget, nowUtcMs) &&
+                        Navigator.CanNavigateFully(me.Location, altTarget))
                     {
                         if (activeClosedDoors.Count > 0 &&
                             DoesPathCrossAnyClosedDoor(
                                 me.Location,
-                                Navigator.GeneratePath(me.Location, altBoss.Location),
-                                altBoss.Location,
+                                Navigator.GeneratePath(me.Location, altTarget),
+                                altTarget,
                                 activeClosedDoors))
                         {
                             continue;
                         }
-                        return altBoss.Location;
+                        ClearEmptyBossArrival(altBoss.Entry);
+                        return altTarget;
                     }
                 }
 

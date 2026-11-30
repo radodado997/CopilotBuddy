@@ -43,6 +43,7 @@ namespace Bots.DungeonBuddy
             public bool IsDead { get; set; }
             public bool IsAlive => !IsDead;
             public int CastingSpellId { get; set; }
+            public bool HasNavigationData { get; set; } = true;
             public CircularQueue<WoWPoint> PathBreadCrumbs { get; set; } = new CircularQueue<WoWPoint>();
 
             public WoWUnit ToWoWUnit()
@@ -86,15 +87,46 @@ namespace Bots.DungeonBuddy
         /// </summary>
         public static Boss? CurrentBoss => SelectCurrentBoss(KillOptionalBossesEnabled, TryGetLocalIsHorde());
 
-        internal static Boss? SelectCurrentBoss(bool killOptionalBosses, bool? isHorde)
+        internal static Boss? SelectCurrentBoss(
+            bool killOptionalBosses,
+            bool? isHorde,
+            Func<uint, bool>? isLiveUnitPresent = null)
         {
             if (IsFinalBossDeadForFaction(isHorde))
                 return null;
-            return _bosses
-                .Where(b => !b.IsDead &&
-                            IsBossAvailableToFaction(b, isHorde) &&
-                            (!b.IsOptional || killOptionalBosses))
-                .FirstOrDefault();
+
+            Func<uint, bool> liveCheck = isLiveUnitPresent ?? IsLiveBossUnitPresent;
+            Boss? fallback = null;
+            foreach (var boss in _bosses)
+            {
+                if (boss.IsDead ||
+                    !IsBossAvailableToFaction(boss, isHorde) ||
+                    (boss.IsOptional && !killOptionalBosses))
+                {
+                    continue;
+                }
+
+                fallback ??= boss;
+                if (boss.HasNavigationData || liveCheck(boss.Entry))
+                    return boss;
+            }
+
+            return fallback;
+        }
+
+        private static bool IsLiveBossUnitPresent(uint entry)
+        {
+            try
+            {
+                if (!StyxWoW.IsInGame)
+                    return false;
+                return ObjectManager.GetObjectsOfType<WoWUnit>()
+                    .Any(u => u != null && u.IsValid && u.IsAlive && u.Entry == entry);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         internal static bool IsBossAvailableToFaction(BossAvailableToFaction faction, bool? isHorde)
@@ -192,7 +224,15 @@ namespace Bots.DungeonBuddy
                             : (isAllianceFinal
                                 ? BossAvailableToFaction.Alliance
                                 : (isHordeFinal ? BossAvailableToFaction.Horde : BossAvailableToFaction.Both)));
-                    RegisterBoss(profileBoss.Entry, profileBoss.Name, profileBoss.Optional, isFinal, profileBoss.Faction, finalFaction);
+                    bool hasNavigationData = profileBoss.Location != WoWPoint.Zero || profileBoss.Path.Count > 0;
+                    RegisterBoss(
+                        profileBoss.Entry,
+                        profileBoss.Name,
+                        profileBoss.Optional,
+                        isFinal,
+                        profileBoss.Faction,
+                        finalFaction,
+                        hasNavigationData);
                 }
             }
 
@@ -206,7 +246,10 @@ namespace Bots.DungeonBuddy
                         {
                             uint entry = (uint)attr.BossEntry;
                             bool isScriptOnly = profileBossEntries.Count > 0 && !profileBossEntries.Contains(entry);
-                            RegisterBoss(entry, attr.BossName, isOptional: isScriptOnly);
+                            bool effectiveNavData = isScriptOnly
+                                ? false
+                                : (_bosses.FirstOrDefault(b => b.Entry == entry)?.HasNavigationData ?? true);
+                            RegisterBoss(entry, attr.BossName, isOptional: isScriptOnly, hasNavigationData: effectiveNavData);
                         }
                     }
                 }
@@ -292,7 +335,8 @@ namespace Bots.DungeonBuddy
             bool isOptional = false,
             bool isFinal = false,
             BossAvailableToFaction faction = BossAvailableToFaction.Both,
-            BossAvailableToFaction finalFaction = BossAvailableToFaction.Both)
+            BossAvailableToFaction finalFaction = BossAvailableToFaction.Both,
+            bool hasNavigationData = true)
         {
             var existing = _bosses.FirstOrDefault(b => b.EntryId == entryId);
             if (existing == null)
@@ -305,7 +349,8 @@ namespace Bots.DungeonBuddy
                     IsFinal = isFinal,
                     FinalFaction = finalFaction,
                     Faction = faction,
-                    IsDead = false
+                    IsDead = false,
+                    HasNavigationData = hasNavigationData
                 });
             }
             else
@@ -320,6 +365,8 @@ namespace Bots.DungeonBuddy
                 }
                 if (faction != BossAvailableToFaction.Both)
                     existing.Faction = faction;
+                if (hasNavigationData)
+                    existing.HasNavigationData = true;
             }
         }
 

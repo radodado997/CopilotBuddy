@@ -1831,5 +1831,125 @@ namespace CopilotBuddy.PartyGrind.Tests
                     Directory.Delete(tempRoot, true);
             }
         }
+
+        [Fact]
+        public void BossManager_SkipsAbsentLocationlessBossesBehindNavigableOnes_UntilLiveOrFinal()
+        {
+            global::Bots.DungeonBuddy.BossManager.Reset();
+            var xml = System.Xml.Linq.XElement.Parse(@"
+                <DungeonBuddyProfile>
+                    <Name>Zul'Farrak</Name>
+                    <DungeonId>24</DungeonId>
+                    <BossEncounters>
+                        <Boss isFinal=""false"" entry=""10080"" name=""Sandarr Dunereaver"" killOrder=""1"" optional=""true"" />
+                        <Boss isFinal=""false"" entry=""10082"" name=""Zerillis"" killOrder=""2"" optional=""false"" />
+                        <Boss isFinal=""false"" entry=""7272"" name=""Theka the Martyr"" killOrder=""3"" optional=""false"">
+                            <Path>
+                                <Hotspot X=""1770.063"" Y=""855.9508"" Z=""8.880851"" />
+                            </Path>
+                        </Boss>
+                        <Boss isFinal=""false"" entry=""7273"" name=""Gahz'rilla"" killOrder=""7"" optional=""true"" X=""1677.47"" Y=""1223.534"" Z=""8.87708"" />
+                        <Boss isFinal=""true"" entry=""7267"" name=""Chief Ukorz Sandscalp"" killOrder=""9"" optional=""false"" X=""1726.733"" Y=""1018.31"" Z=""54.88902"" />
+                    </BossEncounters>
+                </DungeonBuddyProfile>");
+            var profile = global::Bots.DungeonBuddy.Profiles.Profile.Load(xml, out var errors);
+            Assert.Empty(errors);
+
+            global::Bots.DungeonBuddy.BossManager.PopulateFromProfileAndType(profile, null);
+
+            var absentPick = global::Bots.DungeonBuddy.BossManager.SelectCurrentBoss(
+                killOptionalBosses: true,
+                isHorde: true,
+                isLiveUnitPresent: _ => false);
+            Assert.NotNull(absentPick);
+            Assert.Equal(7272U, absentPick!.Entry);
+
+            var liveRarePick = global::Bots.DungeonBuddy.BossManager.SelectCurrentBoss(
+                killOptionalBosses: true,
+                isHorde: true,
+                isLiveUnitPresent: entry => entry == 10080U);
+            Assert.NotNull(liveRarePick);
+            Assert.Equal(10080U, liveRarePick!.Entry);
+
+            global::Bots.DungeonBuddy.BossManager.MarkBossDead(7267U);
+            Assert.Null(global::Bots.DungeonBuddy.BossManager.SelectCurrentBoss(
+                killOptionalBosses: true,
+                isHorde: true,
+                isLiveUnitPresent: _ => false));
+        }
+
+        [Fact]
+        public void BossManager_EncounterHandlerOnLocationlessBoss_DoesNotOverrideProfileNavData()
+        {
+            global::Bots.DungeonBuddy.BossManager.Reset();
+            var xml = System.Xml.Linq.XElement.Parse(@"
+                <DungeonBuddyProfile>
+                    <Name>Zul'Farrak With Handler</Name>
+                    <DungeonId>24</DungeonId>
+                    <BossEncounters>
+                        <Boss isFinal=""false"" entry=""10080"" name=""Sandarr Dunereaver"" killOrder=""1"" optional=""true"" />
+                        <Boss isFinal=""false"" entry=""7272"" name=""Theka the Martyr"" killOrder=""3"" optional=""false"">
+                            <Path>
+                                <Hotspot X=""1770.063"" Y=""855.9508"" Z=""8.880851"" />
+                            </Path>
+                        </Boss>
+                        <Boss isFinal=""true"" entry=""7267"" name=""Chief Ukorz Sandscalp"" killOrder=""9"" optional=""false"" X=""1726.733"" Y=""1018.31"" Z=""54.88902"" />
+                    </BossEncounters>
+                </DungeonBuddyProfile>");
+            var profile = global::Bots.DungeonBuddy.Profiles.Profile.Load(xml, out var errors);
+            Assert.Empty(errors);
+
+            global::Bots.DungeonBuddy.BossManager.PopulateFromProfileAndType(
+                profile,
+                typeof(FakeSandarrEncounterDungeon));
+
+            var sandarr = global::Bots.DungeonBuddy.BossManager.Bosses.First(b => b.Entry == 10080U);
+            Assert.False(sandarr.HasNavigationData, "Profile-derived HasNavigationData=false must not be overridden by EncounterHandler");
+
+            var withoutLive = global::Bots.DungeonBuddy.BossManager.SelectCurrentBoss(
+                killOptionalBosses: true, isHorde: true, isLiveUnitPresent: _ => false);
+            Assert.Equal(7272U, withoutLive?.Entry);
+
+            var withLive = global::Bots.DungeonBuddy.BossManager.SelectCurrentBoss(
+                killOptionalBosses: true, isHorde: true, isLiveUnitPresent: entry => entry == 10080U);
+            Assert.Equal(10080U, withLive?.Entry);
+        }
+
+        private sealed class FakeSandarrEncounterDungeon : global::Bots.DungeonBuddy.Dungeon
+        {
+            public override uint DungeonId => 24U;
+            [global::Bots.DungeonBuddy.Attributes.EncounterHandler(10080, "Sandarr Dunereaver")]
+            public TreeSharp.Composite SandarrHandler() => new TreeSharp.PrioritySelector();
+        }
+
+        [Fact]
+        public void ZulFarrakProfileAndScript_HaveValidRareBossFlagsAndCompileCleanly()
+        {
+            var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "CopilotBuddy.csproj")))
+                dir = dir.Parent;
+            Assert.NotNull(dir);
+            string repoRoot = dir!.FullName;
+            string profilePath = System.IO.Path.Combine(repoRoot, "Default Profiles", "DungeonBuddy", "Classic", "Zul'Farrak.xml");
+            string scriptPath = System.IO.Path.Combine(repoRoot, "Dungeon Scripts", "Classic", "Zul'Farrak.cs");
+
+            var profile = global::Bots.DungeonBuddy.Profiles.Profile.Load(profilePath, out var errors);
+            Assert.Empty(errors);
+            Assert.Equal(24U, profile.DungeonId);
+
+            var sandarr = profile.BossEncounters.First(b => b.Entry == 10080U);
+            var zerillis = profile.BossEncounters.First(b => b.Entry == 10082U);
+            var gahzrilla = profile.BossEncounters.First(b => b.Entry == 7273U);
+            Assert.True(sandarr.Optional);
+            Assert.True(zerillis.Optional);
+            Assert.Equal(7, gahzrilla.KillOrder);
+            Assert.Single(profile.BossEncounters, b => b.KillOrder == 1);
+
+            var loader = new global::Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(scriptPath, compileSource: true);
+            Assert.NotNull(loader.CompilerResults);
+            Assert.DoesNotContain(loader.CompilerResults.Errors.Cast<System.CodeDom.Compiler.CompilerError>(), e => !e.IsWarning);
+            Assert.Single(loader);
+            Assert.Equal(24U, loader[0].DungeonId);
+        }
     }
 }
