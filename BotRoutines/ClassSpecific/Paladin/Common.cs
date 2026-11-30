@@ -58,7 +58,8 @@ namespace Singular.ClassSpecific.Paladin
             return
                 new PrioritySelector(
                 // This won't run, but it's here for changes in the future. We NEVER run this method if we're mounted.
-                    Spell.BuffSelf("Crusader Aura", ret => StyxWoW.Me.Mounted),
+                    // WotLK Level 60: Crusader Aura requires level 62 — guarded so it is skipped on a 60.
+                    Spell.BuffSelf("Crusader Aura", ret => SpellManager.HasSpell("Crusader Aura") && StyxWoW.Me.Mounted),
                 new Decorator(
                     ret => !Styx.PartyGrind.SquadContext.IsActive || !(Styx.PartyGrind.SquadContext.ActiveSettings?.EnableCrossPartyBuffs ?? true),
                     CreatePaladinBlessBehavior()),

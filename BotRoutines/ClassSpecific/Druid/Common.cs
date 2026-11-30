@@ -179,8 +179,10 @@ namespace Singular.ClassSpecific.Druid
                                    ret =>
                                    StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Druid.NonRestoRegrowth &&
                                    !StyxWoW.Me.HasAura("Regrowth")),
+                        // WotLK Level 60: Lifebloom requires level 64.
                         Spell.Heal("Lifebloom",
                                    ret =>
+                                   SpellManager.HasSpell("Lifebloom") &&
                                    StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Druid.NonRestoLifebloom &&
                                    !StyxWoW.Me.HasAura("Lifebloom", 3)),
                         Spell.Heal("Rejuvenation",
@@ -221,8 +223,10 @@ namespace Singular.ClassSpecific.Druid
                                        ret =>
                                        StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Druid.PvPRegrowth &&
                                        !StyxWoW.Me.HasAura("Regrowth")),
+                            // WotLK Level 60: Lifebloom requires level 64.
                             Spell.Heal("Lifebloom",
                                        ret =>
+                                       SpellManager.HasSpell("Lifebloom") &&
                                        StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Druid.PvPLifeBloom &&
                                        !StyxWoW.Me.HasAura("Lifebloom", 3)),
                             Spell.Heal("Rejuvenation",
