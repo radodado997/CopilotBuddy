@@ -18,6 +18,12 @@ namespace Singular.ClassSpecific.Mage
 {
     public class Frost
     {
+        // WotLK Level 60: Ice Lance (66), Frostfire Bolt (75) and Mirror Image (80) are not trainable — the
+        // level 80 lists below use these to fall back to Frostbolt / Fire Blast instead of dead entries.
+        private static bool HasIceLance { get { return SpellManager.HasSpell("Ice Lance"); } }
+        private static bool HasFrostfireBolt { get { return SpellManager.HasSpell("Frostfire Bolt"); } }
+        private static bool HasMirrorImage { get { return SpellManager.HasSpell("Mirror Image"); } }
+
         #region Normal Rotation
 
         [Class(WoWClass.Mage)]
@@ -42,7 +48,9 @@ namespace Singular.ClassSpecific.Mage
                         new Action(ret => PetManager.CallPet("Summon Water Elemental")),
                         Helpers.Common.CreateWaitForLagDuration())),
                 Spell.Cast("Frostbolt", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
-                Spell.Cast("Frostfire Bolt"),
+                // WotLK Level 60: no Frostfire Bolt (75) — Fireball is the frost-immune fallback.
+                Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt),
+                Spell.Cast("Fireball"),
                 Movement.CreateMoveToTargetBehavior(true, 32f)
                 );
         }
@@ -87,7 +95,8 @@ namespace Singular.ClassSpecific.Mage
                 new Decorator(
                     ret => Unit.NearbyUnfriendlyUnits.Count(u => u.IsTargetingMeOrPet) >= 3,
                     new PrioritySelector(
-                        Spell.BuffSelf("Mirror Image"),
+                        // WotLK Level 60: Mirror Image is level 80.
+                        Spell.BuffSelf("Mirror Image", ret => HasMirrorImage),
                         Spell.BuffSelf("Icy Veins")
                         )),
                 Common.CreateUseManaGemBehavior(ret => StyxWoW.Me.ManaPercent < 80),
@@ -109,18 +118,25 @@ namespace Singular.ClassSpecific.Mage
                            StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova")),
                 new Decorator(
-                    ret => StyxWoW.Me.ActiveAuras.ContainsKey("Brain Freeze"),
+                    ret => HasFrostfireBolt && StyxWoW.Me.ActiveAuras.ContainsKey("Brain Freeze"),
                     new PrioritySelector(
                         Spell.Cast("Frostfire Bolt"),
                         Spell.Cast("Fireball")
                         )),
+                // WotLK Level 60: Ice Lance is level 66 — inert until trained.
                 Spell.Cast("Ice Lance",
-                    ret => StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
-                           StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
-                           StyxWoW.Me.CurrentTarget.HasAura("Frost Nova") ||
-                           StyxWoW.Me.IsMoving),
+                    ret => HasIceLance &&
+                           (StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova") ||
+                            StyxWoW.Me.IsMoving)),
+                // Level 60 movement filler: instant Fire Blast instead of Ice Lance.
+                Spell.Cast("Fire Blast",
+                    ret => StyxWoW.Me.IsMoving && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
                 Spell.Cast("Frostbolt", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
-                Spell.Cast("Frostfire Bolt"))),
+                // Frost-immune targets.
+                Spell.Cast("Fireball", ret => StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
+                Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt))),
                 Movement.CreateMoveToTargetBehavior(true, 32f)
                 );
         }
@@ -168,7 +184,8 @@ namespace Singular.ClassSpecific.Mage
                 Common.CreateUseManaGemBehavior(ret => StyxWoW.Me.ManaPercent < 80),
                 // Cooldowns
                 Spell.BuffSelf("Evocation", ret => StyxWoW.Me.ManaPercent < 30),
-                Spell.BuffSelf("Mirror Image"),
+                // WotLK Level 60: Mirror Image is level 80.
+                Spell.BuffSelf("Mirror Image", ret => HasMirrorImage),
                 Spell.BuffSelf("Fire Ward", ret => StyxWoW.Me.HealthPercent <= 75),
                 Spell.BuffSelf("Icy Veins"),
 
@@ -178,16 +195,21 @@ namespace Singular.ClassSpecific.Mage
                            StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova")),
                 new Decorator(
-                    ret => StyxWoW.Me.ActiveAuras.ContainsKey("Brain Freeze"),
+                    ret => HasFrostfireBolt && StyxWoW.Me.ActiveAuras.ContainsKey("Brain Freeze"),
                     new PrioritySelector(
                         Spell.Cast("Frostfire Bolt"),
                         Spell.Cast("Fireball")
                         )),
-                Spell.Cast("Ice Lance", 
-                    ret => StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") || 
-                           StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
-                           StyxWoW.Me.CurrentTarget.HasAura("Frost Nova") || 
-                           StyxWoW.Me.IsMoving),
+                // WotLK Level 60: Ice Lance is level 66 — inert until trained.
+                Spell.Cast("Ice Lance",
+                    ret => HasIceLance &&
+                           (StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova") ||
+                            StyxWoW.Me.IsMoving)),
+                // Level 60 movement filler: instant Fire Blast instead of Ice Lance.
+                Spell.Cast("Fire Blast",
+                    ret => StyxWoW.Me.IsMoving && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
                 Spell.Cast("Frostbolt"))),
 
                 Movement.CreateMoveToTargetBehavior(true, 32f)
@@ -231,7 +253,8 @@ namespace Singular.ClassSpecific.Mage
 
                 // Cooldowns
                 Spell.BuffSelf("Evocation", ret => StyxWoW.Me.ManaPercent < 30),
-                Spell.BuffSelf("Mirror Image"),
+                // WotLK Level 60: Mirror Image is level 80.
+                Spell.BuffSelf("Mirror Image", ret => HasMirrorImage),
                 Spell.BuffSelf("Fire Ward", ret => StyxWoW.Me.HealthPercent <= 75),
                 Spell.BuffSelf("Icy Veins"),
 
@@ -267,18 +290,25 @@ namespace Singular.ClassSpecific.Mage
                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova")),
                 Pet.CreateCastPetActionOnLocation("Freeze"),
                 new Decorator(
-                    ret => StyxWoW.Me.ActiveAuras.ContainsKey("Brain Freeze"),
+                    ret => HasFrostfireBolt && StyxWoW.Me.ActiveAuras.ContainsKey("Brain Freeze"),
                     new PrioritySelector(
                         Spell.Cast("Frostfire Bolt"),
                         Spell.Cast("Fireball")
                         )),
+                // WotLK Level 60: Ice Lance is level 66 — inert until trained.
                 Spell.Cast("Ice Lance",
-                    ret => StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
-                           StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
-                           StyxWoW.Me.CurrentTarget.HasAura("Frost Nova") ||
-                           StyxWoW.Me.IsMoving),
+                    ret => HasIceLance &&
+                           (StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova") ||
+                            StyxWoW.Me.IsMoving)),
+                // Level 60 movement filler: instant Fire Blast instead of Ice Lance.
+                Spell.Cast("Fire Blast",
+                    ret => StyxWoW.Me.IsMoving && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
                 Spell.Cast("Frostbolt", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
-                Spell.Cast("Frostfire Bolt"))),
+                // Frost-immune targets.
+                Spell.Cast("Fireball", ret => StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
+                Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt))),
                 Movement.CreateMoveToTargetBehavior(true, 32f)
                 );
         }

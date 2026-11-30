@@ -62,7 +62,8 @@ namespace Singular.ClassSpecific.Warlock
                                 new Action(ret => ((WoWItem)ret).Use()),
                                 new WaitContinue(System.TimeSpan.FromMilliseconds(500), ret => false, new ActionAlwaysSucceed()))))),
                 Spell.BuffSelf("Demon Armor", ret => !StyxWoW.Me.HasAura("Demon Armor") && !SpellManager.HasSpell("Fel Armor")),
-                Spell.BuffSelf("Fel Armor", ret => !StyxWoW.Me.HasAura("Fel Armor")),
+                // WotLK Level 60: Fel Armor requires level 62 — Demon Armor/Skin cover level 60.
+                Spell.BuffSelf("Fel Armor", ret => SpellManager.HasSpell("Fel Armor") && !StyxWoW.Me.HasAura("Fel Armor")),
                 Spell.BuffSelf("Demon Skin", ret => !StyxWoW.Me.HasAura("Demon Skin") && !SpellManager.HasSpell("Demon Armor") && !SpellManager.HasSpell("Fel Armor")),
                 Spell.BuffSelf("Soul Link", ret => !StyxWoW.Me.HasAura("Soul Link") && StyxWoW.Me.GotAlivePet),
                 Spell.BuffSelf("Health Funnel", ret => StyxWoW.Me.GotAlivePet && PetManager.PetTimer.IsFinished && StyxWoW.Me.Pet.HealthPercent < 60 && StyxWoW.Me.HealthPercent > 40)
@@ -79,7 +80,8 @@ namespace Singular.ClassSpecific.Warlock
         public static Composite CreateWarlockCombatBuffs()
         {
             return new PrioritySelector(
-                Spell.BuffSelf("Life Tap", ret => StyxWoW.Me.ManaPercent < 20 && StyxWoW.Me.HealthPercent > 40),
+                // Tap earlier and only when health allows, so we never run dry mid-fight.
+                Spell.BuffSelf("Life Tap", ret => StyxWoW.Me.ManaPercent < 35 && StyxWoW.Me.HealthPercent > 50),
                 Item.CreateUsePotionAndHealthstone(50, 10)
                 );
         }

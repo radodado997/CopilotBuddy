@@ -36,6 +36,11 @@ namespace Singular.ClassSpecific.Druid
         private static bool Has2PieceTier13Bonus { get { return false; } }
         private static bool Has4PieceTier13Bonus { get { return false; } }
 
+        // WotLK Level 60: Savage Roar (80) and Swipe (Cat) (72) are unavailable — these keep the level 80
+        // priority lists valid at 60 instead of hanging on permanently false conditions.
+        private static bool HasSavageRoar { get { return SpellManager.HasSpell("Savage Roar"); } }
+        private static bool HasSwipeCat { get { return SpellManager.HasSpell("Swipe (Cat)"); } }
+
         #region ILoveAnimals section
         /* Credits to Shaddar! */
 
@@ -225,7 +230,9 @@ namespace Singular.ClassSpecific.Druid
                         Spell.Cast("Ferocious Bite",
                             ret => StyxWoW.Me.ComboPoints == 5 ||
                                    StyxWoW.Me.ComboPoints >= 2 && StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.HealthPercent < 20),
-                        Spell.Cast("Swipe (Cat)"),
+                        // WotLK Level 60: no Swipe (Cat) (72) — keep Rake ticking on the pack instead.
+                        Spell.Buff("Rake", true, ret => StyxWoW.Me.CurrentTarget, ret => !HasSwipeCat),
+                        Spell.Cast("Swipe (Cat)", ret => HasSwipeCat),
                         Spell.Cast("Mangle (Cat)")
                         )),
 
@@ -238,17 +245,35 @@ namespace Singular.ClassSpecific.Druid
                     CreateFeralLevel2046Combat()),
 
                 Movement.CreateMoveBehindTargetBehavior(ret => !Styx.PartyGrind.SquadContext.IsDungeonModeActive),
-                Spell.BuffSelf("Tiger's Fury"),
+                // Level 60: only burn Tiger's Fury when energy starved, not on a full bar.
+                Spell.BuffSelf("Tiger's Fury", ret => CurrentEnergy <= 35 && !SpellManager.GlobalCooldown),
+                // Execute: Ferocious Bite below 20% health.
                 Spell.Cast("Ferocious Bite",
                     ret => StyxWoW.Me.ComboPoints > 1 && StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.HealthPercent < 20),
+                // Keep Rip rolling; refresh on expiry, never clip it on a dying mob.
                 Spell.Cast("Rip",
                     ret => StyxWoW.Me.ComboPoints == 5 &&
                            StyxWoW.Me.CurrentTarget != null &&
-                           !StyxWoW.Me.CurrentTarget.HasMyAura("Rip")),
+                           StyxWoW.Me.CurrentTarget.HealthPercent >= 35 &&
+                           (!StyxWoW.Me.CurrentTarget.HasMyAura("Rip") ||
+                            StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds <= 3)),
+                // Ferocious Bite only while Rip still has time left (no Savage Roar at 60).
                 Spell.Cast("Ferocious Bite",
-                    ret => StyxWoW.Me.ComboPoints == 5),
+                    ret => StyxWoW.Me.ComboPoints == 5 &&
+                           (StyxWoW.Me.CurrentTarget.HealthPercent < 35 ||
+                            StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds >= 8)),
+                // Bleed upkeep before builders. Cast (not Buff) so a Rake about to expire can be refreshed.
+                Spell.Cast("Rake",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           (!StyxWoW.Me.CurrentTarget.HasMyAura("Rake") ||
+                            StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rake", true).TotalSeconds <= 3)),
+                // Faerie Fire (Feral): armor reduction, also usable when we cannot get behind.
+                Spell.Cast("Faerie Fire (Feral)",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           (!StyxWoW.Me.CurrentTarget.HasSunders() ||
+                            (StyxWoW.Me.CurrentTarget.HasMyAura("Faerie Fire") &&
+                             StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Faerie Fire", true).TotalSeconds <= 1))),
                 Spell.Cast("Shred", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.MeIsBehind),
-				Spell.Buff("Rake", true, ret => StyxWoW.Me.CurrentTarget),
                 Spell.Cast("Mangle (Cat)"),
                 Spell.Cast("Claw", ret => !SpellManager.HasSpell("Mangle (Cat)")))),
                 Movement.CreateMoveToMeleeBehavior(true)
@@ -705,9 +730,10 @@ namespace Singular.ClassSpecific.Druid
                 /*AOE*/
                 new Decorator(
                     ret => EnemyUnitsPvP.Count >=
-                           4,
+                           4 && HasSwipeCat,
                     new PrioritySelector(
-                        Spell.Cast("Swipe (Cat)"),
+                        // WotLK Level 60: Swipe (Cat) is level 72.
+                        Spell.Cast("Swipe (Cat)", ret => HasSwipeCat),
                         Spell.Cast("Faerie Fire (Feral)",
                                    ret =>
                                    StyxWoW.Me.CurrentTarget.HealthPercent >= 45 &&
@@ -768,7 +794,7 @@ namespace Singular.ClassSpecific.Druid
                                           StyxWoW.Me.ComboPoints == 5 &&
                                           CurrentEnergy >= 12 &&
                                           StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds > 5 &&
-                                          StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 3),
+                                          (!HasSavageRoar || StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 3)),
                 //#13
                         Spell.Cast("Rake",
                 // ReSharper disable PossibleLossOfFraction
@@ -817,14 +843,14 @@ return Action.RAKE;*/
                                            CurrentEnergy < 25) &&
                                           StyxWoW.Me.ComboPoints == 5 &&
                                           StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds >= 8 &&
-                                          StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 4 &&
+                                          (!HasSavageRoar || StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 4) &&
                                           StyxWoW.Me.CurrentTarget.Level < 80),
                         Spell.Cast("Ferocious Bite",
                                    ret => (!StyxWoW.Me.ActiveAuras.ContainsKey("Berserk") ||
                                            CurrentEnergy < 111 /*25*/) &&
                                           StyxWoW.Me.ComboPoints == 5 &&
                                           StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds >= 12 &&
-                                          StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 10 &&
+                                          (!HasSavageRoar || StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 10) &&
                                           StyxWoW.Me.CurrentTarget.Level >= 80),
                 //#20 
                 //#21
@@ -1239,10 +1265,12 @@ return Action.RAKE;*/
                 Helpers.Common.CreateAutoAttack(true),
                 /*AOE*/
                 new Decorator(
-                    ret => EnemyUnits.Count >=
+                    ret => HasSwipeCat &&
+                           EnemyUnits.Count >=
                            SingularSettings.Instance.Druid.CatRaidAoe,
                     new PrioritySelector(
-                        Spell.Cast("Swipe (Cat)"),
+                        // WotLK Level 60: Swipe (Cat) is level 72.
+                        Spell.Cast("Swipe (Cat)", ret => HasSwipeCat),
                         Spell.Cast("Faerie Fire (Feral)",
                                    ret =>
                                    StyxWoW.Me.CurrentTarget.IsBoss() &&
@@ -1307,7 +1335,7 @@ return Action.RAKE;*/
                                           StyxWoW.Me.ComboPoints == 5 &&
                                           CurrentEnergy >= 12 &&
                                           StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds > 5 &&
-                                          StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 3),
+                                          (!HasSavageRoar || StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 3)),
                 //#13
                         Spell.Cast("Rake",
                 // ReSharper disable PossibleLossOfFraction
@@ -1347,15 +1375,16 @@ return Action.RAKE;*/
                                    StyxWoW.Me.ActiveAuras.ContainsKey("Clearcasting")
                             ),
                 //#16
+                        // WotLK Level 60: Savage Roar is a level 80 talent.
                         Spell.Buff("Savage Roar", false, ret => StyxWoW.Me,
-                                       ret => StyxWoW.Me.ComboPoints > 0 &&
+                                       ret => HasSavageRoar && StyxWoW.Me.ComboPoints > 0 &&
                                               (!StyxWoW.Me.ActiveAuras.ContainsKey("Savage Roar") ||
                                                StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds <= 2)
                             , ""),
                 //#17
                 //#new
                         Spell.Buff("Savage Roar", false, ret => StyxWoW.Me,
-                                       ret => StyxWoW.Me.ComboPoints == 5 &&
+                                       ret => HasSavageRoar && StyxWoW.Me.ComboPoints == 5 &&
                                               (double)StyxWoW.Me.CurrentTarget.CurrentHealth / Finisherhealth >= 9 &&
                                               StyxWoW.Me.CurrentTarget.HasMyAura("Rip") &&
                                               StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds <= 12
@@ -1374,14 +1403,14 @@ return Action.RAKE;*/
                                            CurrentEnergy < 25) &&
                                           StyxWoW.Me.ComboPoints == 5 &&
                                           StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds >= 8 &&
-                                          StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 4 &&
+                                          (!HasSavageRoar || StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 4) &&
                                           StyxWoW.Me.CurrentTarget.Level < 80),
                         Spell.Cast("Ferocious Bite",
                                    ret => (!StyxWoW.Me.ActiveAuras.ContainsKey("Berserk") ||
                                            CurrentEnergy < 111 /*25*/) &&
                                           StyxWoW.Me.ComboPoints == 5 &&
                                           StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Rip", true).TotalSeconds >= 12 &&
-                                          StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 10 &&
+                                          (!HasSavageRoar || StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds >= 10) &&
                                           StyxWoW.Me.CurrentTarget.Level >= 80),
                 //#20 
                 //#21
@@ -1410,7 +1439,7 @@ return Action.RAKE;*/
                                    ||
                                    (StyxWoW.Me.CurrentTarget.MeIsBehind || StyxWoW.Me.CurrentTarget.CanShredBoss()) &&
                                    (StyxWoW.Me.ComboPoints == 0 &&
-                                    StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds <= 2)
+                                    (!HasSavageRoar || StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds <= 2))
                             ),
                         Spell.Cast("Mangle (Cat)",
                                    ret =>
@@ -1420,8 +1449,9 @@ return Action.RAKE;*/
                                         TotalSeconds <= 3)
                                    ||
                                    (StyxWoW.Me.ComboPoints == 0 &&
-                                    StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds <=
-                                    2)
+                                    (!HasSavageRoar ||
+                                     StyxWoW.Me.GetAuraTimeLeft("Savage Roar", true).TotalSeconds <=
+                                     2))
                             ),
                 //#24
                         Spell.Cast("Shred",

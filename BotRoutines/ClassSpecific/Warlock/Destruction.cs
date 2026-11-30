@@ -53,7 +53,10 @@ namespace Singular.ClassSpecific.Warlock
                     (StyxWoW.Me.CurrentTarget != null &&
                      (StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire) ||
                       !SpellManager.CanCast("Incinerate", StyxWoW.Me.CurrentTarget, false, false)))),
-                Helpers.Common.CreateUseWand(ret => StyxWoW.Me.ManaPercent < 15 && !SpellManager.CanCast("Life Tap"))
+                // Wand when mana is gone and Life Tap is not an option: either it cannot be cast, or the
+                // health gate in Warlock.Common (HealthPercent > 50) blocks it — otherwise we would stand idle.
+                Helpers.Common.CreateUseWand(ret => StyxWoW.Me.ManaPercent < 15 &&
+                                                    (!SpellManager.CanCast("Life Tap") || StyxWoW.Me.HealthPercent <= 50))
                 );
         }
 
@@ -93,12 +96,16 @@ namespace Singular.ClassSpecific.Warlock
                 Helpers.Common.CreateInterruptSpellCast(ret => StyxWoW.Me.CurrentTarget),
 
                 // Cooldowns
-                Spell.BuffSelf("Soulshatter", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsTargetingMeOrPet)),
+                // WotLK Level 60: Soulshatter requires level 66.
+                Spell.BuffSelf("Soulshatter", ret => SpellManager.HasSpell("Soulshatter") &&
+                                                      Unit.NearbyUnfriendlyUnits.Any(u => u.IsTargetingMeOrPet)),
                 Spell.Cast("Death Coil", ret => StyxWoW.Me.HealthPercent <= 70),
 
                 // AoE rotation
+                // WotLK Level 60: Shadowflame requires level 75.
                 Spell.BuffSelf("Shadowflame",
-                            ret => Unit.NearbyUnfriendlyUnits.Count(u => u.DistanceSqr < 10 * 10 && StyxWoW.Me.IsSafelyFacing(u, 90)) >= 3),
+                            ret => SpellManager.HasSpell("Shadowflame") &&
+                                   Unit.NearbyUnfriendlyUnits.Count(u => u.DistanceSqr < 10 * 10 && StyxWoW.Me.IsSafelyFacing(u, 90)) >= 3),
 
                 Spell.BuffSelf("Howl of Terror", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.DistanceSqr < 10 * 10) >= 3),
                 Spell.Buff("Fear", ret => Targeting.Instance.TargetList.ElementAtOrDefault(1), ret => StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.HasAura("Fear")),
@@ -143,7 +150,9 @@ namespace Singular.ClassSpecific.Warlock
                 Helpers.Common.CreateInterruptSpellCast(ret => StyxWoW.Me.CurrentTarget),
 
                 // Cooldowns
-                Spell.BuffSelf("Soulshatter", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsTargetingMeOrPet)),
+                // WotLK Level 60: Soulshatter requires level 66.
+                Spell.BuffSelf("Soulshatter", ret => SpellManager.HasSpell("Soulshatter") &&
+                                                      Unit.NearbyUnfriendlyUnits.Any(u => u.IsTargetingMeOrPet)),
                 Spell.Cast("Death Coil", ret => StyxWoW.Me.HealthPercent <= 70),
 
                 Spell.CastOnGround("Shadowfury", ret => StyxWoW.Me.CurrentTarget != null ? StyxWoW.Me.CurrentTarget.Location : Styx.Logic.Pathing.WoWPoint.Zero),
@@ -186,7 +195,9 @@ namespace Singular.ClassSpecific.Warlock
                 Helpers.Common.CreateInterruptSpellCast(ret => StyxWoW.Me.CurrentTarget),
 
                 // Cooldowns
-                Spell.BuffSelf("Soulshatter", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsTargetingMeOrPet)),
+                // WotLK Level 60: Soulshatter requires level 66.
+                Spell.BuffSelf("Soulshatter", ret => SpellManager.HasSpell("Soulshatter") &&
+                                                      Unit.NearbyUnfriendlyUnits.Any(u => u.IsTargetingMeOrPet)),
                 Spell.Cast("Death Coil", ret => StyxWoW.Me.HealthPercent <= 70),
 
                 // AoE rotation

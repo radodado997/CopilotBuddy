@@ -66,11 +66,23 @@ namespace Singular.ClassSpecific.Priest
                         // use fade to drop aggro.
                         Spell.Cast("Fade", ret => (StyxWoW.Me.IsInParty || StyxWoW.Me.IsInRaid) && StyxWoW.Me.CurrentMap.IsInstance && Targeting.GetAggroOnMeWithin(StyxWoW.Me.Location, 30) > 0),
     
-                        Spell.Cast("Shadowfiend", ret => StyxWoW.Me.ManaPercent <= 80 && StyxWoW.Me.GotTarget),
+                        // WotLK Level 60: Shadowfiend requires level 66; save it for a real mana shortage.
+                        Spell.Cast("Shadowfiend", ret => SpellManager.HasSpell("Shadowfiend") &&
+                                                          StyxWoW.Me.ManaPercent <= 45 && StyxWoW.Me.GotTarget),
 
                         Spell.BuffSelf("Desperate Prayer", ret => StyxWoW.Me.HealthPercent <= 50),
-                        Spell.BuffSelf("Hymn of Hope", ret => StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.HymnofHopeMana && (!SpellManager.HasSpell("Shadowfiend") || SpellManager.Spells["Shadowfiend"].Cooldown)),
-                        Spell.BuffSelf("Divine Hymn", ret => Unit.NearbyFriendlyPlayers.Count(p => p.HealthPercent <= SingularSettings.Instance.Priest.DivineHymnHealth) >= SingularSettings.Instance.Priest.DivineHymnCount),
+                        // WotLK Level 60: Hymn of Hope and Divine Hymn are level 80.
+                        Spell.BuffSelf("Hymn of Hope", ret => SpellManager.HasSpell("Hymn of Hope") &&
+                                                               StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.HymnofHopeMana &&
+                                                               (!SpellManager.HasSpell("Shadowfiend") || SpellManager.Spells["Shadowfiend"].Cooldown)),
+                        Spell.BuffSelf("Divine Hymn", ret => SpellManager.HasSpell("Divine Hymn") &&
+                                                             Unit.NearbyFriendlyPlayers.Count(p => p.HealthPercent <= SingularSettings.Instance.Priest.DivineHymnHealth) >= SingularSettings.Instance.Priest.DivineHymnCount),
+
+                        // Mana management at 60: Inner Focus makes the next heal free.
+                        new Decorator(
+                            ret => SpellManager.HasSpell("Inner Focus") && !StyxWoW.Me.HasAura("Inner Focus") &&
+                                   StyxWoW.Me.ManaPercent <= 35 && ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyGreaterHeal,
+                            Spell.BuffSelf("Inner Focus")),
 
                         Spell.Buff(
                             "Power Word: Shield",
@@ -78,10 +90,12 @@ namespace Singular.ClassSpecific.Priest
                             ret => !((WoWUnit)ret).HasAura("Weakened Soul") && ((WoWUnit)ret).Combat &&
                                    ((ret is WoWPlayer && Group.Tanks.Contains((WoWPlayer)ret) && ((WoWUnit)ret).HealthPercent < 80) ||
                                     ((WoWUnit)ret).HealthPercent < 45)),
+                        // WotLK Level 60: Prayer of Mending requires level 68.
                         Spell.Cast(
                             "Prayer of Mending",
                             ret => (WoWUnit)ret,
-                            ret => ret is WoWPlayer && ((WoWUnit)ret).Combat && Group.Tanks.Contains((WoWPlayer)ret) && !((WoWUnit)ret).HasMyAura("Prayer of Mending", 3) && 
+                            ret => SpellManager.HasSpell("Prayer of Mending") &&
+                                   ret is WoWPlayer && ((WoWUnit)ret).Combat && Group.Tanks.Contains((WoWPlayer)ret) && !((WoWUnit)ret).HasMyAura("Prayer of Mending", 3) && 
                                    Group.Tanks.Where(t => t != (WoWPlayer)ret).All(p => !p.HasMyAura("Prayer of Mending"))),
                         Spell.Heal(
                             "Renew",
@@ -94,9 +108,19 @@ namespace Singular.ClassSpecific.Priest
                         Spell.Heal("Circle of Healing",
                             ret => (WoWUnit)ret,
                             ret => Unit.NearbyFriendlyPlayers.Count(p => p.HealthPercent <= SingularSettings.Instance.Priest.CircleOfHealingHealth) >= SingularSettings.Instance.Priest.CircleOfHealingCount),
+                        // Guardian Spirit at 25% so the heal still lands — emergency protection before any group heal.
                         Spell.Buff("Guardian Spirit",
                             ret => (WoWUnit)ret,
-                            ret => ((WoWUnit)ret).HealthPercent <= 10),
+                            ret => ((WoWUnit)ret).HealthPercent <= 25),
+                        // Group response: Prayer of Healing on three hurt members when mana allows.
+                        // Prayer of Healing only reaches the target's group within 30 yds, so count exactly those.
+                        Spell.Heal("Prayer of Healing",
+                            ret => (WoWUnit)ret,
+                            ret => !StyxWoW.Me.HasAura("Serendipity", 2) &&
+                                   StyxWoW.Me.ManaPercent > 40 &&
+                                   Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid &&
+                                                                         p.HealthPercent <= 75 &&
+                                                                         p.Location.Distance(((WoWUnit)ret).Location) <= 30) >= 3),
 
                         Spell.Cast("Lightwell"), // WotLK: Lightwell is not ground-targeted, it's placed at caster's feet
                         Spell.Heal(
