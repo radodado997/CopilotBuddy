@@ -2157,6 +2157,26 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 primaryRouteCrossedDoor = true;
             }
 
+            if (liveBossCandidateSelected && bossTarget != WoWPoint.Zero)
+            {
+                WoWPoint profileTarget = AdvanceBossBreadcrumb(
+                    meLocation,
+                    Array.Empty<WoWPoint>(),
+                    bossProfileLocation,
+                    null,
+                    null,
+                    ref bossIdx);
+                if (profileTarget != WoWPoint.Zero &&
+                    profileTarget != bossTarget &&
+                    isReachableCandidate(profileTarget) &&
+                    !IsPrimaryTargetBlockedByObservedDoors(meLocation, profileTarget, activeClosedDoors, generatePath))
+                {
+                    currentBossBlocked = false;
+                    return profileTarget;
+                }
+                primaryRouteCrossedDoor = true;
+            }
+
             currentBossBlocked =
                 anyCrumbBlacklisted ||
                 primaryRouteCrossedDoor ||

@@ -1429,6 +1429,39 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void SelectPrimaryBossNavigationTarget_WhenLiveRouteIsBlocked_UsesClearProfileRouteForCoordinateOnlyBoss()
+        {
+            var from = new WoWPoint(100f, 100f, 0f);
+            var liveBoss = new WoWPoint(120f, 100f, 0f);
+            var profileLocation = new WoWPoint(100f, 130f, 0f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(1U, "Door", new WoWPoint(110f, 100f, 0f));
+
+            int index = 0;
+            int selectedIndex = -1;
+            WoWPoint target = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                from,
+                Array.Empty<WoWPoint>(),
+                profileLocation,
+                eligibleLiveBossLocation: liveBoss,
+                livePathDist: 20f,
+                rawLiveBossLocation: liveBoss,
+                activeClosedDoors: new[] { door },
+                ref index,
+                ref selectedIndex,
+                _ => false,
+                _ => true,
+                out bool currentBossBlocked,
+                out bool routeComplete,
+                (start, end) => new[] { start, end });
+
+            Assert.Equal(profileLocation, target);
+            Assert.Equal(0, index);
+            Assert.Equal(-1, selectedIndex);
+            Assert.False(currentBossBlocked);
+            Assert.True(routeComplete);
+        }
+
+        [Fact]
         public void PrimaryBossRoute_SkipsRoutesCrossingObservedDoorsAndAllowsLaterAlternatives()
         {
             var playerPos = new WoWPoint(-520.82f, -84.96f, -90.83f);
