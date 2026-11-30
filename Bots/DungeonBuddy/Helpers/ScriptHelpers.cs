@@ -1882,6 +1882,7 @@ namespace Bots.DungeonBuddy.Helpers
         public static void NotifyContinuousDungeonEvent()
         {
             LastContinuousDungeonEventUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            DungeonManager.MarkContinuousObjectEvent();
         }
 
         private enum MovementBlockType
@@ -2295,11 +2296,6 @@ namespace Bots.DungeonBuddy.Helpers
         public static Composite CreateTalkToNpc(Func<WoWUnit> unitSelector)
         {
             return CreateTalkToNpc(unitSelector, 0);
-        }
-
-        public static void NotifyContinuousDungeonEvent()
-        {
-            DungeonManager.MarkContinuousObjectEvent();
         }
 
         public static Composite CreateTalkToNpc(Func<WoWUnit> unitSelector, int gossipIndex)
