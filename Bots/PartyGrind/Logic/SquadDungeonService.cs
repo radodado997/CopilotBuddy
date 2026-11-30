@@ -151,7 +151,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         internal readonly record struct ClosedDoorObstacleCandidate(uint Entry, string Name, WoWPoint Location);
 
-        internal readonly record struct ObservedClosedDoor(uint Entry, string Name, WoWPoint Location, uint MapId, long UntilUtcMs);
+        internal readonly record struct ObservedClosedDoor(uint Entry, string Name, WoWPoint Location, uint MapId, long UntilUtcMs)
+        {
+            internal required Dictionary<(int X, int Y, int Z, uint MapId), long> BlockedPoints { get; init; }
+        }
         internal const long LeaderTargetCacheTtlMs = 350L;
         internal const float LeaderTargetCacheMoveTolerance = 2.0f;
         private long _cachedLeaderTargetUtcMs;
@@ -1240,6 +1243,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return true;
             }
 
+            DungeonManager.ReleaseEntranceMovement();
             if (me.Mounted)
             {
                 Mount.Dismount("Entering dungeon portal");
@@ -1728,6 +1732,29 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return point.Distance(closest);
         }
 
+        internal static WoWPoint[] GetRemainingCachedPathToStep(WoWPoint from, WoWPoint step, WoWPoint[] cachedPath)
+        {
+            int nearestLegEnd = -1;
+            float nearestLegDistance = float.MaxValue;
+            for (int i = 1; i < cachedPath.Length; i++)
+            {
+                WoWPoint start = cachedPath[i - 1];
+                WoWPoint end = cachedPath[i];
+                bool reachesStep = DistanceToPointSegment3D(step, start, end) <= 0.35f;
+                float distance = DistanceToPointSegment3D(from, start, reachesStep ? step : end);
+                if (distance <= nearestLegDistance)
+                {
+                    nearestLegDistance = distance;
+                    nearestLegEnd = i;
+                }
+
+                if (reachesStep)
+                    return [.. cachedPath[nearestLegEnd..i], step];
+            }
+
+            return [step];
+        }
+
         internal static bool HasTrashOnPolylineStep(
             WoWPoint from,
             IReadOnlyList<WoWPoint>? pathPoints,
@@ -1886,7 +1913,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (point == WoWPoint.Zero || from == WoWPoint.Zero || to == WoWPoint.Zero)
                 return false;
             return DistanceToCorridorSegment(point, from, to, out float alongTrack, out float projectedZ) <= tolerance &&
-                   alongTrack > 0f &&
+                   alongTrack > 0f && alongTrack <= from.Distance2D(to) &&
                    MathF.Abs(point.Z - projectedZ) <= DungeonAdvanceClearanceHeight;
         }
 
@@ -1943,7 +1970,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
                 bool routeCrossesDoor =
                     (step != WoWPoint.Zero && IsPointNearCorridorSegment(door.Location, from, step, corridorTolerance)) ||
-                    (objective != WoWPoint.Zero && IsPointNearCorridorSegment(door.Location, from, objective, corridorTolerance)) ||
                     DoesPathCrossPoint(from, pathPoints, objective != WoWPoint.Zero ? objective : step, door.Location, corridorTolerance);
                 if (routeCrossesDoor)
                     return door;
@@ -2026,6 +2052,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             int scanIndex = committedIndex;
             bool anyCrumbBlacklisted = false;
             bool primaryRouteCrossedDoor = false;
+            bool liveBossRouteBlocked = false;
 
             while (scanIndex < bossPath.Count)
             {
@@ -2034,18 +2061,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     meLocation,
                     bossPath,
                     WoWPoint.Zero,
-                    eligibleLiveBossLocation,
+                    liveBossRouteBlocked ? null : eligibleLiveBossLocation,
                     livePathDist,
                     ref probeIdx);
                 if (crumb == WoWPoint.Zero)
                 {
-                    if (!eligibleLiveBossLocation.HasValue && scanIndex == committedIndex)
+                    if ((!eligibleLiveBossLocation.HasValue || liveBossRouteBlocked) && scanIndex == committedIndex)
                         committedIndex = probeIdx;
                     break;
                 }
                 if (scanIndex == committedIndex)
                     committedIndex = probeIdx;
-                if (eligibleLiveBossLocation.HasValue && crumb == eligibleLiveBossLocation.Value)
+                if (!liveBossRouteBlocked && eligibleLiveBossLocation.HasValue && crumb == eligibleLiveBossLocation.Value)
                 {
                     if (!IsPrimaryTargetBlockedByObservedDoors(meLocation, crumb, activeClosedDoors, generatePath))
                     {
@@ -2056,7 +2083,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         return crumb;
                     }
                     primaryRouteCrossedDoor = true;
-                    break;
+                    liveBossRouteBlocked = true;
+                    continue;
                 }
                 if (!isPointBlacklisted(crumb))
                 {
@@ -2088,7 +2116,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 eligibleLiveBossLocation,
                 livePathDist,
                 ref bossIdx);
-            if (bossTarget != WoWPoint.Zero &&
+            if (!liveBossRouteBlocked && bossTarget != WoWPoint.Zero &&
                 ((eligibleLiveBossLocation.HasValue && livePathDist.HasValue && bossTarget == eligibleLiveBossLocation.Value) ||
                  isReachableCandidate(bossTarget)))
             {
@@ -2214,7 +2242,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (!blocker.HasValue)
                 return null;
 
-            RecordObservedClosedDoor(_observedClosedDoors, mapId, blocker.Value, nowUtcMs, durationMs);
+            RecordObservedClosedDoor(_observedClosedDoors, mapId, blocker.Value, nowUtcMs, durationMs, objective, step);
+            ClearLeaderTargetCache();
             return blocker;
         }
 
@@ -2223,18 +2252,24 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             uint mapId,
             ClosedDoorObstacleCandidate door,
             long nowUtcMs,
-            long durationMs = DoorBlockedStepBlacklistCooldownMs)
+            long durationMs = DoorBlockedStepBlacklistCooldownMs,
+            WoWPoint objective = default,
+            WoWPoint step = default)
         {
             if (door.Location == WoWPoint.Zero || durationMs <= 0L)
                 return;
 
             var q = QuantizeNavPoint(mapId, door.Location);
-            store[(door.Entry, q.X, q.Y, q.Z, mapId)] = new ObservedClosedDoor(
-                door.Entry,
-                door.Name,
-                door.Location,
-                mapId,
-                nowUtcMs + durationMs);
+            var key = (door.Entry, q.X, q.Y, q.Z, mapId);
+            var blockedPoints = store.TryGetValue(key, out var previous) ? previous.BlockedPoints : new();
+            PruneExpiredNavBlacklist(blockedPoints, nowUtcMs);
+            BlacklistNavPoint(blockedPoints, mapId, objective, nowUtcMs, durationMs);
+            if (step != WoWPoint.Zero && step.Distance(objective) > HotspotArrivalDistance)
+                BlacklistNavPoint(blockedPoints, mapId, step, nowUtcMs, durationMs);
+            store[key] = new ObservedClosedDoor(door.Entry, door.Name, door.Location, mapId, nowUtcMs + durationMs)
+            {
+                BlockedPoints = blockedPoints,
+            };
         }
 
         private void PruneAndRefreshObservedClosedDoors(uint mapId, WoWPoint playerLocation, long nowUtcMs)
@@ -2261,8 +2296,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         .ToList();
 
                     var match = nearbyDoors.FirstOrDefault(go =>
-                        go.Entry == tracked.Entry && go.Location.Distance(tracked.Location) <= 5f);
-                    if (match == null || match.State != WoWGameObjectState.Ready)
+                        go.Entry == tracked.Entry && QuantizeNavPoint(mapId, go.Location) == (kv.Key.X, kv.Key.Y, kv.Key.Z, mapId));
+                    if (match != null && match.State != WoWGameObjectState.Ready)
                         (toRemove ??= new()).Add(kv.Key);
                 }
             }
@@ -2295,7 +2330,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         }
 
         public bool IsDungeonNavigationPointBlacklisted(uint mapId, WoWPoint point, long nowUtcMs) =>
-            IsNavPointBlacklisted(_blacklistedNavPoints, mapId, point, nowUtcMs);
+            IsNavPointBlacklisted(_blacklistedNavPoints, mapId, point, nowUtcMs) ||
+            _observedClosedDoors.Values.Any(door =>
+                door.MapId == mapId && nowUtcMs < door.UntilUtcMs &&
+                IsNavPointBlacklisted(door.BlockedPoints, mapId, point, nowUtcMs));
 
         internal static WoWPoint ResolvePolylineAdvanceStep(
             WoWPoint from,
@@ -2392,7 +2430,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         {
             if (candidate == WoWPoint.Zero)
                 return false;
-            if (IsNavPointBlacklisted(_blacklistedNavPoints, mapId, candidate, nowUtcMs))
+            if (IsDungeonNavigationPointBlacklisted(mapId, candidate, nowUtcMs))
                 return false;
             return Navigator.NavigationProvider != null && Navigator.CanNavigateFully(from, candidate);
         }
@@ -2502,18 +2540,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         private WoWPoint ComputeLeaderNextDungeonPointUncached(LocalPlayer me, uint? currentBossEntry, long nowUtcMs)
         {
+            PruneAndRefreshObservedClosedDoors(me.MapId, me.Location, nowUtcMs);
             if (BotPoi.Current.Type == PoiType.Hotspot && BotPoi.Current.Location != WoWPoint.Zero)
             {
                 WoWPoint hs = BotPoi.Current.Location;
                 if (me.Location.Distance(hs) <= HotspotArrivalDistance)
                     BotPoi.Clear("Reached dungeon hotspot");
-                else if (IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, hs, nowUtcMs))
+                else if (IsDungeonNavigationPointBlacklisted(me.MapId, hs, nowUtcMs))
                     BotPoi.Clear("Dungeon hotspot blacklisted");
                 else
                     return hs;
             }
 
-            PruneAndRefreshObservedClosedDoors(me.MapId, me.Location, nowUtcMs);
             IReadOnlyList<ClosedDoorObstacleCandidate> activeClosedDoors = GetObservedClosedDoorCandidates(me.MapId, nowUtcMs);
 
             var profile = DbProfileManager.CurrentProfile;
@@ -2553,7 +2591,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         .FirstOrDefault(u => u != null && u.IsValid && u.IsAlive && u.Entry == profileBoss.Entry);
                     WoWPoint? rawLiveBossLocation = liveCurrentBoss?.Location;
                     WoWPoint? eligibleLiveBossLocation = liveCurrentBoss != null &&
-                        !IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, liveCurrentBoss.Location, nowUtcMs)
+                        !IsDungeonNavigationPointBlacklisted(me.MapId, liveCurrentBoss.Location, nowUtcMs)
                         ? liveCurrentBoss.Location
                         : null;
                     float? livePathDist = eligibleLiveBossLocation.HasValue
@@ -2570,7 +2608,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         activeClosedDoors,
                         ref _breadcrumbIndex,
                         ref _selectedBreadcrumbIndex,
-                        pt => IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, pt, nowUtcMs),
+                        pt => IsDungeonNavigationPointBlacklisted(me.MapId, pt, nowUtcMs),
                         pt => IsReachableDungeonCandidate(me.MapId, me.Location, pt, nowUtcMs),
                         out currentBossBlocked,
                         out bool breadcrumbRouteComplete);
@@ -2593,7 +2631,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     .Where(u => u != null && u.IsValid && u.IsAlive &&
                                 profile.BossEncounters.Any(b => b.Entry == u.Entry &&
                                     IsAlternativeBossEligible(b, profileBoss?.KillOrder, currentBossBlocked, killOptionalBosses, isHorde)))
-                    .Where(u => !IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, u.Location, nowUtcMs))
+                    .Where(u => !IsDungeonNavigationPointBlacklisted(me.MapId, u.Location, nowUtcMs))
                     .Where(u => Navigator.PathDistance(me.Location, u.Location, BossFallbackApproachDistance) is float pd &&
                                 pd < BossFallbackApproachDistance)
                     .Where(u => activeClosedDoors.Count == 0 ||
@@ -2618,7 +2656,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         continue;
                     if (altBoss.Location != WoWPoint.Zero &&
                         me.Location.Distance(altBoss.Location) > HotspotArrivalDistance &&
-                        !IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, altBoss.Location, nowUtcMs) &&
+                        !IsDungeonNavigationPointBlacklisted(me.MapId, altBoss.Location, nowUtcMs) &&
                         Navigator.CanNavigateFully(me.Location, altBoss.Location))
                     {
                         if (activeClosedDoors.Count > 0 &&
@@ -2639,7 +2677,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     profile.HotSpots,
                     ref _hotspotIndex,
                     _visitedFallbackHotspots,
-                    pt => IsNavPointBlacklisted(_blacklistedNavPoints, me.MapId, pt, nowUtcMs),
+                    pt => IsDungeonNavigationPointBlacklisted(me.MapId, pt, nowUtcMs),
                     activeClosedDoors);
                 if (fallbackHotspot != WoWPoint.Zero)
                     return fallbackHotspot;

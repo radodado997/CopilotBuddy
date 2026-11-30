@@ -316,13 +316,27 @@ namespace Bots.DungeonBuddy
             LoadDungeonScriptsFromRoot(scriptDir, includeBuiltInTypes: true);
         }
 
+        internal static bool IsSurfaceDiveActive =>
+            _currentDungeon?.IsSurfaceDiveActive == true || _entranceNavScripts.Values.Any(script => script.IsSurfaceDiveActive);
+
+        internal static void ReleaseEntranceMovement()
+        {
+            _currentDungeon?.ReleaseEntranceMovement();
+            foreach (var script in _entranceNavScripts.Values)
+                script.ReleaseEntranceMovement();
+        }
+
         private static void ClearEntranceNavScripts()
         {
             foreach (var script in _entranceNavScripts.Values)
-            {
-                try { script.Dispose(); } catch { }
-            }
+                DisposeEntranceNavScript(script);
             _entranceNavScripts.Clear();
+        }
+
+        private static void DisposeEntranceNavScript(Dungeon script)
+        {
+            try { script.ReleaseEntranceMovement(); } catch { }
+            try { script.Dispose(); } catch { }
         }
 
         internal static int LoadDungeonScriptsFromRoot(string scriptDir, bool includeBuiltInTypes = false)
@@ -560,9 +574,7 @@ if (Activator.CreateInstance(type) is not Dungeon instance)
             ResetCachedBehaviors();
 
             if (_entranceNavScripts.Remove(dungeonId, out var cachedScript))
-            {
-                try { cachedScript.Dispose(); } catch { }
-            }
+                DisposeEntranceNavScript(cachedScript);
 
             if (_dungeonTypes.TryGetValue(dungeonId, out var dungeonType))
             {

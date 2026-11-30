@@ -52,6 +52,15 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Classic
         public static readonly WoWPoint LowerHallPoint = new WoWPoint(-10282.0f, -3940.4f, -70.9f);
         public static readonly WoWPoint PortalHallPoint = new WoWPoint(-10281.0f, -3990.2f, -70.7f);
         private bool _surfaceDiveActive;
+        private bool _swimDescentActive;
+
+        public override bool IsSurfaceDiveActive => _surfaceDiveActive;
+
+        public override void ReleaseEntranceMovement()
+        {
+            if (_surfaceDiveActive || _swimDescentActive)
+                StopSurfaceDiveControls(StyxWoW.Me);
+        }
 
         public enum EntranceApproachPhase
         {
@@ -175,10 +184,11 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Classic
             bool hasInput = (WoWMovement.ActiveInputControl.Flags &
                              (WoWMovement.MovementDirection.PitchDown | WoWMovement.MovementDirection.Descend)) != WoWMovement.MovementDirection.None;
             bool descending = me != null && !me.IsSwimming && !me.IsFlying && me.MovementInfo.IsDescending;
-            if (!_surfaceDiveActive && !hasInput && !descending)
+            if (!_surfaceDiveActive && !_swimDescentActive && !hasInput && !descending)
                 return;
 
             _surfaceDiveActive = false;
+            _swimDescentActive = false;
             WoWMovement.MoveStop(
                 WoWMovement.MovementDirection.PitchDown |
                 WoWMovement.MovementDirection.Forward |
@@ -208,7 +218,10 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Classic
         {
             LocalPlayer me = StyxWoW.Me;
             if (me == null || !HandlesEntranceApproach(location))
+            {
+                ReleaseEntranceMovement();
                 return base.MoveTo(location);
+            }
 
             bool hasLiquid = !me.IsSwimming && HasLiquidUnderFeet(me);
             EntranceApproachPhase phase = ResolveEntranceApproach(
@@ -223,6 +236,7 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Classic
                 case EntranceApproachPhase.BreakWaterSurface:
                     if (!me.IsGhost && me.Mounted)
                     {
+                        ReleaseEntranceMovement();
                         Mount.Dismount("Sunken Temple underwater entrance");
                         return MoveResult.Moved;
                     }
@@ -239,16 +253,17 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Classic
                 case EntranceApproachPhase.SwimDiveToDoor:
                     if (_surfaceDiveActive)
                     {
-                        _surfaceDiveActive = false;
-                        WoWMovement.MoveStop(WoWMovement.MovementDirection.PitchDown | WoWMovement.MovementDirection.Forward);
+                        StopSurfaceDiveControls(me);
                     }
                     if (me.Location.Distance2D(DiveDoorPoint) <= 8f && me.Location.Z > -28f)
                     {
+                        _swimDescentActive = true;
                         WoWMovement.Move(WoWMovement.MovementDirection.Descend, true);
                     }
-                    else if (me.MovementInfo.IsDescending ||
+                    else if (_swimDescentActive || me.MovementInfo.IsDescending ||
                              (WoWMovement.ActiveInputControl.Flags & WoWMovement.MovementDirection.Descend) != WoWMovement.MovementDirection.None)
                     {
+                        _swimDescentActive = false;
                         WoWMovement.MoveStop(WoWMovement.MovementDirection.Descend);
                     }
                     WoWMovement.ClickToMove(waypoint);
@@ -288,6 +303,7 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Classic
 
         public override void OnExit()
         {
+            StopSurfaceDiveControls(StyxWoW.Me);
             ClearAvoids();
         }
 

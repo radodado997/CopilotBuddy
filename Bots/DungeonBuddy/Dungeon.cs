@@ -195,6 +195,10 @@ namespace Bots.DungeonBuddy
             return MoveResult.Failed;
         }
 
+        public virtual bool IsSurfaceDiveActive => false;
+
+        public virtual void ReleaseEntranceMovement() { }
+
         public virtual bool HandlesEntranceApproach(WoWPoint location)
         {
             return false;
