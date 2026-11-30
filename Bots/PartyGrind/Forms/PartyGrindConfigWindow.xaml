@@ -177,6 +177,8 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
                                 <Label x:Name="LblCmbDungeonEntryMode" Grid.Row="0" Grid.Column="0" Content="Dungeon Entry Mode:"/>
@@ -198,7 +200,15 @@
                                 <Label x:Name="LblTxtMaxInstancesPerHour" Grid.Row="5" Grid.Column="0" Content="Max Walk-In Resets / Hour:"/>
                                 <TextBox x:Name="TxtMaxInstancesPerHour" AutomationProperties.LabeledBy="{Binding ElementName=LblTxtMaxInstancesPerHour}" Grid.Row="5" Grid.Column="1"/>
 
-                                <TextBlock Grid.Row="6" Grid.ColumnSpan="2" TextWrapping="Wrap" Margin="0,6,0,0"
+                                <Label x:Name="LblTxtCompletionLootGrace" Grid.Row="6" Grid.Column="0" Content="Wait After Final Boss (sec):"/>
+                                <TextBox x:Name="TxtCompletionLootGrace" AutomationProperties.LabeledBy="{Binding ElementName=LblTxtCompletionLootGrace}" Grid.Row="6" Grid.Column="1"
+                                         ToolTip="Settle window for the end-of-instance loot: the squad keeps the exit open while corpses or the final chest are still lootable, and for this long after the last one is gone."/>
+
+                                <Label x:Name="LblTxtCompletionLootMax" Grid.Row="7" Grid.Column="0" Content="Max Completion Loot Wait (sec):"/>
+                                <TextBox x:Name="TxtCompletionLootMax" AutomationProperties.LabeledBy="{Binding ElementName=LblTxtCompletionLootMax}" Grid.Row="7" Grid.Column="1"
+                                         ToolTip="Hard cap measured from the final boss kill. Keeps an unreachable chest from blocking the dungeon exit and the next LFG run."/>
+
+                                <TextBlock Grid.Row="8" Grid.ColumnSpan="2" TextWrapping="Wrap" Margin="0,6,0,0"
                                            Text="Dungeon Mode reuses DungeonBuddy's 60+ Classic/TBC/WotLK profiles, encounter scripts, and ground-hazard avoidance while keeping PartyGrind's IPC focus target, tank peels, healer priority, indoor corridor formation, synchronized rests, and TownRuns between runs."/>
                             </Grid>
                         </GroupBox>

@@ -269,6 +269,8 @@ namespace Styx.PartyGrind.IPC
         public int KilledBossCount { get; set; }
         public int TotalBossCount { get; set; }
         public bool IsDungeonComplete { get; set; }
+        /// <summary>True while the squad holds the completion exit open for the final boss loot / end chest.</summary>
+        public bool AwaitingCompletionLoot { get; set; }
         public bool AcceptLfgProposalOrder { get; set; }
         public bool TeleportOutOrder { get; set; }
         public bool DungeonResetPendingOutside { get; set; }
@@ -336,6 +338,8 @@ namespace Styx.PartyGrind.IPC
         public bool NeedsRest { get; set; }
         public bool IsResting { get; set; }
         public bool IsLooting { get; set; }
+        /// <summary>True while the member sees an unlooted corpse or chest in loot range (drives the completion-loot gate).</summary>
+        public bool HasPendingDungeonLoot { get; set; }
 
         // Movement & Mount
         public bool CanMount { get; set; }

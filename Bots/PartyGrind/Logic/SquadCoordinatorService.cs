@@ -82,6 +82,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private long _dungeonResetStateSinceUtcMs;
         private long _lastExitingWarnUtcMs;
         private long _dungeonCompletedAtUtcMs;
+        private bool _awaitingCompletionLoot;
+        private bool _completionLootHoldLogged;
+        private long _lastCompletionLootSeenUtcMs;
         private int _resetBaselineGeneration;
         private readonly HashSet<ulong> _dungeonRunParticipants = new();
         private long _lootWindowEndsUtcMs;
@@ -469,6 +472,39 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             SquadTownRunRequest? townRequest = ResolveTownRunRequest(connectedClients, localTownRunRequest);
             bool anyInsideDungeon = isDungeonMode && (dungeon?.IsInsideDungeon == true || rosterStates.Any(m => m.IsInsideDungeon));
 
+            bool anyPendingCompletionLoot = isDungeonMode && anyInsideDungeon && !anyInCombat && !anyDead &&
+                HasAnyPendingCompletionLoot(rosterStates);
+            if (anyPendingCompletionLoot)
+                _lastCompletionLootSeenUtcMs = nowUtcMs;
+            long msSinceLastCompletionLoot = _lastCompletionLootSeenUtcMs > 0
+                ? Math.Max(0L, nowUtcMs - _lastCompletionLootSeenUtcMs)
+                : long.MaxValue;
+            long completionElapsedMs = _dungeonCompletedAtUtcMs > 0
+                ? Math.Max(0L, nowUtcMs - _dungeonCompletedAtUtcMs)
+                : 0L;
+            bool holdCompletionLoot = ShouldHoldCompletionExit(
+                _dungeonCompleted || dungeon?.IsDungeonComplete == true || dungeon?.ResetPendingOutside == true,
+                anyPendingCompletionLoot,
+                msSinceLastCompletionLoot,
+                completionElapsedMs,
+                settings.DungeonCompletionLootGraceSeconds,
+                settings.DungeonCompletionLootMaxSeconds);
+            _awaitingCompletionLoot = holdCompletionLoot;
+            if (holdCompletionLoot && !_completionLootHoldLogged)
+            {
+                _completionLootHoldLogged = true;
+                Logging.Write("[PartyGrind Dungeon] Dungeon complete: holding exit for completion loot (grace={0}s, cap={1}s).",
+                    settings.DungeonCompletionLootGraceSeconds, settings.DungeonCompletionLootMaxSeconds);
+                SquadPartySyncService.MarkActivity();
+            }
+            else if (!holdCompletionLoot && _completionLootHoldLogged)
+            {
+                _completionLootHoldLogged = false;
+                Logging.Write("[PartyGrind Dungeon] Completion loot wait over: {0}",
+                    anyPendingCompletionLoot ? "cap reached, exiting with loot pending" : "loot collected, exiting");
+                SquadPartySyncService.MarkActivity();
+            }
+
             EvaluateDungeonResetState(
                 isDungeonMode,
                 anyInCombat,
@@ -479,7 +515,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 connectedClients,
                 dungeon,
                 instanceResetGeneration,
-                nowUtcMs);
+                nowUtcMs,
+                holdCompletionLoot);
 
             if (!_inTownRun)
             {
@@ -625,7 +662,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     phase = SquadPhase.DungeonClearing;
                 }
                 else if (_dungeonResetPhase == SquadDungeonResetPhase.Exiting ||
-                         (anyInsideDungeon && _dungeonCompleted && !_inLootWindow))
+                         (anyInsideDungeon && _dungeonCompleted && !_inLootWindow && !_awaitingCompletionLoot))
                 {
                     phase = SquadPhase.DungeonCompleteExit;
                 }
@@ -636,6 +673,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         : SquadPhase.DungeonQueueing;
                 }
                 else if (_inLootWindow && (settings.DungeonLootMode == SquadDungeonLootMode.AllTrashAndBosses || _dungeonCompleted))
+                {
+                    phase = SquadPhase.Looting;
+                }
+                else if (_awaitingCompletionLoot)
                 {
                     phase = SquadPhase.Looting;
                 }
@@ -788,6 +829,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 KilledBossCount = dungeon?.KilledBossCount ?? 0,
                 TotalBossCount = dungeon?.TotalBossCount ?? 0,
                 IsDungeonComplete = _dungeonCompleted,
+                AwaitingCompletionLoot = _awaitingCompletionLoot,
                 AcceptLfgProposalOrder = isDungeonMode && _dungeonResetPhase == SquadDungeonResetPhase.Idle && !_inTownRun && !anyDead && (dungeon?.LfgProposalPending == true || rosterStates.Any(m => m.LfgProposalPending)),
                 DungeonResetPendingOutside = isDungeonMode && _dungeonResetPhase is SquadDungeonResetPhase.Exiting or SquadDungeonResetPhase.Disbanding or SquadDungeonResetPhase.Resetting,
                 TeleportOutOrder = isDungeonMode && phase == SquadPhase.DungeonCompleteExit && !anyInCombat && !anyDead && settings.DungeonEntryMode != SquadDungeonEntryMode.WalkInPortalFarm,
@@ -821,8 +863,46 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _dungeonResetStateSinceUtcMs = 0;
             _lastExitingWarnUtcMs = 0;
             _dungeonCompletedAtUtcMs = 0;
+            _awaitingCompletionLoot = false;
+            _completionLootHoldLogged = false;
+            _lastCompletionLootSeenUtcMs = 0;
             _resetBaselineGeneration = 0;
             _dungeonRunParticipants.Clear();
+        }
+
+        internal static bool HasAnyPendingCompletionLoot(IReadOnlyList<SquadMemberState> rosterStates)
+        {
+            for (int i = 0; i < rosterStates.Count; i++)
+            {
+                var member = rosterStates[i];
+                if (member == null || member.IsInCombat || member.IsDead || member.IsGhost)
+                    continue;
+                if (member.HasPendingDungeonLoot || member.IsLooting)
+                    return true;
+            }
+            return false;
+        }
+
+        internal static bool ShouldHoldCompletionExit(
+            bool dungeonCompleted,
+            bool anyPendingCompletionLoot,
+            long msSinceLastPendingLoot,
+            long completionElapsedMs,
+            int settleSeconds,
+            int maxWaitSeconds)
+        {
+            if (!dungeonCompleted)
+                return false;
+
+            long capMs = Math.Max(0, maxWaitSeconds) * 1000L;
+            if (capMs <= 0L || completionElapsedMs >= capMs)
+                return false;
+
+            if (anyPendingCompletionLoot)
+                return true;
+
+            long settleMs = Math.Max(0, settleSeconds) * 1000L;
+            return msSinceLastPendingLoot < settleMs;
         }
 
         private bool IsSquadConfirmedOutsideDungeon(
@@ -851,7 +931,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             IReadOnlyList<SquadConnectedMemberSnapshot> connectedClients,
             SquadDungeonSnapshot? dungeon,
             int instanceResetGeneration,
-            long nowUtcMs)
+            long nowUtcMs,
+            bool holdCompletionLoot = false)
         {
             if (!isDungeonMode)
             {
@@ -889,7 +970,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 if (_dungeonCompletedAtUtcMs == 0)
                     _dungeonCompletedAtUtcMs = nowUtcMs;
-                _dungeonResetPhase = (_inLootWindow || anyInCombat || anyDead)
+                _dungeonResetPhase = (_inLootWindow || anyInCombat || anyDead || holdCompletionLoot)
                     ? SquadDungeonResetPhase.Completed
                     : SquadDungeonResetPhase.Exiting;
                 _dungeonResetStateSinceUtcMs = nowUtcMs;
@@ -898,6 +979,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (_dungeonResetPhase == SquadDungeonResetPhase.Completed &&
                 !_inLootWindow &&
+                !holdCompletionLoot &&
                 !anyInCombat &&
                 !anyDead)
             {

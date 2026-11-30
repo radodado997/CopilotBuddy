@@ -688,6 +688,16 @@ if (Activator.CreateInstance(type) is not Dungeon instance)
             return null;
         }
 
+        public static bool HasObjectHandlerForEntry(uint objectEntry)
+        {
+            var dungeon = _currentDungeon;
+            if (dungeon == null)
+                return false;
+
+            return _objectHandlers.TryGetValue(dungeon.DungeonId, out var handlers) &&
+                   handlers.ContainsKey((int)objectEntry);
+        }
+
         public static void Clear()
         {
             _currentDungeon?.Detach();

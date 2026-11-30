@@ -1887,6 +1887,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool isResting = !me.Combat && (me.HasAura("Food") || me.HasAura("Drink") || _localWasNeedingRest);
             bool isLooting = me.FreeNormalBagSlots > 0 && !me.Combat && !isDead && !isGhost &&
                 (LootFrame.Instance.IsVisible || FindEligibleLoot() != null);
+            bool hasPendingDungeonLoot = insideDungeon && !me.Combat && !isDead && !isGhost &&
+                me.FreeNormalBagSlots > 0 && HasPendingLocalDungeonLoot(me);
             uint telemetryDungeonId = SquadContext.IsDungeonModeActive
                 ? (leader != null && leader.ActiveDungeonId != 0U
                     ? leader.ActiveDungeonId
@@ -1927,6 +1929,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 IsResting = isResting,
                 TownBlockedReason = _townRun.BlockedReason,
                 IsLooting = isLooting,
+                HasPendingDungeonLoot = hasPendingDungeonLoot,
                 KnownBlessings = new[] { "Blessing of Sanctuary", "Blessing of Kings", "Blessing of Might", "Blessing of Wisdom" }.Where(SpellManager.HasSpell).ToList(),
                 CanResurrect = SquadHealBridge.GetResurrectionSpell(me.Class) is string resSpell && SpellManager.HasSpell(resSpell),
                 CanMount = me.Level >= 20,
@@ -2037,6 +2040,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     ctx => SquadContext.IsDungeonModeActive &&
                            (SquadContext.GetLeaderStateSnapshot()?.Phase == SquadPhase.DungeonCompleteExit ||
                             SquadContext.GetLeaderStateSnapshot()?.TeleportOutOrder == true) &&
+                           SquadContext.GetLeaderStateSnapshot()?.AwaitingCompletionLoot != true &&
                            StyxWoW.Me?.Combat != true,
                     new Action(ctx => _dungeon.RunCompleteExitTick(
                         SquadContext.ActiveSettings ?? SquadSettings.Instance,
@@ -3789,27 +3793,73 @@ namespace CopilotBuddy.Bots.PartyGrind
                 LootRetry.Remove(guid);
             var me = StyxWoW.Me;
             return LootTargeting.Instance.LootingList.FirstOrDefault(o =>
-            {
-                if (o == null || !o.IsValid || LootRetry.ContainsKey(o.Guid) || LootTargeting.Instance.AlreadyLooted.ContainsKey(o.Guid))
-                    return false;
-                if (leader != null && (me == null || !leader.HasValidMap || !IsSameMapForNavigation(me.MapId, leader.MapId) ||
-                                       o.Location.Distance(new WoWPoint(leader.X, leader.Y, leader.Z)) > 25f))
-                    return false;
-                if (o is WoWGameObject go)
-                {
-                    if (go.IsChest && !canLootDungeonChests)
-                        return false;
-                    return !bossesOnly || go.IsChest;
-                }
-                if (!bossesOnly)
-                    return true;
-                if (o is WoWUnit unit)
-                {
-                    return global::Bots.DungeonBuddy.BossManager.Bosses.Any(b => b.EntryId == unit.Entry) ||
-                           global::Bots.DungeonBuddy.Profiles.ProfileManager.CurrentProfile?.BossEncounters.Any(b => b.Entry == unit.Entry) == true;
-                }
+                o != null && !LootRetry.ContainsKey(o.Guid) &&
+                IsEligibleLootObject(o, bossesOnly, canLootDungeonChests, leader, me));
+        }
+
+        private static bool IsEligibleLootObject(
+            WoWObject? o,
+            bool bossesOnly,
+            bool canLootDungeonChests,
+            SquadLeaderState? leader,
+            LocalPlayer? me)
+        {
+            if (o == null || !o.IsValid || LootTargeting.Instance.AlreadyLooted.ContainsKey(o.Guid))
                 return false;
-            });
+            if (leader != null && (me == null || !leader.HasValidMap || !IsSameMapForNavigation(me.MapId, leader.MapId) ||
+                                   o.Location.Distance(new WoWPoint(leader.X, leader.Y, leader.Z)) > 25f))
+                return false;
+            if (o is WoWGameObject go)
+            {
+                if (go.IsChest && !canLootDungeonChests)
+                    return false;
+                return !bossesOnly || go.IsChest;
+            }
+            if (!bossesOnly)
+                return true;
+            if (o is WoWUnit unit)
+            {
+                return global::Bots.DungeonBuddy.BossManager.Bosses.Any(b => b.EntryId == unit.Entry) ||
+                       global::Bots.DungeonBuddy.Profiles.ProfileManager.CurrentProfile?.BossEncounters.Any(b => b.Entry == unit.Entry) == true;
+            }
+            return false;
+        }
+
+        private static bool HasPendingLocalDungeonLoot(LocalPlayer me)
+        {
+            var leader = SquadContext.GetLeaderStateSnapshot();
+            var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
+            if (!SquadContext.IsDungeonModeActive || !SquadDungeonService.IsInDungeonMap(me))
+                return false;
+            bool bossesOnly = (leader?.DungeonLootMode ?? settings.DungeonLootMode) == SquadDungeonLootMode.BossesOnly;
+            bool canLootDungeonChests = IsLocalDesignatedDungeonChestLooter();
+            foreach (var unit in ObjectManager.CachedUnits)
+            {
+                if (unit == null || !unit.IsValid || !unit.Dead || !unit.CanLoot)
+                    continue;
+                if (unit.Location.Distance(me.Location) > LootTargeting.LootRadius)
+                    continue;
+                if (Blacklist.Contains(unit.Guid))
+                    continue;
+                if (IsEligibleLootObject(unit, bossesOnly, canLootDungeonChests, leader, me))
+                    return true;
+            }
+            foreach (var go in ObjectManager.CachedObjects)
+            {
+                if (go == null || !go.IsValid || !go.IsChest)
+                    continue;
+                if (go.Location.Distance(me.Location) > LootTargeting.LootRadius)
+                    continue;
+                if (Blacklist.Contains(go.Guid))
+                    continue;
+                bool scriptOwned = !go.CanLoot &&
+                    global::Bots.DungeonBuddy.DungeonManager.HasObjectHandlerForEntry(go.Entry);
+                if (!go.CanLoot && !scriptOwned)
+                    continue;
+                if (IsEligibleLootObject(go, bossesOnly, canLootDungeonChests, leader, me))
+                    return true;
+            }
+            return false;
         }
 
         private static RunStatus RunLootBehavior()
