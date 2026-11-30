@@ -716,5 +716,87 @@ namespace CopilotBuddy.PartyGrind.Tests
                 10_000L, 70U, origin, 6910U, PoiType.None, WoWPoint.Zero, 0, target,
                 10_100L, 70U, new WoWPoint(-234f, 170f, -44.6f), 6910U, PoiType.None, WoWPoint.Zero, 0));
         }
+
+        [Fact]
+        public void SquadDungeonService_ObjectDelegationAndEmptyBossArrivalGuards_WorkAsExpected()
+        {
+            var p1 = new WoWPoint(10f, 20f, 30f);
+            var p2 = new WoWPoint(40f, 50f, 30f);
+
+            Assert.True(SquadDungeonService.ShouldDelegateObjectHotspotAndSkipCooldown(
+                PoiType.None, WoWPoint.Zero, PoiType.Hotspot, p1));
+            Assert.True(SquadDungeonService.ShouldDelegateObjectHotspotAndSkipCooldown(
+                PoiType.Hotspot, p1, PoiType.Hotspot, p2));
+            Assert.False(SquadDungeonService.ShouldDelegateObjectHotspotAndSkipCooldown(
+                PoiType.Hotspot, p1, PoiType.Hotspot, p1));
+            Assert.False(SquadDungeonService.ShouldDelegateObjectHotspotAndSkipCooldown(
+                PoiType.None, WoWPoint.Zero, PoiType.Kill, p1));
+
+            Assert.False(SquadDungeonService.ShouldRecordObjectSuccessCooldown(delegatedHotspotMove: true, isContinuousEvent: false));
+            Assert.False(SquadDungeonService.ShouldRecordObjectSuccessCooldown(delegatedHotspotMove: false, isContinuousEvent: true));
+            Assert.True(SquadDungeonService.ShouldRecordObjectSuccessCooldown(delegatedHotspotMove: false, isContinuousEvent: false));
+
+            var pathOnlyBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss();
+            pathOnlyBoss.Path.Add(p2);
+            Assert.Equal(p2, SquadDungeonService.ResolveProfileBossNavTarget(pathOnlyBoss));
+
+            var pointBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss { X = 1f, Y = 2f, Z = 3f };
+            Assert.Equal(new WoWPoint(1f, 2f, 3f), SquadDungeonService.ResolveProfileBossNavTarget(pointBoss));
+            Assert.Equal(WoWPoint.Zero, SquadDungeonService.ResolveProfileBossNavTarget(new global::Bots.DungeonBuddy.Profiles.Handlers.Boss()));
+
+            long arrivedAt = 50_000L;
+            Assert.False(SquadDungeonService.ShouldMarkMissingProfileBossDead(
+                false, true, p1, p1, SquadDungeonService.HotspotArrivalDistance,
+                arrivedAt, arrivedAt + SquadDungeonService.EmptyBossArrivalGraceMs - 1L,
+                false, false));
+            Assert.False(SquadDungeonService.ShouldMarkMissingProfileBossDead(
+                false, true, p1, p1, SquadDungeonService.HotspotArrivalDistance,
+                arrivedAt, arrivedAt + SquadDungeonService.EmptyBossArrivalGraceMs,
+                false, hasActiveObjectHandler: true));
+            Assert.True(SquadDungeonService.ShouldMarkMissingProfileBossDead(
+                false, true, p1, p1, SquadDungeonService.HotspotArrivalDistance,
+                arrivedAt, arrivedAt + SquadDungeonService.EmptyBossArrivalGraceMs,
+                false, false));
+
+            var talkComposite = Assert.IsType<TreeSharp.Decorator>(
+                global::Bots.DungeonBuddy.Helpers.ScriptHelpers.CreateTalkToNpc(999999));
+            Assert.IsType<TreeSharp.PrioritySelector>(talkComposite.DecoratedChild);
+        }
+
+        [Fact]
+        public void SquadDungeonService_AltBossNavTarget_KeepsBreadcrumbProgressAndOnlyEndsAtTheEncounterEndpoint()
+        {
+            var firstCrumb = new WoWPoint(100f, 100f, 0f);
+            var secondCrumb = new WoWPoint(120f, 100f, 0f);
+            var encounterEndpoint = new WoWPoint(140f, 100f, 0f);
+            var pathOnlyBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss { Entry = 5711U };
+            pathOnlyBoss.Path.Add(firstCrumb);
+            pathOnlyBoss.Path.Add(secondCrumb);
+            pathOnlyBoss.Path.Add(encounterEndpoint);
+
+            int breadcrumbIndex = 0;
+            Assert.Equal(firstCrumb, SquadDungeonService.ResolveProfileBossNavTarget(
+                pathOnlyBoss, new WoWPoint(95f, 100f, 0f), ref breadcrumbIndex));
+            Assert.Equal(0, breadcrumbIndex);
+
+            Assert.Equal(secondCrumb, SquadDungeonService.ResolveProfileBossNavTarget(
+                pathOnlyBoss, firstCrumb, ref breadcrumbIndex));
+            Assert.Equal(1, breadcrumbIndex);
+
+            Assert.Equal(encounterEndpoint, SquadDungeonService.ResolveProfileBossNavTarget(
+                pathOnlyBoss, secondCrumb, ref breadcrumbIndex));
+            Assert.Equal(2, breadcrumbIndex);
+
+            Assert.Equal(encounterEndpoint, SquadDungeonService.ResolveProfileBossNavTarget(
+                pathOnlyBoss, encounterEndpoint, ref breadcrumbIndex));
+            Assert.Equal(3, breadcrumbIndex);
+
+            var locatedBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss { X = 5f, Y = 6f, Z = 7f };
+            locatedBoss.Path.Add(firstCrumb);
+            int locatedBreadcrumbIndex = 2;
+            Assert.Equal(new WoWPoint(5f, 6f, 7f), SquadDungeonService.ResolveProfileBossNavTarget(
+                locatedBoss, firstCrumb, ref locatedBreadcrumbIndex));
+            Assert.Equal(2, locatedBreadcrumbIndex);
+        }
     }
 }

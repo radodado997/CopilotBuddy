@@ -73,6 +73,13 @@
     <Content Include="Dungeon Scripts\**" Link="Dungeon Scripts\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Remove="Default Profiles\**" />
+    <EmbeddedResource Remove="Default Profiles\**" />
+    <None Remove="Default Profiles\**" />
+    <Content Include="Default Profiles\**" Link="Default Profiles\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 
   <!-- PostBuild: move satellite culture folders into Languages/ subdir (HB pattern) -->
   <Target Name="MoveSatelliteAssemblies" AfterTargets="Build">

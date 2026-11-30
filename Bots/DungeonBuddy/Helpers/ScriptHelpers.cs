@@ -1877,6 +1877,14 @@ namespace Bots.DungeonBuddy.Helpers
         /// </summary>
         public static bool EventInProcess { get; set; }
 
+        public static long LastContinuousDungeonEventUtcMs { get; private set; }
+
+        public static void NotifyContinuousDungeonEvent()
+        {
+            LastContinuousDungeonEventUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            DungeonManager.MarkContinuousObjectEvent();
+        }
+
         private enum MovementBlockType
         {
             MoveTo,
@@ -2166,16 +2174,22 @@ namespace Bots.DungeonBuddy.Helpers
         /// </summary>
         public static Composite CreateTankFaceAwayGroupUnit(int maxDistance)
         {
-            return CreateTankFaceAwayGroupUnit(StyxWoW.Me.CurrentTarget, maxDistance);
+            return CreateTankFaceAwayGroupUnit(() => StyxWoW.Me?.CurrentTarget, maxDistance);
         }
 
-        public static Composite CreateTankFaceAwayGroupUnit(WoWUnit unit, int maxDistance)
+        public static Composite CreateTankFaceAwayGroupUnit(WoWUnit? unit, int maxDistance)
+        {
+            return CreateTankFaceAwayGroupUnit(() => unit, maxDistance);
+        }
+
+        internal static Composite CreateTankFaceAwayGroupUnit(Func<WoWUnit?> unitSelector, int maxDistance)
         {
             int maxDistanceSqr = maxDistance * maxDistance;
 
             return new Action(ctx =>
             {
-                if (unit == null || !StyxWoW.Me.IsTank() || !StyxWoW.Me.IsActuallyInCombat || unit.IsFriendly)
+                WoWUnit? unit = unitSelector();
+                if (unit == null || StyxWoW.Me == null || !StyxWoW.Me.IsTank() || !StyxWoW.Me.IsActuallyInCombat || unit.IsFriendly)
                     return RunStatus.Failure;
 
                 WoWPoint unitLocation = unit.Location;
@@ -2192,11 +2206,11 @@ namespace Bots.DungeonBuddy.Helpers
                     .Select(direction => (float)Math.Atan2(direction.Y, direction.X))
                     .ToArray();
 
-                float midAngle = (angles.Max() + angles.Min()) / 2f;
+                float midAngle = ComputePartyMidAngle(angles);
                 float distance = Math.Min((float)unit.Distance, unit.MeleeRange());
 
                 WoWPoint destination = Avoidance.Helpers.SnapToNavHeight(
-                    WoWMathHelper.GetPointAt(unitLocation, distance, -midAngle, 0f));
+                    ComputeTankFaceAwayPoint(unitLocation, distance, midAngle));
 
                 if (StyxWoW.Me.Location.DistanceSqr(destination) <= 0.5
                     || !Navigator.CanNavigateFully(StyxWoW.Me.Location, destination))
@@ -2213,6 +2227,45 @@ namespace Bots.DungeonBuddy.Helpers
 
                 return RunStatus.Success;
             });
+        }
+
+        internal static float ComputePartyMidAngle(float[] angles)
+        {
+            if (angles == null || angles.Length == 0)
+                return 0f;
+
+            if (angles.Length == 1)
+                return angles[0];
+
+            float twoPi = (float)(Math.PI * 2.0);
+            float[] sorted = (float[])angles.Clone();
+            Array.Sort(sorted);
+
+            float widestGap = -1f;
+            int widestIndex = 0;
+            for (int i = 0; i < sorted.Length; i++)
+            {
+                float next = i + 1 < sorted.Length ? sorted[i + 1] : sorted[0] + twoPi;
+                float gap = next - sorted[i];
+                if (gap > widestGap)
+                {
+                    widestGap = gap;
+                    widestIndex = i;
+                }
+            }
+
+            float midAngle = sorted[(widestIndex + 1) % sorted.Length] + (twoPi - widestGap) * 0.5f;
+            while (midAngle > (float)Math.PI)
+                midAngle -= twoPi;
+            while (midAngle <= -(float)Math.PI)
+                midAngle += twoPi;
+
+            return midAngle;
+        }
+
+        internal static WoWPoint ComputeTankFaceAwayPoint(WoWPoint unitLocation, float distance, float midAngle)
+        {
+            return WoWMathHelper.GetPointAt(unitLocation, distance, midAngle + (float)Math.PI, 0f);
         }
 
         /// <summary>
@@ -2281,17 +2334,40 @@ namespace Bots.DungeonBuddy.Helpers
                     npc = unitSelector();
                     return npc != null && StyxWoW.Me.IsTank();
                 },
-                new Sequence(
+                new PrioritySelector(
                     new Decorator(
-                        ctx => npc.DistanceSqr > 5*5,
-                        new Action(ctx => Navigator.MoveTo(npc.Location))
+                        ctx => npc.DistanceSqr > 5 * 5,
+                        new Action(ctx =>
+                        {
+                            if (npc.DistanceSqr <= 5 * 5)
+                                return RunStatus.Failure;
+
+                            MoveResult moveResult = Navigator.MoveTo(
+                                npc.Location,
+                                Math.Min(Navigator.PathPrecision, 3.0f),
+                                "Moving to " + npc.Name);
+                            if (moveResult == MoveResult.Failed ||
+                                moveResult == MoveResult.PathGenerationFailed ||
+                                moveResult == MoveResult.ReachedDestination)
+                                return RunStatus.Failure;
+                            return RunStatus.Running;
+                        })
                     ),
                     new Decorator(
-                        ctx => npc.DistanceSqr <= 5*5,
+                        ctx => npc.DistanceSqr <= 5 * 5,
                         new Sequence(
+                            new DecoratorContinue(
+                                ctx => StyxWoW.Me.IsMoving,
+                                new Sequence(
+                                    new Action(ctx => WoWMovement.MoveStop()),
+                                    new WaitContinue(2, ctx => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed()))),
                             new Action(ctx => npc.Interact()),
                             new WaitContinue(2, ctx => GossipFrame.Instance.IsVisible,
-                                new Action(ctx => GossipFrame.Instance.SelectGossipOption(gossipIndex)))
+                                new Action(ctx =>
+                                {
+                                    if (GossipFrame.Instance.IsVisible)
+                                        GossipFrame.Instance.SelectGossipOption(gossipIndex);
+                                }))
                         )
                     )
                 )

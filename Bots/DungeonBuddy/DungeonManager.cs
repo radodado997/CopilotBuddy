@@ -24,6 +24,7 @@ namespace Bots.DungeonBuddy
     public static class DungeonManager
     {
         private static readonly Dictionary<uint, Type> _dungeonTypes = new();
+        private static readonly Dictionary<uint, Dungeon> _entranceNavScripts = new();
         private static readonly Dictionary<uint, Dictionary<int, MethodInfo>> _encounterHandlers = new();
         private static readonly Dictionary<uint, Dictionary<int, MethodInfo>> _objectHandlers = new();
         
@@ -35,25 +36,72 @@ namespace Bots.DungeonBuddy
         public static Func<WoWGameObject, bool>? IsObjectHandlerSuppressed { get; set; }
         internal static Func<Composite, bool>? IsObjectHandlerCompositeSuppressed { get; set; }
 
+        private static ObjectTrackingDecorator? _activeObjectTracker;
+
         internal static ulong LastActiveObjectGuid { get; private set; }
         internal static string? LastActiveObjectName { get; private set; }
         internal static Composite? LastActiveObjectComposite { get; private set; }
+        internal static bool LastActiveObjectIsContinuousEvent { get; private set; }
+
+        internal static void MarkContinuousObjectEvent()
+        {
+            ObjectTrackingDecorator? tracker = _activeObjectTracker;
+            if (tracker != null)
+                tracker.MarkContinuousEventNotified();
+            else
+                LastActiveObjectIsContinuousEvent = true;
+        }
 
         internal static void ResetLastActiveObject()
         {
             LastActiveObjectGuid = 0UL;
             LastActiveObjectName = null;
             LastActiveObjectComposite = null;
+            LastActiveObjectIsContinuousEvent = false;
         }
 
         private sealed class ObjectTrackingDecorator : Decorator
         {
             private readonly Func<object?, WoWGameObject?> _resolveObject;
+            private bool _continuousEventNotified;
 
             public ObjectTrackingDecorator(Composite child, Func<object?, WoWGameObject?> resolveObject)
                 : base(child)
             {
                 _resolveObject = resolveObject;
+            }
+
+            internal void MarkContinuousEventNotified()
+            {
+                _continuousEventNotified = true;
+            }
+
+            private void StartTrackedChild(object context)
+            {
+                ObjectTrackingDecorator? previousTracker = _activeObjectTracker;
+                _activeObjectTracker = this;
+                try
+                {
+                    DecoratedChild.Start(context);
+                }
+                finally
+                {
+                    _activeObjectTracker = previousTracker;
+                }
+            }
+
+            private RunStatus TickTrackedChild(object context)
+            {
+                ObjectTrackingDecorator? previousTracker = _activeObjectTracker;
+                _activeObjectTracker = this;
+                try
+                {
+                    return DecoratedChild.Tick(context);
+                }
+                finally
+                {
+                    _activeObjectTracker = previousTracker;
+                }
             }
 
             protected override bool CanRun(object context)
@@ -74,16 +122,20 @@ namespace Bots.DungeonBuddy
                     yield break;
                 }
 
-                DecoratedChild.Start(context);
+                _continuousEventNotified = false;
+                StartTrackedChild(context);
                 while (true)
                 {
                     WoWGameObject? preTarget = _resolveObject(context);
                     ulong preGuid = preTarget != null && preTarget.IsValid ? preTarget.Guid : 0UL;
                     string? preName = preTarget != null && preTarget.IsValid ? preTarget.Name : null;
-                    RunStatus status = DecoratedChild.Tick(context);
+                    RunStatus status = TickTrackedChild(context);
+                    bool notifiedDuringTick = _continuousEventNotified;
+                    _continuousEventNotified = false;
                     if (status == RunStatus.Running || status == RunStatus.Success)
                     {
                         LastActiveObjectComposite = this;
+                        LastActiveObjectIsContinuousEvent = notifiedDuringTick;
                         WoWGameObject? target = _resolveObject(context);
                         if (target != null && target.IsValid)
                         {
@@ -293,66 +345,159 @@ namespace Bots.DungeonBuddy
         /// Charge les scripts de donjon depuis Dungeon Scripts\ (compilation dynamique, pattern HB 4.3.4),
         /// plus les scripts compilés dans l'assembly.
         /// </summary>
+        internal static IReadOnlyDictionary<uint, Type> RegisteredDungeonTypes => _dungeonTypes;
+
+        internal static void ClearRegisteredScriptsForTests()
+        {
+            Clear();
+            ClearEntranceNavScripts();
+            _dungeonTypes.Clear();
+            _encounterHandlers.Clear();
+            _objectHandlers.Clear();
+        }
+
         public static void LoadDungeonScripts()
         {
+            ClearEntranceNavScripts();
             _dungeonTypes.Clear();
             _encounterHandlers.Clear();
             _objectHandlers.Clear();
 
-            // 1. Dynamic loading from Dungeon Scripts\ folder (HB 4.3.4 pattern)
-            // HB: string text = Path.Combine(Application.StartupPath, "Dungeon Scripts");
             string scriptDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Dungeon Scripts");
+            LoadDungeonScriptsFromRoot(scriptDir, includeBuiltInTypes: true);
+        }
+
+        internal static bool IsSurfaceDiveActive =>
+            _currentDungeon?.IsSurfaceDiveActive == true || _entranceNavScripts.Values.Any(script => script.IsSurfaceDiveActive);
+
+        internal static void ReleaseEntranceMovement()
+        {
+            _currentDungeon?.ReleaseEntranceMovement();
+            foreach (var script in _entranceNavScripts.Values)
+                script.ReleaseEntranceMovement();
+        }
+
+        private static void ClearEntranceNavScripts()
+        {
+            foreach (var script in _entranceNavScripts.Values)
+                DisposeEntranceNavScript(script);
+            _entranceNavScripts.Clear();
+        }
+
+        private static void DisposeEntranceNavScript(Dungeon script)
+        {
+            try { script.ReleaseEntranceMovement(); } catch { }
+            try { script.Dispose(); } catch { }
+        }
+
+        internal static int LoadDungeonScriptsFromRoot(string scriptDir, bool includeBuiltInTypes = false)
+        {
+            int errors = 0;
+
             if (Directory.Exists(scriptDir))
             {
                 Logging.Write("[DungeonBuddy] Compiling dungeon scripts...");
-                int errors = 0;
 
                 var scriptPaths = new List<string>();
-                scriptPaths.AddRange(Directory.GetFiles(scriptDir, "*.cs", SearchOption.TopDirectoryOnly));
-                scriptPaths.AddRange(Directory.GetDirectories(scriptDir, "*", SearchOption.TopDirectoryOnly));
+                scriptPaths.AddRange(Directory.GetFiles(scriptDir, "*.cs", SearchOption.TopDirectoryOnly)
+                    .OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+                scriptPaths.AddRange(Directory.GetDirectories(scriptDir, "*", SearchOption.TopDirectoryOnly)
+                    .Where(d => !Path.GetFileName(d).StartsWith(".", StringComparison.Ordinal))
+                    .OrderBy(d => d, StringComparer.OrdinalIgnoreCase));
 
                 foreach (string path in scriptPaths)
                 {
-                    try
+                    if (TryCompileAndRegisterScriptPath(path, out var batchErrors, out var batchException))
+                        continue;
+
+                    if (Directory.Exists(path))
                     {
-                        var loader = new DynamicLoader<Dungeon>(path, true);
-                        if (loader.CompilerResults != null &&
-                            loader.CompilerResults.Errors.Cast<CompilerError>().Any(e => !e.IsWarning))
+                        var childFiles = Directory.GetFiles(path, "*.cs", SearchOption.AllDirectories)
+                            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        if (childFiles.Count > 1)
                         {
-                            errors++;
-                            Logging.Write("[DungeonBuddy] Could not compile dungeon script from {0}", path);
-                            foreach (CompilerError err in loader.CompilerResults.Errors)
+                            Logging.WriteDiagnostic("[DungeonBuddy] Batch compilation failed for {0}; compiling {1} scripts individually.", path, childFiles.Count);
+                            foreach (string file in childFiles)
                             {
-                                if (!err.IsWarning)
+                                if (!TryCompileAndRegisterScriptPath(file, out var fileErrors, out var fileException))
                                 {
-                                    Logging.Write($"File: {err.FileName} Line: {err.Line} Error: {err.ErrorText}");
+                                    errors++;
+                                    LogScriptCompileFailure(file, fileErrors, fileException);
                                 }
                             }
-                        }
-                        else
-                        {
-                            foreach (var dungeon in loader)
-                                RegisterInstance(dungeon);
+                            continue;
                         }
                     }
-                    catch (Exception ex)
-                    {
-                        Logging.WriteDiagnostic("[DungeonBuddy] Error loading {0}: {1}", path, ex.Message);
-                        errors++;
-                    }
+
+                    errors++;
+                    LogScriptCompileFailure(path, batchErrors, batchException);
                 }
 
                 if (errors > 0)
                     Logging.Write("[DungeonBuddy] Compiling failed for {0} dungeon scripts. Check log for details.", errors);
             }
 
-            // 2. Also scan the compiled assembly for any built-in scripts
-            LoadDungeonTypes();
+            if (includeBuiltInTypes)
+                LoadDungeonTypes();
 
             if (_dungeonTypes.Count == 0)
                 Logging.Write("[DungeonBuddy] No dungeon scripts found.");
             else
                 Logging.Write("[DungeonBuddy] Loaded {0} dungeon scripts.", _dungeonTypes.Count);
+
+            return errors;
+        }
+
+        private static bool TryCompileAndRegisterScriptPath(
+            string path,
+            out List<CompilerError> compileErrors,
+            out Exception? loadException)
+        {
+            compileErrors = new List<CompilerError>();
+            loadException = null;
+
+            try
+            {
+                var loader = new DynamicLoader<Dungeon>(path, true);
+                if (loader.CompilerResults != null)
+                {
+                    foreach (CompilerError err in loader.CompilerResults.Errors)
+                    {
+                        if (!err.IsWarning)
+                            compileErrors.Add(err);
+                    }
+                }
+
+                if (compileErrors.Count > 0)
+                    return false;
+
+                foreach (var dungeon in loader)
+                    RegisterInstance(dungeon);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                loadException = ex;
+                return false;
+            }
+        }
+
+        private static void LogScriptCompileFailure(
+            string path,
+            IReadOnlyList<CompilerError> compileErrors,
+            Exception? loadException)
+        {
+            if (compileErrors.Count > 0)
+            {
+                Logging.Write("[DungeonBuddy] Could not compile dungeon script from {0}", path);
+                foreach (var err in compileErrors)
+                    Logging.Write($"File: {err.FileName} Line: {err.Line} Error: {err.ErrorText}");
+            }
+            else if (loadException != null)
+            {
+                Logging.WriteDiagnostic("[DungeonBuddy] Error loading {0}: {1}", path, loadException.Message);
+            }
         }
 
         /// <summary>
@@ -479,6 +624,9 @@ if (Activator.CreateInstance(type) is not Dungeon instance)
             _currentDungeon = null;
             ResetCachedBehaviors();
 
+            if (_entranceNavScripts.Remove(dungeonId, out var cachedScript))
+                DisposeEntranceNavScript(cachedScript);
+
             if (_dungeonTypes.TryGetValue(dungeonId, out var dungeonType))
             {
                 if (Activator.CreateInstance(dungeonType) is not Dungeon dungeon)
@@ -547,7 +695,60 @@ if (Activator.CreateInstance(type) is not Dungeon instance)
             LfgManager.DungeonCompletedReason = CompleteReason.None;
             _currentDungeon = null;
             ResetCachedBehaviors();
+            ClearEntranceNavScripts();
             ProfileManager.UnloadProfile();
+        }
+
+        internal static Dungeon? GetDungeonScriptForEntrance(uint dungeonId)
+        {
+            if (_currentDungeon != null && _currentDungeon.DungeonId == dungeonId)
+                return _currentDungeon;
+
+            if (dungeonId == 0)
+                return null;
+
+            if (_entranceNavScripts.TryGetValue(dungeonId, out var cached))
+                return cached;
+
+            if (!_dungeonTypes.TryGetValue(dungeonId, out var dungeonType))
+                return null;
+
+            try
+            {
+                if (Activator.CreateInstance(dungeonType) is not Dungeon dungeon)
+                    return null;
+
+                _entranceNavScripts[dungeonId] = dungeon;
+                return dungeon;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static MoveResult MoveToDungeonEntrance(uint dungeonId, WoWPoint destination, string? reason = null)
+        {
+            var script = GetDungeonScriptForEntrance(dungeonId);
+            if (script != null && script.HandlesEntranceApproach(destination))
+                return script.MoveTo(destination);
+
+            if (script != null)
+            {
+                MoveResult customResult = script.MoveTo(destination);
+                if (customResult != MoveResult.Failed)
+                    return customResult;
+            }
+
+            return string.IsNullOrEmpty(reason)
+                ? Navigator.MoveTo(destination)
+                : Navigator.MoveTo(destination, reason);
+        }
+
+        internal static WoWPoint ResolveEntranceApproachWaypoint(uint dungeonId, WoWPoint currentLocation, WoWPoint destination)
+        {
+            var script = GetDungeonScriptForEntrance(dungeonId);
+            return script != null ? script.GetEntranceApproachWaypoint(currentLocation, destination) : destination;
         }
 
         /// <summary>
@@ -584,6 +785,7 @@ if (Activator.CreateInstance(type) is not Dungeon instance)
             _currentDungeon?.Detach();
             _currentDungeon = null;
             ResetCachedBehaviors();
+            ClearEntranceNavScripts();
             LoadDungeonScripts();
         }
     }
