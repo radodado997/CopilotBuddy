@@ -2231,10 +2231,36 @@ namespace Bots.DungeonBuddy.Helpers
 
         internal static float ComputePartyMidAngle(float[] angles)
         {
+            if (angles == null || angles.Length == 0)
+                return 0f;
+
             if (angles.Length == 1)
                 return angles[0];
 
-            return (float)Math.Atan2(angles.Sum(angle => Math.Sin(angle)), angles.Sum(angle => Math.Cos(angle)));
+            float twoPi = (float)(Math.PI * 2.0);
+            float[] sorted = (float[])angles.Clone();
+            Array.Sort(sorted);
+
+            float widestGap = -1f;
+            int widestIndex = 0;
+            for (int i = 0; i < sorted.Length; i++)
+            {
+                float next = i + 1 < sorted.Length ? sorted[i + 1] : sorted[0] + twoPi;
+                float gap = next - sorted[i];
+                if (gap > widestGap)
+                {
+                    widestGap = gap;
+                    widestIndex = i;
+                }
+            }
+
+            float midAngle = sorted[(widestIndex + 1) % sorted.Length] + (twoPi - widestGap) * 0.5f;
+            while (midAngle > (float)Math.PI)
+                midAngle -= twoPi;
+            while (midAngle <= -(float)Math.PI)
+                midAngle += twoPi;
+
+            return midAngle;
         }
 
         internal static WoWPoint ComputeTankFaceAwayPoint(WoWPoint unitLocation, float distance, float midAngle)
@@ -2313,6 +2339,9 @@ namespace Bots.DungeonBuddy.Helpers
                         ctx => npc.DistanceSqr > 5 * 5,
                         new Action(ctx =>
                         {
+                            if (npc.DistanceSqr <= 5 * 5)
+                                return RunStatus.Failure;
+
                             MoveResult moveResult = Navigator.MoveTo(
                                 npc.Location,
                                 Math.Min(Navigator.PathPrecision, 3.0f),

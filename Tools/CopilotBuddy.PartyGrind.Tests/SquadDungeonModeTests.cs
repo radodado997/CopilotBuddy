@@ -1306,6 +1306,32 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void ClosedDoorObstacle_IgnoresDirectStepChordWhenRouteToStepAvoidsTheDoor()
+        {
+            var from = new WoWPoint(100f, 100f, 0f);
+            var step = new WoWPoint(100f, 110f, 0f);
+            var objective = new WoWPoint(100f, 120f, 0f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(1U, "Door", new WoWPoint(100f, 105f, 0f));
+            var detourAroundDoor = new[]
+            {
+                from,
+                new WoWPoint(109f, 100f, 0f),
+                new WoWPoint(109f, 110f, 0f),
+                objective
+            };
+            var routeThroughDoor = new[]
+            {
+                from,
+                new WoWPoint(100f, 106f, 0f),
+                objective
+            };
+
+            Assert.Equal(door, SquadDungeonService.FindBlockingClosedDoor(from, step, objective, null, new[] { door }));
+            Assert.Null(SquadDungeonService.FindBlockingClosedDoor(from, step, objective, detourAroundDoor, new[] { door }));
+            Assert.Equal(door, SquadDungeonService.FindBlockingClosedDoor(from, step, objective, routeThroughDoor, new[] { door }));
+        }
+
+        [Fact]
         public void FailedStepPathFallback_SkipsPassedLegsAndEndsAtTheFailedStep()
         {
             var from = new WoWPoint(20f, 16f, 0f);
@@ -1346,6 +1372,93 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(doorBlocksBoss ? 0 : -1, selectedIndex);
             Assert.False(blocked);
             Assert.False(complete);
+        }
+
+        [Fact]
+        public void PrimaryBossRoute_WhenLiveBossRouteIsBlocked_EvaluatesProfileLocationOnItsOwn()
+        {
+            var from = new WoWPoint(100f, 100f, 0f);
+            var crumb = new WoWPoint(100f, 115f, 0f);
+            var liveBoss = new WoWPoint(120f, 100f, 0f);
+            var profileLocation = new WoWPoint(130f, 130f, 0f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(1U, "Door", new WoWPoint(110f, 100f, 0f));
+
+            int index = 0;
+            int selectedIndex = -1;
+            WoWPoint reachableTarget = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                from,
+                new[] { crumb },
+                profileLocation,
+                eligibleLiveBossLocation: liveBoss,
+                livePathDist: 20f,
+                rawLiveBossLocation: liveBoss,
+                activeClosedDoors: new[] { door },
+                ref index,
+                ref selectedIndex,
+                pt => pt == crumb,
+                _ => true,
+                out bool reachableBlocked,
+                out bool reachableComplete,
+                (start, end) => new[] { start, end });
+
+            Assert.Equal(profileLocation, reachableTarget);
+            Assert.Equal(0, index);
+            Assert.False(reachableBlocked);
+            Assert.False(reachableComplete);
+
+            int unreachableIndex = 0;
+            int unreachableSelectedIndex = -1;
+            WoWPoint unreachableTarget = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                from,
+                new[] { crumb },
+                profileLocation,
+                eligibleLiveBossLocation: liveBoss,
+                livePathDist: 20f,
+                rawLiveBossLocation: liveBoss,
+                activeClosedDoors: new[] { door },
+                ref unreachableIndex,
+                ref unreachableSelectedIndex,
+                pt => pt == crumb,
+                _ => false,
+                out bool unreachableBlocked,
+                out _,
+                (start, end) => new[] { start, end });
+
+            Assert.Equal(WoWPoint.Zero, unreachableTarget);
+            Assert.True(unreachableBlocked);
+        }
+
+        [Fact]
+        public void SelectPrimaryBossNavigationTarget_WhenLiveRouteIsBlocked_UsesClearProfileRouteForCoordinateOnlyBoss()
+        {
+            var from = new WoWPoint(100f, 100f, 0f);
+            var liveBoss = new WoWPoint(120f, 100f, 0f);
+            var profileLocation = new WoWPoint(100f, 130f, 0f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(1U, "Door", new WoWPoint(110f, 100f, 0f));
+
+            int index = 0;
+            int selectedIndex = -1;
+            WoWPoint target = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                from,
+                Array.Empty<WoWPoint>(),
+                profileLocation,
+                eligibleLiveBossLocation: liveBoss,
+                livePathDist: 20f,
+                rawLiveBossLocation: liveBoss,
+                activeClosedDoors: new[] { door },
+                ref index,
+                ref selectedIndex,
+                _ => false,
+                _ => true,
+                out bool currentBossBlocked,
+                out bool routeComplete,
+                (start, end) => new[] { start, end });
+
+            Assert.Equal(profileLocation, target);
+            Assert.Equal(0, index);
+            Assert.Equal(-1, selectedIndex);
+            Assert.False(currentBossBlocked);
+            Assert.True(routeComplete);
         }
 
         [Fact]
@@ -1699,6 +1812,22 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(108f, destination.X, 3);
             Assert.Equal(200f, destination.Y, 3);
             Assert.Equal(-1.25f, global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputePartyMidAngle([-1.25f]));
+        }
+
+        [Fact]
+        public void ComputePartyMidAngle_UsesSpanMidpointSoThreeToOneSplitIsNotPulledToTheMajority()
+        {
+            float majorityNearEast = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputePartyMidAngle(
+                [-0.2f, 0f, 0.2f, 2.6f]);
+            Assert.Equal(1.2f, majorityNearEast, 3);
+
+            float majorityNearWest = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputePartyMidAngle(
+                [-0.2f, 2.6f, 2.6f, 2.6f]);
+            Assert.Equal(majorityNearEast, majorityNearWest, 3);
+
+            float splitAcrossBoundary = global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ComputePartyMidAngle(
+                [3.0f, -3.0f, -2.9f, 0.5f]);
+            Assert.Equal(1.9416f, splitAcrossBoundary, 3);
         }
 
         [Fact]

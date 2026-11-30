@@ -391,6 +391,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             ResetBacklineState();
             _dungeon.StopActiveEncounterScriptBehavior();
             _dungeon.StopActiveObjectBehavior();
+            global::Bots.DungeonBuddy.DungeonManager.ReleaseEntranceMovement();
             _coordinator.IsPausedManually = true;
             _coordinator.ManualPauseReason = "Bot paused";
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
@@ -2847,6 +2848,13 @@ namespace CopilotBuddy.Bots.PartyGrind
             return true;
         }
 
+        private RunStatus EndCombatAndRoleTick(RunStatus status)
+        {
+            if (status != RunStatus.Failure)
+                _dungeon.ClearEmptyBossArrival();
+            return status;
+        }
+
         private RunStatus RunCombatAndRoleBehavior()
         {
             var me = StyxWoW.Me;
@@ -2867,7 +2875,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 case SquadRole.TankLeader:
                     SquadTankBridge.EnsureTankDefensiveStanceOrAura(settings);
                     if (SquadTankBridge.TryTauntLooseMob())
-                        return RunStatus.Success;
+                        return EndCombatAndRoleTick(RunStatus.Success);
                     ulong tankFocusGuid = leader?.FocusTargetGuid ?? 0UL;
                     if (tankFocusGuid == 0 && !me.Combat && HasLivingAllyInCombat(leader, me.Guid))
                         return RunStatus.Failure;
@@ -2875,11 +2883,11 @@ namespace CopilotBuddy.Bots.PartyGrind
                         (leader == null || leader.EffectiveTankGuid == 0 || leader.EffectiveTankGuid == me.Guid))
                     {
                         if (SquadTankBridge.TryExecuteSafeDungeonPull(tankFocusGuid))
-                            return RunStatus.Success;
+                            return EndCombatAndRoleTick(RunStatus.Success);
                         if (AbandonBlacklistedIdlePull(me, tankFocusGuid))
                             return RunStatus.Failure;
                     }
-                    return RunRoutineCombat(tankFocusGuid);
+                    return EndCombatAndRoleTick(RunRoutineCombat(tankFocusGuid));
 
                 case SquadRole.Healer:
                     if (SquadHealBridge.RunHealerTick(emergencyOnly: false, settings, leader))
@@ -2898,7 +2906,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     {
                         if (me.IsMoving)
                             WoWMovement.MoveStop();
-                        return RunStatus.Success;
+                        return EndCombatAndRoleTick(RunStatus.Success);
                     }
                     return RunStatus.Failure;
 

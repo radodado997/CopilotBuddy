@@ -762,5 +762,41 @@ namespace CopilotBuddy.PartyGrind.Tests
                 global::Bots.DungeonBuddy.Helpers.ScriptHelpers.CreateTalkToNpc(999999));
             Assert.IsType<TreeSharp.PrioritySelector>(talkComposite.DecoratedChild);
         }
+
+        [Fact]
+        public void SquadDungeonService_AltBossNavTarget_KeepsBreadcrumbProgressAndOnlyEndsAtTheEncounterEndpoint()
+        {
+            var firstCrumb = new WoWPoint(100f, 100f, 0f);
+            var secondCrumb = new WoWPoint(120f, 100f, 0f);
+            var encounterEndpoint = new WoWPoint(140f, 100f, 0f);
+            var pathOnlyBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss { Entry = 5711U };
+            pathOnlyBoss.Path.Add(firstCrumb);
+            pathOnlyBoss.Path.Add(secondCrumb);
+            pathOnlyBoss.Path.Add(encounterEndpoint);
+
+            int breadcrumbIndex = 0;
+            Assert.Equal(firstCrumb, SquadDungeonService.ResolveProfileBossNavTarget(
+                pathOnlyBoss, new WoWPoint(95f, 100f, 0f), ref breadcrumbIndex));
+            Assert.Equal(0, breadcrumbIndex);
+
+            Assert.Equal(secondCrumb, SquadDungeonService.ResolveProfileBossNavTarget(
+                pathOnlyBoss, firstCrumb, ref breadcrumbIndex));
+            Assert.Equal(1, breadcrumbIndex);
+
+            Assert.Equal(encounterEndpoint, SquadDungeonService.ResolveProfileBossNavTarget(
+                pathOnlyBoss, secondCrumb, ref breadcrumbIndex));
+            Assert.Equal(2, breadcrumbIndex);
+
+            Assert.Equal(encounterEndpoint, SquadDungeonService.ResolveProfileBossNavTarget(
+                pathOnlyBoss, encounterEndpoint, ref breadcrumbIndex));
+            Assert.Equal(3, breadcrumbIndex);
+
+            var locatedBoss = new global::Bots.DungeonBuddy.Profiles.Handlers.Boss { X = 5f, Y = 6f, Z = 7f };
+            locatedBoss.Path.Add(firstCrumb);
+            int locatedBreadcrumbIndex = 2;
+            Assert.Equal(new WoWPoint(5f, 6f, 7f), SquadDungeonService.ResolveProfileBossNavTarget(
+                locatedBoss, firstCrumb, ref locatedBreadcrumbIndex));
+            Assert.Equal(2, locatedBreadcrumbIndex);
+        }
     }
 }

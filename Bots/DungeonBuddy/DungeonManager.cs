@@ -36,6 +36,8 @@ namespace Bots.DungeonBuddy
         public static Func<WoWGameObject, bool>? IsObjectHandlerSuppressed { get; set; }
         internal static Func<Composite, bool>? IsObjectHandlerCompositeSuppressed { get; set; }
 
+        private static ObjectTrackingDecorator? _activeObjectTracker;
+
         internal static ulong LastActiveObjectGuid { get; private set; }
         internal static string? LastActiveObjectName { get; private set; }
         internal static Composite? LastActiveObjectComposite { get; private set; }
@@ -43,7 +45,11 @@ namespace Bots.DungeonBuddy
 
         internal static void MarkContinuousObjectEvent()
         {
-            LastActiveObjectIsContinuousEvent = true;
+            ObjectTrackingDecorator? tracker = _activeObjectTracker;
+            if (tracker != null)
+                tracker.MarkContinuousEventNotified();
+            else
+                LastActiveObjectIsContinuousEvent = true;
         }
 
         internal static void ResetLastActiveObject()
@@ -57,11 +63,45 @@ namespace Bots.DungeonBuddy
         private sealed class ObjectTrackingDecorator : Decorator
         {
             private readonly Func<object?, WoWGameObject?> _resolveObject;
+            private bool _continuousEventNotified;
 
             public ObjectTrackingDecorator(Composite child, Func<object?, WoWGameObject?> resolveObject)
                 : base(child)
             {
                 _resolveObject = resolveObject;
+            }
+
+            internal void MarkContinuousEventNotified()
+            {
+                _continuousEventNotified = true;
+            }
+
+            private void StartTrackedChild(object context)
+            {
+                ObjectTrackingDecorator? previousTracker = _activeObjectTracker;
+                _activeObjectTracker = this;
+                try
+                {
+                    DecoratedChild.Start(context);
+                }
+                finally
+                {
+                    _activeObjectTracker = previousTracker;
+                }
+            }
+
+            private RunStatus TickTrackedChild(object context)
+            {
+                ObjectTrackingDecorator? previousTracker = _activeObjectTracker;
+                _activeObjectTracker = this;
+                try
+                {
+                    return DecoratedChild.Tick(context);
+                }
+                finally
+                {
+                    _activeObjectTracker = previousTracker;
+                }
             }
 
             protected override bool CanRun(object context)
@@ -82,16 +122,20 @@ namespace Bots.DungeonBuddy
                     yield break;
                 }
 
-                DecoratedChild.Start(context);
+                _continuousEventNotified = false;
+                StartTrackedChild(context);
                 while (true)
                 {
                     WoWGameObject? preTarget = _resolveObject(context);
                     ulong preGuid = preTarget != null && preTarget.IsValid ? preTarget.Guid : 0UL;
                     string? preName = preTarget != null && preTarget.IsValid ? preTarget.Name : null;
-                    RunStatus status = DecoratedChild.Tick(context);
+                    RunStatus status = TickTrackedChild(context);
+                    bool notifiedDuringTick = _continuousEventNotified;
+                    _continuousEventNotified = false;
                     if (status == RunStatus.Running || status == RunStatus.Success)
                     {
                         LastActiveObjectComposite = this;
+                        LastActiveObjectIsContinuousEvent = notifiedDuringTick;
                         WoWGameObject? target = _resolveObject(context);
                         if (target != null && target.IsValid)
                         {
