@@ -1332,6 +1332,123 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void ClosedDoorObstacle_DetectsElevatedDoorBeyondTwelveYardsAndBeyondShortStep()
+        {
+            var from = new WoWPoint(0.17f, -111.72f, -41.34f);
+            var shortStep = new WoWPoint(0f, -114f, -41.34f);
+            var objective = new WoWPoint(461.3f, 57.7f, 9.6f);
+            var elevatedDoor = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                181766U,
+                "Doodad_Hellfire_DW_PrisonEntry01",
+                new WoWPoint(-2.78f, -115.47f, -29.74f));
+            var farFloorDoor = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                999998U,
+                "UpperFloorDoor",
+                new WoWPoint(0f, -116f, -10f));
+            var shortRemainingPath = new[] { from, shortStep };
+            var objectivePathThroughDoor = new[] { from, new WoWPoint(-2f, -125f, -41.34f), objective };
+
+            Assert.True(from.Distance(elevatedDoor.Location) > 12f);
+            Assert.Null(SquadDungeonService.FindBlockingClosedDoor(
+                from, shortStep, objective, shortRemainingPath, new[] { farFloorDoor }, objectivePathPoints: objectivePathThroughDoor));
+            var detected = SquadDungeonService.FindBlockingClosedDoor(
+                from, shortStep, objective, shortRemainingPath, new[] { farFloorDoor, elevatedDoor }, objectivePathPoints: objectivePathThroughDoor);
+            Assert.Equal(elevatedDoor, detected);
+        }
+
+        [Fact]
+        public void ComputeDoorBlackspotPoint_CentersVerticalSpanBetweenPlayerAndDoorWhenWithinTolerance()
+        {
+            var player = new WoWPoint(0.17f, -111.72f, -41.34f);
+            var elevatedDoor = new WoWPoint(-2.78f, -115.47f, -29.74f);
+            var projected = SquadDungeonService.ComputeDoorBlackspotPoint(player, elevatedDoor);
+
+            Assert.Equal(elevatedDoor.X, projected.X, 3);
+            Assert.Equal(elevatedDoor.Y, projected.Y, 3);
+            Assert.Equal((player.Z + elevatedDoor.Z) * 0.5f, projected.Z, 3);
+            Assert.True(MathF.Abs(player.Z - projected.Z) <= SquadDungeonService.DoorBlackspotHeight);
+            Assert.True(MathF.Abs(elevatedDoor.Z - projected.Z) <= SquadDungeonService.DoorBlackspotHeight);
+
+            var upperFloorDoor = new WoWPoint(-2.78f, -115.47f, -10f);
+            Assert.Equal(upperFloorDoor, SquadDungeonService.ComputeDoorBlackspotPoint(player, upperFloorDoor));
+        }
+
+        [Fact]
+        public void ClosedDoorObstacle_WhenDetourExists_DoesNotBlacklistObjectiveSoPrimaryBossReroutes()
+        {
+            var from = new WoWPoint(0.17f, -111.72f, -41.34f);
+            var deadEndStep = new WoWPoint(0f, -115f, -41.34f);
+            var broggok = new WoWPoint(461.3f, 57.7f, 9.6f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                181766U,
+                "Doodad_Hellfire_DW_PrisonEntry01",
+                new WoWPoint(-2.78f, -115.47f, -29.74f));
+            var observed = new Dictionary<(uint Entry, int X, int Y, int Z, uint MapId), SquadDungeonService.ObservedClosedDoor>();
+            long t = 1_000_000L;
+
+            SquadDungeonService.RecordObservedClosedDoor(
+                observed, 542U, door, t, SquadDungeonService.DoorBlockedStepBlacklistCooldownMs, broggok, deadEndStep, blacklistObjective: false);
+
+            var blockedPoints = observed.Values.Single().BlockedPoints;
+            Assert.False(SquadDungeonService.IsNavPointBlacklisted(blockedPoints, 542U, broggok, t));
+            Assert.True(SquadDungeonService.IsNavPointBlacklisted(blockedPoints, 542U, deadEndStep, t));
+
+            int idx = 0;
+            WoWPoint target = SquadDungeonService.SelectPrimaryBossNavigationTarget(
+                from,
+                Array.Empty<WoWPoint>(),
+                broggok,
+                eligibleLiveBossLocation: null,
+                livePathDist: null,
+                rawLiveBossLocation: null,
+                new[] { door },
+                ref idx,
+                pt => SquadDungeonService.IsNavPointBlacklisted(blockedPoints, 542U, pt, t),
+                _ => true,
+                out bool blocked,
+                out _,
+                (start, end) => new[] { start, new WoWPoint(41.8f, -72.9f, -40.3f), new WoWPoint(330f, 128.7f, 9.6f), end });
+
+            Assert.Equal(broggok, target);
+            Assert.False(blocked);
+        }
+
+        [Fact]
+        public void ClosedDoorDetour_RejectsPartialRouteEndingBeforeDoorAndAcceptsCompleteDetour()
+        {
+            var from = new WoWPoint(0.17f, -111.72f, -41.34f);
+            var broggok = new WoWPoint(461.3f, 57.7f, 9.6f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                181766U,
+                "Doodad_Hellfire_DW_PrisonEntry01",
+                new WoWPoint(-2.78f, -115.47f, -29.74f));
+            var partialPathStoppingBeforeDoor = new[]
+            {
+                from,
+                new WoWPoint(0f, -113f, -41.34f)
+            };
+            var completeDetour = new[]
+            {
+                from,
+                new WoWPoint(41.8f, -72.9f, -40.3f),
+                new WoWPoint(330f, 128.7f, 9.6f),
+                broggok
+            };
+
+            Assert.False(SquadDungeonService.IsValidClosedDoorDetour(
+                from, broggok, partialPathStoppingBeforeDoor, new[] { door }));
+            Assert.True(SquadDungeonService.IsValidClosedDoorDetour(
+                from, broggok, completeDetour, new[] { door }));
+        }
+
+        [Fact]
+        public void AreaTypeBlockedCost_ExceedsLongDungeonDetour()
+        {
+            var filter = Tripper.Navigation.Navigator.GetNewDefaultQueryFilter();
+            Assert.True(filter.AreaCosts[Tripper.Navigation.AreaType.Blocked] >= 10000.0f);
+        }
+
+        [Fact]
         public void FailedStepPathFallback_SkipsPassedLegsAndEndsAtTheFailedStep()
         {
             var from = new WoWPoint(20f, 16f, 0f);
@@ -1347,6 +1464,40 @@ namespace CopilotBuddy.PartyGrind.Tests
             };
 
             Assert.Equal(new[] { turn, step }, SquadDungeonService.GetRemainingCachedPathToStep(from, step, path));
+        }
+
+        [Fact]
+        public void CachedObjectivePathFallback_PreservesDetourWhenEndpointSnapsNearObjectiveAndRejectsPartialPaths()
+        {
+            var from = new WoWPoint(100f, 100f, 0f);
+            var detourCorner1 = new WoWPoint(109f, 100f, 0f);
+            var detourCorner2 = new WoWPoint(109f, 110f, 0f);
+            var snappedEnd = new WoWPoint(140f, 101f, 0f);
+            var objective = new WoWPoint(140f, 100f, 0f);
+            var doorOnDirectChord = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                1U, "Door", new WoWPoint(115.5f, 100f, 0f));
+
+            var cachedDetour = new[] { from, detourCorner1, detourCorner2, snappedEnd };
+            WoWPoint[] remainingDetour = SquadDungeonService.GetRemainingCachedPathToObjective(from, objective, cachedDetour);
+
+            Assert.Equal(new[] { detourCorner1, detourCorner2, snappedEnd }, remainingDetour);
+            Assert.Null(SquadDungeonService.FindBlockingClosedDoor(
+                from,
+                detourCorner1,
+                objective,
+                new[] { from, detourCorner1 },
+                new[] { doorOnDirectChord },
+                objectivePathPoints: remainingDetour));
+            Assert.Equal(doorOnDirectChord, SquadDungeonService.FindBlockingClosedDoor(
+                from,
+                detourCorner1,
+                objective,
+                new[] { from, detourCorner1 },
+                new[] { doorOnDirectChord },
+                objectivePathPoints: new[] { from, new WoWPoint(125f, 100f, 0f), objective }));
+
+            var partialCachedPath = new[] { from, new WoWPoint(105f, 100f, 0f) };
+            Assert.Empty(SquadDungeonService.GetRemainingCachedPathToObjective(from, objective, partialCachedPath));
         }
 
         [Theory]
@@ -2079,6 +2230,274 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.DoesNotContain(loader.CompilerResults.Errors.Cast<System.CodeDom.Compiler.CompilerError>(), e => !e.IsWarning);
             Assert.Single(loader);
             Assert.Equal(24U, loader[0].DungeonId);
+        }
+
+        [Fact]
+        public void ClosedDoorObstacle_DetectsDoorAtConvexBendVertexWithoutBreakingSingleSegmentBounds()
+        {
+            var from = new WoWPoint(0.15f, -111.72f, -41.34f);
+            var step = new WoWPoint(11.70f, -122.19f, -42.0f);
+            var objective = new WoWPoint(461.32f, 57.71f, 9.62f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                181766U,
+                "Doodad_Hellfire_DW_PrisonEntry01",
+                new WoWPoint(-3.25f, -115.50f, -52.84f));
+            var bendCornerPath = new[]
+            {
+                new WoWPoint(-0.00f, -111.72f, -41.28f),
+                new WoWPoint(-0.00f, -115.45f, -41.41f),
+                new WoWPoint(2.42f, -118.79f, -41.58f),
+                step
+            };
+
+            var found = SquadDungeonService.FindBlockingClosedDoor(
+                from,
+                step,
+                objective,
+                bendCornerPath,
+                new[] { door });
+
+            Assert.True(found.HasValue);
+            Assert.Equal(181766U, found.Value.Entry);
+
+            var backtrackDetour = new[]
+            {
+                new WoWPoint(-0.00f, -111.72f, -41.28f),
+                new WoWPoint(-0.00f, -110.31f, -41.23f),
+                new WoWPoint(0.30f, -109.09f, -41.18f),
+                new WoWPoint(5.15f, -99.70f, -41.18f),
+                objective
+            };
+            Assert.False(SquadDungeonService.DoesPathCrossAnyClosedDoor(
+                from,
+                backtrackDetour,
+                objective,
+                new[] { door }));
+
+            Assert.False(SquadDungeonService.IsPointNearCorridorSegment(
+                new WoWPoint(10f, 21f, 0f),
+                new WoWPoint(10f, 10f, 0f),
+                new WoWPoint(10f, 20f, 0f)));
+        }
+
+        [Fact]
+        public void ClosedDoorOpenability_RequiresUsableInteractRangeFlagsAndUnlockedState()
+        {
+            Assert.False(SquadDungeonService.IsDoorOpenableForNavigation(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                Styx.WoWInternals.WoWObjects.GameObjectFlags.NoDespawn,
+                hasDoorSubObject: true,
+                withinInteractRange: false,
+                canUse: true,
+                canUseNow: true));
+
+            Assert.False(SquadDungeonService.IsDoorOpenableForNavigation(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                Styx.WoWInternals.WoWObjects.GameObjectFlags.None,
+                hasDoorSubObject: true,
+                withinInteractRange: true,
+                canUse: false,
+                canUseNow: true));
+
+            Assert.False(SquadDungeonService.IsDoorOpenableForNavigation(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                Styx.WoWInternals.WoWObjects.GameObjectFlags.NotSelectable,
+                hasDoorSubObject: true,
+                withinInteractRange: true,
+                canUse: true,
+                canUseNow: true));
+
+            Assert.False(SquadDungeonService.IsDoorOpenableForNavigation(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                Styx.WoWInternals.WoWObjects.GameObjectFlags.ConditionInteract,
+                hasDoorSubObject: true,
+                withinInteractRange: true,
+                canUse: true,
+                canUseNow: true));
+
+            Assert.False(SquadDungeonService.IsDoorOpenableForNavigation(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                Styx.WoWInternals.WoWObjects.GameObjectFlags.Locked,
+                hasDoorSubObject: true,
+                withinInteractRange: true,
+                canUse: true,
+                canUseNow: true));
+
+            Assert.True(SquadDungeonService.IsDoorOpenableForNavigation(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                Styx.WoWInternals.WoWObjects.GameObjectFlags.Locked,
+                hasDoorSubObject: true,
+                withinInteractRange: true,
+                canUse: true,
+                canUseNow: true,
+                requiredItem: 7146U,
+                carriedItemCount: 1));
+
+            Assert.False(SquadDungeonService.IsDoorOpenableForNavigation(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                Styx.WoWInternals.WoWObjects.GameObjectFlags.None,
+                hasDoorSubObject: false,
+                withinInteractRange: true,
+                canUse: true,
+                canUseNow: true));
+
+            Assert.True(SquadDungeonService.IsDoorOpenableForNavigation(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                Styx.WoWInternals.WoWObjects.GameObjectFlags.None,
+                hasDoorSubObject: true,
+                withinInteractRange: true,
+                canUse: true,
+                canUseNow: true));
+
+            Assert.True(SquadDungeonService.IsDoorOpenableForNavigation(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                Styx.WoWInternals.WoWObjects.GameObjectFlags.None,
+                hasDoorSubObject: true,
+                withinInteractRange: true,
+                canUse: true,
+                canUseNow: true,
+                requiredItem: 7146U,
+                carriedItemCount: 0));
+
+            Assert.True(SquadDungeonService.IsCanUseNowSatisfiedForApproach(
+                canUseNow: false,
+                reason: Styx.GameError.OutOfRange,
+                allowApproach: true,
+                withinInteractRange: false));
+            Assert.True(SquadDungeonService.IsCanUseNowSatisfiedForApproach(
+                canUseNow: false,
+                reason: Styx.GameError.UseTooFar,
+                allowApproach: true,
+                withinInteractRange: false));
+            Assert.True(SquadDungeonService.IsCanUseNowSatisfiedForApproach(
+                canUseNow: false,
+                reason: Styx.GameError.TooFarToInteract,
+                allowApproach: true,
+                withinInteractRange: false));
+            Assert.False(SquadDungeonService.IsCanUseNowSatisfiedForApproach(
+                canUseNow: false,
+                reason: Styx.GameError.DoorLocked,
+                allowApproach: true,
+                withinInteractRange: false));
+            Assert.False(SquadDungeonService.IsCanUseNowSatisfiedForApproach(
+                canUseNow: false,
+                reason: Styx.GameError.OutOfRange,
+                allowApproach: false,
+                withinInteractRange: false));
+            Assert.False(SquadDungeonService.IsCanUseNowSatisfiedForApproach(
+                canUseNow: false,
+                reason: Styx.GameError.OutOfRange,
+                allowApproach: true,
+                withinInteractRange: true));
+
+            Assert.False(SquadDungeonService.ShouldRemoveObservedClosedDoor(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                canPlayerOpenDoor: false));
+            Assert.True(SquadDungeonService.ShouldRemoveObservedClosedDoor(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Active,
+                canPlayerOpenDoor: false));
+            Assert.True(SquadDungeonService.ShouldRemoveObservedClosedDoor(
+                Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready,
+                canPlayerOpenDoor: true));
+
+            var player = new WoWPoint(0.15f, -111.72f, -41.34f);
+            var sixYardsAhead = new WoWPoint(0.15f, -117.72f, -41.34f);
+            var levelDoorAhead = new WoWPoint(0.15f, -119.72f, -41.34f);
+            var elevatedDoor = new WoWPoint(-3.25f, -115.50f, -52.84f);
+            Assert.True(SquadDungeonService.IsDoorReachableOrApproachable(
+                withinInteractRange: false,
+                allowApproach: true,
+                around: player,
+                doorLocation: sixYardsAhead,
+                interactRange: 5f));
+            Assert.True(SquadDungeonService.IsDoorReachableOrApproachable(
+                withinInteractRange: false,
+                allowApproach: true,
+                around: player,
+                doorLocation: levelDoorAhead,
+                interactRange: 5f));
+            Assert.False(SquadDungeonService.IsDoorReachableOrApproachable(
+                withinInteractRange: false,
+                allowApproach: true,
+                around: player,
+                doorLocation: elevatedDoor,
+                interactRange: 5f));
+            Assert.False(SquadDungeonService.IsDoorReachableOrApproachable(
+                withinInteractRange: false,
+                allowApproach: false,
+                around: player,
+                doorLocation: levelDoorAhead,
+                interactRange: 5f));
+        }
+
+        [Fact]
+        public void ClosedDoorObstacle_GatesPathProbingByReach()
+        {
+            var player = new WoWPoint(0.15f, -111.72f, -41.34f);
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                181766U,
+                "Doodad_Hellfire_DW_PrisonEntry01",
+                new WoWPoint(-3.25f, -115.50f, -52.84f));
+            var distantDoor = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                181819U,
+                "FarDoor",
+                new WoWPoint(0.15f, -135.0f, -41.34f));
+
+            Assert.False(SquadDungeonService.HasCandidateClosedDoorWithinReach(player, new[] { distantDoor }));
+            Assert.True(SquadDungeonService.HasCandidateClosedDoorWithinReach(player, new[] { distantDoor, door }));
+        }
+
+        [Fact]
+        public void ClosedDoorObstacle_EscalatesRepeatedDetourFailuresToObjectiveBlacklist()
+        {
+            var door = new SquadDungeonService.ClosedDoorObstacleCandidate(
+                181766U,
+                "Doodad_Hellfire_DW_PrisonEntry01",
+                new WoWPoint(-3.25f, -115.50f, -52.84f));
+            var step = new WoWPoint(11.70f, -122.19f, -42.0f);
+            var objective = new WoWPoint(461.32f, 57.71f, 9.62f);
+
+            var trackedObjective = WoWPoint.Zero;
+            int failures = 0;
+            long lastFailureUtcMs = 0L;
+            bool noDetour = false;
+            Assert.False(PartyGrindBot.ShouldEscalateDoorDetourFailure(
+                objective,
+                ref trackedObjective,
+                ref failures,
+                ref lastFailureUtcMs,
+                1_000_000L,
+                ref noDetour));
+            Assert.Equal(0, failures);
+
+            for (int i = 1; i < SquadDungeonService.DungeonStepMaxConsecutiveFailures; i++)
+            {
+                bool detourAvailable = true;
+                Assert.False(PartyGrindBot.ShouldEscalateDoorDetourFailure(
+                    objective,
+                    ref trackedObjective,
+                    ref failures,
+                    ref lastFailureUtcMs,
+                    1_000_000L + (i * 600L),
+                    ref detourAvailable));
+                Assert.True(detourAvailable);
+            }
+
+            bool finalDetourAvailable = true;
+            long escalateUtcMs = 1_000_000L + (SquadDungeonService.DungeonStepMaxConsecutiveFailures * 600L);
+            Assert.True(PartyGrindBot.ShouldEscalateDoorDetourFailure(
+                objective,
+                ref trackedObjective,
+                ref failures,
+                ref lastFailureUtcMs,
+                escalateUtcMs,
+                ref finalDetourAvailable));
+            Assert.False(finalDetourAvailable);
+
+            var service = new SquadDungeonService();
+            service.RecordClosedDoorObjectiveBlacklist(542U, door, objective, step, escalateUtcMs);
+            Assert.True(service.IsDungeonNavigationPointBlacklisted(542U, objective, escalateUtcMs));
+            Assert.True(service.IsDungeonNavigationPointBlacklisted(542U, step, escalateUtcMs));
         }
     }
 }

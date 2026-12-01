@@ -67,3 +67,5 @@ Przed zmianą logiki uruchom testy projektu wskazaną komendą, a następnie zbu
 - Nie dodawaj sekretów, danych kont ani konfiguracji lokalnej. W repo nie znaleziono standardowego pliku `.env` ani manifestu sekretów; zachowaj ostrożność z danymi i plikami zewnętrznymi.
 - Nie generuj artefaktów do repo: `bin/`, `obj/`, logi i `output/` są ignorowane. Nie przebudowuj `output.zip`, jeśli zmiana nie dotyczy wydawanego runtime.
 - Po pracy sprawdź `git diff`, uruchom testy i build, jeśli dostępne; jasno zgłoś, czego nie udało się wykonać. Do testów funkcjonalnych wymagających gry potrzebny jest odpowiedni klient i środowisko Windows.
+- Po każdej zmianie kodu uruchom `coderabbit review --agent`. Nie podążaj ślepo za każdym zgłoszonym błędem — przeanalizuj sens każdego findingu; jeśli się z którymś zgadzasz, napraw go i powtórz review. Odrzucone findingi podsumuj na końcu wraz z powodem odrzucenia.
+- Polecenie `graphify update .` uruchamiaj wyłącznie po naprawieniu wszystkich zaakceptowanych uwag z review oraz potwierdzeniu, że testy i build kończą się sukcesem.

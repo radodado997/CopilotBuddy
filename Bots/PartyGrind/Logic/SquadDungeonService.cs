@@ -133,6 +133,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const float DoorObservationRadius = 60f;
         internal const float DoorClearedConfirmRadius = 45f;
         internal const float DoorCorridorCrossTolerance = 6f;
+        internal const float DoorCorridorHeightTolerance = 16f;
+        internal const float DoorPlayerMaxDistance = 16f;
+        internal const float DoorBlackspotRadius = 7f;
+        internal const float DoorBlackspotHeight = 14f;
         // A boss may only be approached directly while it is already inside pull range;
         // farther bosses have to be reached through the cleared breadcrumb corridor.
         internal const float BossFallbackApproachDistance = 40f;
@@ -153,6 +157,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private readonly HashSet<uint> _visitedEmptyAltBosses = new();
         private readonly Dictionary<(int X, int Y, int Z, uint MapId), long> _blacklistedNavPoints = new();
         private readonly Dictionary<(uint Entry, int X, int Y, int Z, uint MapId), ObservedClosedDoor> _observedClosedDoors = new();
+        private readonly Dictionary<(uint Entry, int X, int Y, int Z, uint MapId), DynamicBlackspot> _observedDoorBlackspots = new();
 
         internal readonly record struct ClosedDoorObstacleCandidate(uint Entry, string Name, WoWPoint Location);
 
@@ -278,6 +283,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _visitedEmptyAltBosses.Clear();
             _blacklistedNavPoints.Clear();
             _observedClosedDoors.Clear();
+            if (_observedDoorBlackspots.Count > 0)
+            {
+                var staleDoorBlackspots = _observedDoorBlackspots.Values.ToArray();
+                _observedDoorBlackspots.Clear();
+                try { DynamicBlackspotManager.RemoveBlackspots(staleDoorBlackspots); } catch { }
+            }
             ClearLeaderTargetCache();
         }
 
@@ -1764,27 +1775,61 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return point.Distance(closest);
         }
 
-        internal static WoWPoint[] GetRemainingCachedPathToStep(WoWPoint from, WoWPoint step, WoWPoint[] cachedPath)
+        private static bool TrySliceRemainingCachedPath(
+            WoWPoint from,
+            WoWPoint target,
+            WoWPoint[] cachedPath,
+            out WoWPoint[] remaining,
+            out int nearestLegEnd)
         {
-            int nearestLegEnd = -1;
+            nearestLegEnd = -1;
             float nearestLegDistance = float.MaxValue;
             for (int i = 1; i < cachedPath.Length; i++)
             {
                 WoWPoint start = cachedPath[i - 1];
                 WoWPoint end = cachedPath[i];
-                bool reachesStep = DistanceToPointSegment3D(step, start, end) <= 0.35f;
-                float distance = DistanceToPointSegment3D(from, start, reachesStep ? step : end);
+                bool reachesTarget = DistanceToPointSegment3D(target, start, end) <= 0.35f;
+                float distance = DistanceToPointSegment3D(from, start, reachesTarget ? target : end);
                 if (distance <= nearestLegDistance)
                 {
                     nearestLegDistance = distance;
                     nearestLegEnd = i;
                 }
 
-                if (reachesStep)
-                    return [.. cachedPath[nearestLegEnd..i], step];
+                if (reachesTarget)
+                {
+                    remaining = [.. cachedPath[nearestLegEnd..i], target];
+                    return true;
+                }
+            }
+
+            remaining = Array.Empty<WoWPoint>();
+            return false;
+        }
+
+        internal static WoWPoint[] GetRemainingCachedPathToStep(WoWPoint from, WoWPoint step, WoWPoint[] cachedPath)
+        {
+            if (cachedPath != null && cachedPath.Length >= 2 &&
+                TrySliceRemainingCachedPath(from, step, cachedPath, out WoWPoint[] remaining, out _))
+            {
+                return remaining;
             }
 
             return [step];
+        }
+
+        internal static WoWPoint[] GetRemainingCachedPathToObjective(WoWPoint from, WoWPoint objective, WoWPoint[] cachedPath)
+        {
+            if (cachedPath == null || cachedPath.Length < 2 || objective == WoWPoint.Zero)
+                return Array.Empty<WoWPoint>();
+
+            if (cachedPath[^1] == WoWPoint.Zero || cachedPath[^1].Distance(objective) > HotspotArrivalDistance)
+                return Array.Empty<WoWPoint>();
+
+            if (TrySliceRemainingCachedPath(from, objective, cachedPath, out WoWPoint[] remaining, out int nearestLegEnd))
+                return remaining;
+
+            return nearestLegEnd >= 0 ? cachedPath[nearestLegEnd..] : Array.Empty<WoWPoint>();
         }
 
         internal static bool HasTrashOnPolylineStep(
@@ -1936,17 +1981,31 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return ShouldConsiderAlternativeBoss(candidate.KillOrder, currentKillOrder, currentBossBlocked);
         }
 
+        internal static WoWPoint ComputeDoorBlackspotPoint(WoWPoint playerLocation, WoWPoint doorLocation)
+        {
+            if (doorLocation == WoWPoint.Zero)
+                return WoWPoint.Zero;
+
+            if (playerLocation != WoWPoint.Zero && MathF.Abs(doorLocation.Z - playerLocation.Z) <= DoorCorridorHeightTolerance)
+                return new WoWPoint(doorLocation.X, doorLocation.Y, (playerLocation.Z + doorLocation.Z) * 0.5f);
+
+            return doorLocation;
+        }
+
         internal static bool IsPointNearCorridorSegment(
             WoWPoint point,
             WoWPoint from,
             WoWPoint to,
-            float tolerance = DoorCorridorCrossTolerance)
+            float tolerance = DoorCorridorCrossTolerance,
+            float heightTolerance = DoorCorridorHeightTolerance,
+            bool allowBeyondEndpoint = false)
         {
             if (point == WoWPoint.Zero || from == WoWPoint.Zero || to == WoWPoint.Zero)
                 return false;
             return DistanceToCorridorSegment(point, from, to, out float alongTrack, out float projectedZ) <= tolerance &&
-                   alongTrack > 0f && alongTrack <= from.Distance2D(to) &&
-                   MathF.Abs(point.Z - projectedZ) <= DungeonAdvanceClearanceHeight;
+                   alongTrack > 0f &&
+                   (allowBeyondEndpoint || alongTrack <= from.Distance2D(to)) &&
+                   MathF.Abs(point.Z - projectedZ) <= heightTolerance;
         }
 
         internal static bool DoesPathCrossPoint(
@@ -1954,7 +2013,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             IReadOnlyList<WoWPoint>? pathPoints,
             WoWPoint destination,
             WoWPoint point,
-            float tolerance = DoorCorridorCrossTolerance)
+            float tolerance = DoorCorridorCrossTolerance,
+            float heightTolerance = DoorCorridorHeightTolerance)
         {
             if (from == WoWPoint.Zero || point == WoWPoint.Zero)
                 return false;
@@ -1969,7 +2029,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (wp == WoWPoint.Zero || cursor.Distance(wp) <= 0.25f)
                         continue;
                     checkedAny = true;
-                    if (IsPointNearCorridorSegment(point, cursor, wp, tolerance))
+                    bool hasFollowingWaypoint = false;
+                    for (int j = i + 1; j < pathPoints.Count; j++)
+                    {
+                        WoWPoint next = pathPoints[j];
+                        if (next != WoWPoint.Zero && wp.Distance(next) > 0.25f)
+                        {
+                            hasFollowingWaypoint = true;
+                            break;
+                        }
+                    }
+                    if (IsPointNearCorridorSegment(point, cursor, wp, tolerance, heightTolerance, allowBeyondEndpoint: hasFollowingWaypoint))
                         return true;
                     cursor = wp;
                 }
@@ -1978,7 +2048,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     return false;
             }
 
-            return destination != WoWPoint.Zero && IsPointNearCorridorSegment(point, from, destination, tolerance);
+            return destination != WoWPoint.Zero && IsPointNearCorridorSegment(point, from, destination, tolerance, heightTolerance);
         }
 
         internal static ClosedDoorObstacleCandidate? FindBlockingClosedDoor(
@@ -1988,7 +2058,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             IReadOnlyList<WoWPoint>? pathPoints,
             IReadOnlyList<ClosedDoorObstacleCandidate>? closedDoors,
             float corridorTolerance = DoorCorridorCrossTolerance,
-            float maxPlayerDistance = 12f)
+            float maxPlayerDistance = DoorPlayerMaxDistance,
+            float heightTolerance = DoorCorridorHeightTolerance,
+            IReadOnlyList<WoWPoint>? objectivePathPoints = null)
         {
             if (from == WoWPoint.Zero || closedDoors == null || closedDoors.Count == 0)
                 return null;
@@ -1997,13 +2069,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 .Where(d => d.Location != WoWPoint.Zero)
                 .OrderBy(d => from.Distance(d.Location)))
             {
-                float playerDist = from.Distance(door.Location);
-                if (playerDist > maxPlayerDistance)
+                float playerDist2D = from.Distance2D(door.Location);
+                if (playerDist2D > maxPlayerDistance || MathF.Abs(from.Z - door.Location.Z) > heightTolerance)
                     continue;
                 bool hasRouteToStep = pathPoints != null && pathPoints.Count > 0;
                 bool routeCrossesDoor =
-                    DoesPathCrossPoint(from, pathPoints, objective != WoWPoint.Zero ? objective : step, door.Location, corridorTolerance) ||
-                    (!hasRouteToStep && step != WoWPoint.Zero && IsPointNearCorridorSegment(door.Location, from, step, corridorTolerance));
+                    DoesPathCrossPoint(from, pathPoints, objective != WoWPoint.Zero ? objective : step, door.Location, corridorTolerance, heightTolerance) ||
+                    (!hasRouteToStep && step != WoWPoint.Zero && IsPointNearCorridorSegment(door.Location, from, step, corridorTolerance, heightTolerance));
+                if (!routeCrossesDoor && objectivePathPoints != null && objectivePathPoints.Count > 0)
+                    routeCrossesDoor = DoesPathCrossPoint(from, objectivePathPoints, objective, door.Location, corridorTolerance, heightTolerance);
                 if (routeCrossesDoor)
                     return door;
             }
@@ -2240,24 +2314,210 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return WoWPoint.Zero;
         }
 
+        internal static bool IsValidClosedDoorDetour(
+            WoWPoint from,
+            WoWPoint objective,
+            IReadOnlyList<WoWPoint>? detourPath,
+            IReadOnlyList<ClosedDoorObstacleCandidate>? activeDoors)
+        {
+            if (from == WoWPoint.Zero || objective == WoWPoint.Zero || detourPath == null || detourPath.Count == 0)
+                return false;
+
+            WoWPoint endpoint = detourPath[detourPath.Count - 1];
+            if (endpoint == WoWPoint.Zero || endpoint.Distance(objective) > HotspotArrivalDistance)
+                return false;
+
+            return !DoesPathCrossAnyClosedDoor(from, detourPath, objective, activeDoors);
+        }
+
         internal static bool DoesPathCrossAnyClosedDoor(
             WoWPoint from,
             IReadOnlyList<WoWPoint>? pathPoints,
             WoWPoint destination,
             IReadOnlyList<ClosedDoorObstacleCandidate>? closedDoors,
-            float tolerance = DoorCorridorCrossTolerance)
+            float tolerance = DoorCorridorCrossTolerance,
+            float heightTolerance = DoorCorridorHeightTolerance)
         {
             if (closedDoors == null || closedDoors.Count == 0)
                 return false;
 
             foreach (var door in closedDoors)
             {
-                if (DoesPathCrossPoint(from, pathPoints, destination, door.Location, tolerance))
+                if (DoesPathCrossPoint(from, pathPoints, destination, door.Location, tolerance, heightTolerance))
                     return true;
             }
 
             return false;
         }
+
+        private const GameObjectFlags NonOpenableDoorFlags =
+            GameObjectFlags.InUse |
+            GameObjectFlags.ConditionInteract |
+            GameObjectFlags.NotSelectable |
+            GameObjectFlags.Destroyed;
+
+        internal static bool IsDoorReachableOrApproachable(
+            bool withinInteractRange,
+            bool allowApproach,
+            WoWPoint around,
+            WoWPoint doorLocation,
+            float interactRange)
+        {
+            if (withinInteractRange)
+                return true;
+            if (!allowApproach || around == WoWPoint.Zero || doorLocation == WoWPoint.Zero)
+                return false;
+
+            float verticalReach = MathF.Max(interactRange, 5.5f);
+            return MathF.Abs(around.Z - doorLocation.Z) <= verticalReach;
+        }
+
+        internal static bool IsDoorPotentiallyOpenable(
+            WoWGameObjectState state,
+            GameObjectFlags flags,
+            bool hasDoorSubObject,
+            bool reachable,
+            uint requiredItem = 0U,
+            int carriedItemCount = 0)
+        {
+            if (state != WoWGameObjectState.Ready || !hasDoorSubObject || !reachable)
+                return false;
+            if ((flags & NonOpenableDoorFlags) != 0)
+                return false;
+            if ((flags & GameObjectFlags.Locked) == 0)
+                return true;
+            return requiredItem != 0U && carriedItemCount > 0;
+        }
+
+        internal static bool IsCanUseNowSatisfiedForApproach(
+            bool canUseNow,
+            GameError reason,
+            bool allowApproach,
+            bool withinInteractRange)
+        {
+            if (canUseNow)
+                return true;
+
+            return allowApproach &&
+                   !withinInteractRange &&
+                   (reason == GameError.OutOfRange ||
+                    reason == GameError.UseTooFar ||
+                    reason == GameError.TooFarToInteract);
+        }
+
+        internal static bool IsDoorOpenableForNavigation(
+            WoWGameObjectState state,
+            GameObjectFlags flags,
+            bool hasDoorSubObject,
+            bool withinInteractRange,
+            bool canUse,
+            bool canUseNow,
+            uint requiredItem = 0U,
+            int carriedItemCount = 0)
+        {
+            return IsDoorOpenableForNavigation(
+                state,
+                flags,
+                hasDoorSubObject,
+                withinInteractRange,
+                () => canUse,
+                () => canUseNow,
+                requiredItem,
+                carriedItemCount);
+        }
+
+        internal static bool IsDoorOpenableForNavigation(
+            WoWGameObjectState state,
+            GameObjectFlags flags,
+            bool hasDoorSubObject,
+            bool withinInteractRange,
+            Func<bool> canUse,
+            Func<bool> canUseNow,
+            uint requiredItem = 0U,
+            int carriedItemCount = 0)
+        {
+            return IsDoorPotentiallyOpenable(
+                       state,
+                       flags,
+                       hasDoorSubObject,
+                       withinInteractRange,
+                       requiredItem,
+                       carriedItemCount) &&
+                   canUse() &&
+                   canUseNow();
+        }
+
+        private static bool CanPlayerOpenDoorObject(
+            WoWGameObject go,
+            WoWPoint around,
+            LocalPlayer? me,
+            bool allowApproach,
+            out bool inspectionFailed)
+        {
+            inspectionFailed = false;
+            try
+            {
+                if (go.SubType != WoWGameObjectType.Door)
+                    return false;
+                WoWGameObjectState state = go.State;
+                if (state != WoWGameObjectState.Ready)
+                    return false;
+
+                GameObjectFlags flags = go.Flags;
+                if ((flags & NonOpenableDoorFlags) != 0)
+                    return false;
+
+                uint requiredItem = 0U;
+                int carriedItemCount = 0;
+                if ((flags & GameObjectFlags.Locked) != 0)
+                {
+                    LockEntry? lockRecord = go.LockRecord;
+                    if (lockRecord.HasValue)
+                    {
+                        LockEntry lockEntry = lockRecord.Value;
+                        for (int i = 0; i < lockEntry.Type.Length; i++)
+                        {
+                            if (lockEntry.Type[i] == 1 && lockEntry.LockProperties[i] != 0)
+                            {
+                                requiredItem = lockEntry.LockProperties[i];
+                                break;
+                            }
+                        }
+                    }
+
+                    carriedItemCount = requiredItem != 0U && me != null ? me.GetCarriedItemCount(requiredItem) : 0;
+                }
+
+                bool withinInteractRange = go.WithinInteractRange;
+                bool reachable = IsDoorReachableOrApproachable(
+                    withinInteractRange,
+                    allowApproach,
+                    around,
+                    go.Location,
+                    go.InteractRange);
+                return IsDoorOpenableForNavigation(
+                    state,
+                    flags,
+                    go.SubObj is WoWDoor,
+                    reachable,
+                    () => go.CanUse(),
+                    () => IsCanUseNowSatisfiedForApproach(
+                        go.CanUseNow(out GameError reason),
+                        reason,
+                        allowApproach,
+                        withinInteractRange),
+                    requiredItem,
+                    carriedItemCount);
+            }
+            catch
+            {
+                inspectionFailed = true;
+                return false;
+            }
+        }
+
+        internal static bool ShouldRemoveObservedClosedDoor(WoWGameObjectState state, bool canPlayerOpenDoor) =>
+            state != WoWGameObjectState.Ready || canPlayerOpenDoor;
 
         internal static IReadOnlyList<ClosedDoorObstacleCandidate> CollectClosedNonOpenableDoors(
             WoWPoint around,
@@ -2266,6 +2526,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (around == WoWPoint.Zero)
                 return Array.Empty<ClosedDoorObstacleCandidate>();
 
+            LocalPlayer? me = StyxWoW.Me;
             var doors = new List<ClosedDoorObstacleCandidate>();
             foreach (var go in ObjectManager.GetObjectsOfType<WoWGameObject>())
             {
@@ -2273,9 +2534,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
                 if (go.SubType != WoWGameObjectType.Door || go.State != WoWGameObjectState.Ready)
                     continue;
-                if (go.CanUseNow())
-                    continue;
                 if (around.Distance(go.Location) > maxDistance)
+                    continue;
+                if (CanPlayerOpenDoorObject(go, around, me, allowApproach: true, out bool inspectionFailed) || inspectionFailed)
                     continue;
 
                 doors.Add(new ClosedDoorObstacleCandidate(go.Entry, go.Name ?? string.Empty, go.Location));
@@ -2293,14 +2554,124 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             long nowUtcMs,
             long durationMs = DoorBlockedStepBlacklistCooldownMs)
         {
-            var doors = CollectClosedNonOpenableDoors(from);
-            ClosedDoorObstacleCandidate? blocker = FindBlockingClosedDoor(from, step, objective, pathPoints, doors);
+            return TryRecordBlockingClosedDoor(
+                mapId,
+                from,
+                step,
+                objective,
+                pathPoints,
+                nowUtcMs,
+                out _,
+                durationMs);
+        }
+
+        internal static bool HasCandidateClosedDoorWithinReach(
+            WoWPoint from,
+            IReadOnlyList<ClosedDoorObstacleCandidate>? closedDoors,
+            float maxPlayerDistance = DoorPlayerMaxDistance,
+            float heightTolerance = DoorCorridorHeightTolerance)
+        {
+            if (from == WoWPoint.Zero || closedDoors == null || closedDoors.Count == 0)
+                return false;
+
+            for (int i = 0; i < closedDoors.Count; i++)
+            {
+                WoWPoint doorLoc = closedDoors[i].Location;
+                if (doorLoc != WoWPoint.Zero &&
+                    from.Distance2D(doorLoc) <= maxPlayerDistance &&
+                    MathF.Abs(from.Z - doorLoc.Z) <= heightTolerance)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal ClosedDoorObstacleCandidate? TryRecordBlockingClosedDoor(
+            uint mapId,
+            WoWPoint from,
+            WoWPoint step,
+            WoWPoint objective,
+            IReadOnlyList<WoWPoint>? pathPoints,
+            long nowUtcMs,
+            out bool detourAvailable,
+            long durationMs = DoorBlockedStepBlacklistCooldownMs,
+            IReadOnlyList<WoWPoint>? objectivePathPoints = null,
+            IReadOnlyList<ClosedDoorObstacleCandidate>? precollectedDoors = null)
+        {
+            detourAvailable = false;
+            var doors = precollectedDoors ?? CollectClosedNonOpenableDoors(from);
+            ClosedDoorObstacleCandidate? blocker = FindBlockingClosedDoor(
+                from,
+                step,
+                objective,
+                pathPoints,
+                doors,
+                objectivePathPoints: objectivePathPoints);
             if (!blocker.HasValue)
                 return null;
 
-            RecordObservedClosedDoor(_observedClosedDoors, mapId, blocker.Value, nowUtcMs, durationMs, objective, step);
+            RecordObservedClosedDoor(_observedClosedDoors, mapId, blocker.Value, nowUtcMs, durationMs, objective, step, blacklistObjective: false);
+            bool blackspotAdded = EnsureObservedDoorBlackspot(mapId, from, blocker.Value);
+            if (blackspotAdded && Navigator.NavigationProvider != null)
+            {
+                DynamicBlackspotManager.Pulse();
+                Navigator.Clear();
+            }
+
+            if (objective != WoWPoint.Zero && Navigator.NavigationProvider != null)
+            {
+                var activeDoors = GetObservedClosedDoorCandidates(mapId, nowUtcMs);
+                IReadOnlyList<WoWPoint>? detourPath = !blackspotAdded && objectivePathPoints != null && objectivePathPoints.Count > 0
+                    ? objectivePathPoints
+                    : (Navigator.CanNavigateFully(from, objective) ? Navigator.GeneratePath(from, objective) : Array.Empty<WoWPoint>());
+                detourAvailable = IsValidClosedDoorDetour(from, objective, detourPath, activeDoors);
+            }
+
+            if (!detourAvailable)
+                RecordObservedClosedDoor(_observedClosedDoors, mapId, blocker.Value, nowUtcMs, durationMs, objective, step, blacklistObjective: true);
+
             ClearLeaderTargetCache();
             return blocker;
+        }
+
+        internal void RecordClosedDoorObjectiveBlacklist(
+            uint mapId,
+            ClosedDoorObstacleCandidate door,
+            WoWPoint objective,
+            WoWPoint step,
+            long nowUtcMs,
+            long durationMs = DoorBlockedStepBlacklistCooldownMs)
+        {
+            RecordObservedClosedDoor(_observedClosedDoors, mapId, door, nowUtcMs, durationMs, objective, step, blacklistObjective: true);
+            ClearLeaderTargetCache();
+        }
+
+        private bool EnsureObservedDoorBlackspot(uint mapId, WoWPoint playerLocation, ClosedDoorObstacleCandidate door)
+        {
+            if (door.Location == WoWPoint.Zero)
+                return false;
+
+            var q = QuantizeNavPoint(mapId, door.Location);
+            var key = (door.Entry, q.X, q.Y, q.Z, mapId);
+            if (_observedDoorBlackspots.ContainsKey(key))
+                return false;
+
+            WoWPoint blackspotPoint = ComputeDoorBlackspotPoint(playerLocation, door.Location);
+            string blackspotName = string.IsNullOrWhiteSpace(door.Name) ? $"ClosedDoor:{door.Entry}" : door.Name;
+            var blackspot = new DynamicBlackspot(
+                () => _observedClosedDoors.TryGetValue(key, out var tracked) &&
+                      DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() < tracked.UntilUtcMs,
+                () => blackspotPoint,
+                (int)mapId,
+                DoorBlackspotRadius,
+                DoorBlackspotHeight,
+                blackspotName,
+                isBlocking: true);
+            _observedDoorBlackspots[key] = blackspot;
+            DynamicBlackspotManager.AddBlackspot(blackspot);
+            return true;
         }
 
         internal static void RecordObservedClosedDoor(
@@ -2310,7 +2681,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             long nowUtcMs,
             long durationMs = DoorBlockedStepBlacklistCooldownMs,
             WoWPoint objective = default,
-            WoWPoint step = default)
+            WoWPoint step = default,
+            bool blacklistObjective = true)
         {
             if (door.Location == WoWPoint.Zero || durationMs <= 0L)
                 return;
@@ -2319,7 +2691,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var key = (door.Entry, q.X, q.Y, q.Z, mapId);
             var blockedPoints = store.TryGetValue(key, out var previous) ? previous.BlockedPoints : new();
             PruneExpiredNavBlacklist(blockedPoints, nowUtcMs);
-            BlacklistNavPoint(blockedPoints, mapId, objective, nowUtcMs, durationMs);
+            if (blacklistObjective)
+                BlacklistNavPoint(blockedPoints, mapId, objective, nowUtcMs, durationMs);
             if (step != WoWPoint.Zero && step.Distance(objective) > HotspotArrivalDistance)
                 BlacklistNavPoint(blockedPoints, mapId, step, nowUtcMs, durationMs);
             store[key] = new ObservedClosedDoor(door.Entry, door.Name, door.Location, mapId, nowUtcMs + durationMs)
@@ -2353,7 +2726,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                     var match = nearbyDoors.FirstOrDefault(go =>
                         go.Entry == tracked.Entry && QuantizeNavPoint(mapId, go.Location) == (kv.Key.X, kv.Key.Y, kv.Key.Z, mapId));
-                    if (match != null && (match.State != WoWGameObjectState.Ready || match.CanUseNow()))
+                    if (match != null && ShouldRemoveObservedClosedDoor(match.State, CanPlayerOpenDoorObject(match, playerLocation, StyxWoW.Me, allowApproach: true, out _)))
                         (toRemove ??= new()).Add(kv.Key);
                 }
             }
@@ -2361,8 +2734,24 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (toRemove == null)
                 return;
 
+            List<DynamicBlackspot>? removedBlackspots = null;
             foreach (var key in toRemove)
+            {
                 _observedClosedDoors.Remove(key);
+                if (_observedDoorBlackspots.Remove(key, out var spot))
+                    (removedBlackspots ??= new()).Add(spot);
+            }
+
+            if (removedBlackspots != null)
+            {
+                DynamicBlackspotManager.RemoveBlackspots(removedBlackspots);
+                if (Navigator.NavigationProvider != null)
+                {
+                    DynamicBlackspotManager.Pulse();
+                    Navigator.Clear();
+                }
+            }
+            ClearLeaderTargetCache();
         }
 
         private IReadOnlyList<ClosedDoorObstacleCandidate> GetObservedClosedDoorCandidates(uint mapId, long nowUtcMs)
@@ -2554,6 +2943,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 ClearLeaderTargetCache();
             }
             int blacklistCount = _blacklistedNavPoints.Count;
+            foreach (var door in _observedClosedDoors.Values)
+                blacklistCount += 1 + door.BlockedPoints.Count;
 
             if (ShouldReuseLeaderTargetCache(
                     _cachedLeaderTargetUtcMs,
@@ -2584,7 +2975,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _cachedLeaderTargetBossEntry = currentBossEntry;
                 _cachedLeaderTargetPoiType = BotPoi.Current.Type;
                 _cachedLeaderTargetPoiLoc = BotPoi.Current.Location;
-                _cachedLeaderTargetBlacklistCount = _blacklistedNavPoints.Count;
+                int endBlacklistCount = _blacklistedNavPoints.Count;
+                foreach (var door in _observedClosedDoors.Values)
+                    endBlacklistCount += 1 + door.BlockedPoints.Count;
+                _cachedLeaderTargetBlacklistCount = endBlacklistCount;
                 _cachedLeaderTargetResult = result;
             }
             else

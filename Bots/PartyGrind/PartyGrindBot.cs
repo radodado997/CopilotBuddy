@@ -148,6 +148,14 @@ namespace CopilotBuddy.Bots.PartyGrind
         private WoWPoint _dungeonStepFailureObjective = WoWPoint.Zero;
         private int _dungeonStepConsecutiveFailures;
         private long _lastDungeonStepFailureUtcMs;
+        private WoWPoint _doorDetourFailureObjective = WoWPoint.Zero;
+        private int _doorDetourConsecutiveFailures;
+        private long _lastDoorDetourFailureUtcMs;
+        private const long DoorProbeCooldownMs = 500L;
+        private long _lastDoorProbeUtcMs;
+        private WoWPoint _lastDoorProbeObjective = WoWPoint.Zero;
+        private SquadDungeonService.ClosedDoorObstacleCandidate? _lastDoorProbeResult;
+        private bool _lastDoorProbeDetourAvailable;
         private long _lastDungeonAdvancePathUtcMs;
         private WoWPoint _cachedDungeonAdvanceObjective = WoWPoint.Zero;
         private WoWPoint[] _cachedDungeonAdvancePath = Array.Empty<WoWPoint>();
@@ -1108,11 +1116,27 @@ namespace CopilotBuddy.Bots.PartyGrind
             return false;
         }
 
-        private void ResetDungeonStepFailures()
+        private void ResetDungeonStepFailures(bool resetDoorDetour = true)
         {
             _dungeonStepFailureObjective = WoWPoint.Zero;
             _dungeonStepConsecutiveFailures = 0;
             _lastDungeonStepFailureUtcMs = 0;
+            if (resetDoorDetour)
+                ResetDoorDetourFailures();
+        }
+
+        private void ResetDoorDetourFailures(bool resetProbeCache = true)
+        {
+            _doorDetourFailureObjective = WoWPoint.Zero;
+            _doorDetourConsecutiveFailures = 0;
+            _lastDoorDetourFailureUtcMs = 0;
+            if (resetProbeCache)
+            {
+                _lastDoorProbeUtcMs = 0;
+                _lastDoorProbeObjective = WoWPoint.Zero;
+                _lastDoorProbeResult = null;
+                _lastDoorProbeDetourAvailable = false;
+            }
         }
 
         private void ClearDungeonAdvanceCache()
@@ -1184,6 +1208,29 @@ namespace CopilotBuddy.Bots.PartyGrind
             return true;
         }
 
+        internal static bool ShouldEscalateDoorDetourFailure(
+            WoWPoint objective,
+            ref WoWPoint failureObjective,
+            ref int consecutiveFailures,
+            ref long lastFailureUtcMs,
+            long nowUtcMs,
+            ref bool detourAvailable)
+        {
+            if (!detourAvailable ||
+                !RecordDungeonStepFailure(
+                    objective,
+                    ref failureObjective,
+                    ref consecutiveFailures,
+                    ref lastFailureUtcMs,
+                    nowUtcMs))
+            {
+                return false;
+            }
+
+            detourAvailable = false;
+            return true;
+        }
+
         private void SyncDungeonForcedStepObjective(WoWPoint objective)
         {
             if (_dungeonForcedStep == WoWPoint.Zero)
@@ -1194,6 +1241,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
         private void HandleFailedDungeonStep(WoWPoint step, WoWPoint objective, uint mapId, long nowUtcMs)
         {
+            WoWPoint cachedObjective = _cachedDungeonAdvanceObjective;
             WoWPoint[] cachedPath = _cachedDungeonAdvancePath;
             ClearDungeonForcedStep();
             _cachedDungeonAdvanceObjective = objective;
@@ -1202,6 +1250,127 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (StyxWoW.Me?.IsMoving == true)
                 WoWMovement.MoveStop();
             Navigator.Clear();
+
+            WoWPoint meLocation = StyxWoW.Me?.Location ?? WoWPoint.Zero;
+            var blockingDoor = default(SquadDungeonService.ClosedDoorObstacleCandidate?);
+            bool detourAvailable = false;
+            bool ranDoorProbe = false;
+            if (meLocation != WoWPoint.Zero && (step != WoWPoint.Zero || objective != WoWPoint.Zero))
+            {
+                bool probeOnCooldown = _lastDoorProbeUtcMs > 0 &&
+                    nowUtcMs - _lastDoorProbeUtcMs < DoorProbeCooldownMs &&
+                    _lastDoorProbeObjective == objective;
+                if (probeOnCooldown)
+                {
+                    blockingDoor = _lastDoorProbeResult;
+                    detourAvailable = _lastDoorProbeDetourAvailable;
+                }
+                else
+                {
+                    ranDoorProbe = true;
+                    _lastDoorProbeUtcMs = nowUtcMs;
+                    _lastDoorProbeObjective = objective;
+                    var candidateDoors = SquadDungeonService.CollectClosedNonOpenableDoors(meLocation);
+                    if (SquadDungeonService.HasCandidateClosedDoorWithinReach(meLocation, candidateDoors))
+                    {
+                        WoWPoint[] remainingPath = Array.Empty<WoWPoint>();
+                        if (step != WoWPoint.Zero && meLocation.Distance(step) > 0.25f)
+                        {
+                            remainingPath = Navigator.GeneratePath(meLocation, step);
+                            if (remainingPath.Length == 0 || remainingPath[^1].Distance(step) > 0.25f)
+                                remainingPath = SquadDungeonService.GetRemainingCachedPathToStep(meLocation, step, cachedPath);
+                        }
+
+                        WoWPoint[]? remainingObjectivePath = null;
+                        if (objective != WoWPoint.Zero)
+                        {
+                            WoWPoint[] generatedObjectivePath = Navigator.GeneratePath(meLocation, objective);
+                            if (generatedObjectivePath.Length > 0 &&
+                                generatedObjectivePath[^1].Distance(objective) <= SquadDungeonService.HotspotArrivalDistance)
+                            {
+                                remainingObjectivePath = generatedObjectivePath;
+                            }
+                            else if (cachedObjective == objective && cachedPath.Length >= 2)
+                            {
+                                remainingObjectivePath = SquadDungeonService.GetRemainingCachedPathToObjective(meLocation, objective, cachedPath);
+                            }
+                        }
+
+                        blockingDoor = _dungeon.TryRecordBlockingClosedDoor(
+                            mapId,
+                            meLocation,
+                            step,
+                            objective,
+                            remainingPath,
+                            nowUtcMs,
+                            out detourAvailable,
+                            objectivePathPoints: remainingObjectivePath,
+                            precollectedDoors: candidateDoors);
+                    }
+                    _lastDoorProbeResult = blockingDoor;
+                    _lastDoorProbeDetourAvailable = detourAvailable;
+                }
+            }
+
+            if (blockingDoor.HasValue)
+            {
+                bool escalatedToBlacklist = ShouldEscalateDoorDetourFailure(
+                    objective,
+                    ref _doorDetourFailureObjective,
+                    ref _doorDetourConsecutiveFailures,
+                    ref _lastDoorDetourFailureUtcMs,
+                    nowUtcMs,
+                    ref detourAvailable);
+                if (escalatedToBlacklist)
+                    _dungeon.RecordClosedDoorObjectiveBlacklist(mapId, blockingDoor.Value, objective, step, nowUtcMs);
+
+                ResetDungeonStepFailures(resetDoorDetour: !detourAvailable);
+                _cachedDungeonAdvanceObjective = WoWPoint.Zero;
+                _lastDungeonAdvancePathUtcMs = 0;
+
+                if (!detourAvailable &&
+                    (SquadDungeonService.ShouldClearBlacklistedHotspotPoi(BotPoi.Current.Type, BotPoi.Current.Location, objective) ||
+                     SquadDungeonService.ShouldClearBlacklistedHotspotPoi(BotPoi.Current.Type, BotPoi.Current.Location, step)))
+                {
+                    BotPoi.Clear("Blacklisted unreachable dungeon hotspot");
+                }
+
+                if (ranDoorProbe || escalatedToBlacklist)
+                {
+                    string doorName = string.IsNullOrWhiteSpace(blockingDoor.Value.Name) ? "Door" : blockingDoor.Value.Name;
+                    if (detourAvailable)
+                    {
+                        Logging.Write("[PartyGrind Dungeon] Blocked by closed door {0} (entry {1}) near ({2:F1},{3:F1},{4:F1}); rerouting around obstacle toward ({5:F1},{6:F1},{7:F1}) on map {8}",
+                            doorName,
+                            blockingDoor.Value.Entry,
+                            blockingDoor.Value.Location.X,
+                            blockingDoor.Value.Location.Y,
+                            blockingDoor.Value.Location.Z,
+                            objective.X,
+                            objective.Y,
+                            objective.Z,
+                            mapId);
+                    }
+                    else
+                    {
+                        Logging.Write("[PartyGrind Dungeon] Blocked by closed door {0} (entry {1}) near ({2:F1},{3:F1},{4:F1}); blacklisted advance target ({5:F1},{6:F1},{7:F1}) on map {8} for {9}s",
+                            doorName,
+                            blockingDoor.Value.Entry,
+                            blockingDoor.Value.Location.X,
+                            blockingDoor.Value.Location.Y,
+                            blockingDoor.Value.Location.Z,
+                            objective.X,
+                            objective.Y,
+                            objective.Z,
+                            mapId,
+                            SquadDungeonService.DoorBlockedStepBlacklistCooldownMs / 1000L);
+                    }
+                }
+                return;
+            }
+
+            ResetDoorDetourFailures(resetProbeCache: false);
+
             bool shouldBlacklist = RecordDungeonStepFailure(
                 objective,
                 ref _dungeonStepFailureObjective,
@@ -1210,25 +1379,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                 nowUtcMs);
             if (shouldBlacklist)
             {
-                WoWPoint meLocation = StyxWoW.Me?.Location ?? WoWPoint.Zero;
-                var blockingDoor = default(SquadDungeonService.ClosedDoorObstacleCandidate?);
-                if (meLocation != WoWPoint.Zero && step != WoWPoint.Zero && meLocation.Distance(step) > 0.25f)
-                {
-                    WoWPoint[] remainingPath = Navigator.GeneratePath(meLocation, step);
-                    if (remainingPath.Length == 0 || remainingPath[^1].Distance(step) > 0.25f)
-                        remainingPath = SquadDungeonService.GetRemainingCachedPathToStep(meLocation, step, cachedPath);
-
-                    blockingDoor = _dungeon.TryRecordBlockingClosedDoor(
-                        mapId, meLocation, step, objective, remainingPath, nowUtcMs);
-                }
-
-                if (!blockingDoor.HasValue)
-                {
-                    if (objective != WoWPoint.Zero)
-                        _dungeon.BlacklistDungeonNavigationPoint(mapId, objective, nowUtcMs);
-                    if (step != WoWPoint.Zero && step.Distance(objective) > SquadDungeonService.HotspotArrivalDistance)
-                        _dungeon.BlacklistDungeonNavigationPoint(mapId, step, nowUtcMs);
-                }
+                if (objective != WoWPoint.Zero)
+                    _dungeon.BlacklistDungeonNavigationPoint(mapId, objective, nowUtcMs);
+                if (step != WoWPoint.Zero && step.Distance(objective) > SquadDungeonService.HotspotArrivalDistance)
+                    _dungeon.BlacklistDungeonNavigationPoint(mapId, step, nowUtcMs);
 
                 if (SquadDungeonService.ShouldClearBlacklistedHotspotPoi(BotPoi.Current.Type, BotPoi.Current.Location, objective) ||
                     SquadDungeonService.ShouldClearBlacklistedHotspotPoi(BotPoi.Current.Type, BotPoi.Current.Location, step))
@@ -1236,25 +1390,46 @@ namespace CopilotBuddy.Bots.PartyGrind
                     BotPoi.Clear("Blacklisted unreachable dungeon hotspot");
                 }
 
-                if (blockingDoor.HasValue)
+                if (meLocation != WoWPoint.Zero && StyxWoW.IsInWorld)
+                    LogNearbyDoorsForFailedStep(meLocation);
+
+                Logging.WriteDebug("[PartyGrind Dungeon] Blacklisted unreachable advance target ({0:F1},{1:F1},{2:F1}) on map {3} for {4}s",
+                    objective.X, objective.Y, objective.Z, mapId, SquadDungeonService.DungeonStepBlacklistCooldownMs / 1000L);
+            }
+        }
+
+        private static void LogNearbyDoorsForFailedStep(WoWPoint meLocation)
+        {
+            try
+            {
+                foreach (var go in ObjectManager.GetObjectsOfType<WoWGameObject>())
                 {
-                    Logging.Write("[PartyGrind Dungeon] Blocked by closed door {0} (entry {1}) near ({2:F1},{3:F1},{4:F1}); blacklisted advance target ({5:F1},{6:F1},{7:F1}) on map {8} for {9}s",
-                        string.IsNullOrWhiteSpace(blockingDoor.Value.Name) ? "Door" : blockingDoor.Value.Name,
-                        blockingDoor.Value.Entry,
-                        blockingDoor.Value.Location.X,
-                        blockingDoor.Value.Location.Y,
-                        blockingDoor.Value.Location.Z,
-                        objective.X,
-                        objective.Y,
-                        objective.Z,
-                        mapId,
-                        SquadDungeonService.DoorBlockedStepBlacklistCooldownMs / 1000L);
+                    if (go == null || !go.IsValid || go.SubType != WoWGameObjectType.Door)
+                        continue;
+                    if (meLocation.Distance2D(go.Location) > SquadDungeonService.DoorPlayerMaxDistance ||
+                        MathF.Abs(meLocation.Z - go.Location.Z) > SquadDungeonService.DoorCorridorHeightTolerance)
+                        continue;
+
+                    bool canUse = false;
+                    bool canUseNow = false;
+                    try { canUse = go.CanUse(); } catch { }
+                    try { canUseNow = go.CanUseNow(); } catch { }
+                    Logging.WriteDebug(
+                        "[PartyGrind Dungeon] Nearby door on failed step: entry={0} name={1} dist={2:F2} dist2D={3:F2} dz={4:F2} state={5} flags={6} inRange={7} canUse={8} canUseNow={9}",
+                        go.Entry,
+                        go.Name ?? string.Empty,
+                        meLocation.Distance(go.Location),
+                        meLocation.Distance2D(go.Location),
+                        MathF.Abs(meLocation.Z - go.Location.Z),
+                        go.State,
+                        go.Flags,
+                        go.WithinInteractRange,
+                        canUse,
+                        canUseNow);
                 }
-                else
-                {
-                    Logging.WriteDebug("[PartyGrind Dungeon] Blacklisted unreachable advance target ({0:F1},{1:F1},{2:F1}) on map {3} for {4}s",
-                        objective.X, objective.Y, objective.Z, mapId, SquadDungeonService.DungeonStepBlacklistCooldownMs / 1000L);
-                }
+            }
+            catch
+            {
             }
         }
 

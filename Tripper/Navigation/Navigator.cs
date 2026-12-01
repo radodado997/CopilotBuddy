@@ -307,7 +307,7 @@ namespace Tripper.Navigation
             filter.AreaCosts[AreaType.DefendersPortal] = 3.16f;
             filter.AreaCosts[AreaType.HordePortal] = 1.66f;
             filter.AreaCosts[AreaType.AlliancePortal] = 1.66f;
-            filter.AreaCosts[AreaType.Blocked] = 100.0f;
+            filter.AreaCosts[AreaType.Blocked] = 10000.0f;
             filter.AreaCosts[AreaType.InteractUnit] = 1.66f;
             filter.AreaCosts[AreaType.InteractObject] = 1.66f;
             filter.AreaCosts[AreaType.Blackspot] = 60.0f;
@@ -449,26 +449,11 @@ namespace Tripper.Navigation
         {
             try
             {
-                // HB 6.2.3 default area costs.
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Ground, 1.66f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Road, 1.0f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Water, 3.33f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Lava, 55.0f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Fall, 1.7f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Gate, 1.66f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Elevator, 3.16f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Portal, 1.66f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.DefendersPortal, 3.16f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.HordePortal, 1.66f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.AlliancePortal, 1.66f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Blocked, 100.0f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.InteractUnit, 1.66f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.InteractObject, 1.66f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Blackspot, 60.0f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.KnownBuilding, 1.66f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Horde, 1.66f);
-                NativeMethods.SetAreaCost(0u, (int)AreaType.Alliance, 1.66f);
-                
+                foreach (KeyValuePair<AreaType, float> kvp in GetNewDefaultQueryFilter().AreaCosts)
+                {
+                    NativeMethods.SetAreaCost(0u, (int)kvp.Key, kvp.Value);
+                }
+
                 Log("Default area costs set (Road=1.0, Ground=1.66)");
             }
             catch (Exception ex)
