@@ -54,6 +54,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Forms
                 ChkKillOptionalBosses.IsChecked = s.KillOptionalBosses;
                 ChkAllowPartialLfg.IsChecked = s.AllowPartialSquadLfg;
                 TxtMaxInstancesPerHour.Text = s.MaxInstancesPerHour.ToString(CultureInfo.InvariantCulture);
+                TxtCompletionLootGrace.Text = s.DungeonCompletionLootGraceSeconds.ToString(CultureInfo.InvariantCulture);
+                TxtCompletionLootMax.Text = s.DungeonCompletionLootMaxSeconds.ToString(CultureInfo.InvariantCulture);
 
                 TxtTeamId.Text = s.TeamId;
                 TxtIpcPort.Text = s.IpcPort.ToString(CultureInfo.InvariantCulture);
@@ -148,6 +150,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Forms
             s.KillOptionalBosses = ChkKillOptionalBosses.IsChecked == true;
             s.AllowPartialSquadLfg = ChkAllowPartialLfg.IsChecked == true;
             s.MaxInstancesPerHour = ParseInt(TxtMaxInstancesPerHour.Text, s.MaxInstancesPerHour, 1, 20);
+            s.DungeonCompletionLootGraceSeconds = ParseInt(TxtCompletionLootGrace.Text, s.DungeonCompletionLootGraceSeconds, 0, 30);
+            s.DungeonCompletionLootMaxSeconds = ParseInt(TxtCompletionLootMax.Text, s.DungeonCompletionLootMaxSeconds, 0, 120);
 
             s.TeamId = string.IsNullOrWhiteSpace(TxtTeamId.Text) ? "Squad1" : TxtTeamId.Text.Trim();
             s.IpcPort = ParseInt(TxtIpcPort.Text, s.IpcPort, 1024, 65535);

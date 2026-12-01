@@ -1321,6 +1321,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
             }
 
+            if (leader?.AwaitingCompletionLoot == true)
+            {
+                if (me.IsMoving)
+                    WoWMovement.MoveStop();
+                return false;
+            }
+
             SquadDungeonEntryMode entryMode = leader?.DungeonEntryMode ?? settings.DungeonEntryMode;
             if (entryMode != SquadDungeonEntryMode.WalkInPortalFarm)
             {

@@ -688,6 +688,28 @@ if (Activator.CreateInstance(type) is not Dungeon instance)
             return null;
         }
 
+        public static bool HasObjectHandlerForEntry(uint objectEntry)
+        {
+            var dungeon = _currentDungeon;
+            if (dungeon == null)
+                return false;
+
+            return _objectHandlers.TryGetValue(dungeon.DungeonId, out var handlers) &&
+                   handlers.ContainsKey((int)objectEntry);
+        }
+
+        public static IReadOnlyList<uint> GetObjectHandlerEntries()
+        {
+            var dungeon = _currentDungeon;
+            if (dungeon == null || !_objectHandlers.TryGetValue(dungeon.DungeonId, out var handlers) || handlers.Count == 0)
+                return Array.Empty<uint>();
+
+            var entries = new List<uint>(handlers.Count);
+            foreach (var entry in handlers.Keys)
+                entries.Add((uint)entry);
+            return entries;
+        }
+
         public static void Clear()
         {
             _currentDungeon?.Detach();
