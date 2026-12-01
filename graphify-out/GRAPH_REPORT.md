@@ -1,17 +1,17 @@
-# Graph Report - CopilotBuddy  (2026-11-28)
+# Graph Report - CopilotBuddy  (2026-12-01)
 
 ## Corpus Check
-- 1031 files · ~566,678 words
+- 1035 files · ~580,238 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 40 file(s) not represented in the graph (top: .resx 15, .dll 9, .bin 4)
+- Unclassified: 41 file(s) not represented in the graph (top: .resx 15, .dll 9, .xml 4)
 
 ## Summary
-- 20159 nodes · 45507 edges · 509 communities (472 shown, 37 thin omitted)
-- Extraction: 91% EXTRACTED · 9% INFERRED · 0% AMBIGUOUS · INFERRED: 4035 edges (avg confidence: 0.85)
+- 20358 nodes · 45761 edges · 512 communities (480 shown, 32 thin omitted)
+- Extraction: 91% EXTRACTED · 9% INFERRED · 0% AMBIGUOUS · INFERRED: 3935 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `58e2b051`
+- Built from commit: `48f5c8ac`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -26,19 +26,19 @@
 - WoWObject Collection Filters
 - ClientDb Patchable Tables
 - system_collections_generic
-- Mount
+- Flightor.MoveTo
 - system
 - WoWInternals Core Extensions
 - IntPtr
 - WoW EmoteState Constants
-- WoWPoint.Distance
+- Fact
 - WoW Spell Effect Types
 - WoW SkillLine Definitions
 - DeathKnight Class Routines
 - WoWUnit Role and Casting
-- ScriptHelpers
+- WoWUnit
 - WoWGameObject
-- DungeonBuddy.cs
+- Bots.DungeonBuddy.Enums
 - BotRoutines Shared Helpers
 - Navigator
 - Fact
@@ -63,7 +63,7 @@
 - Navigator
 - WoWPlayerFields Offset Constants
 - UI Commands and Config
-- BotPoi
+- FlightPaths
 - Vector3
 - ForcedBehaviorExecutor.CreateForcedBehavior
 - Spell.Cast
@@ -77,7 +77,7 @@
 - ForcedQuestPickUp
 - Inventory Stat Enums
 - WoWObject.GetDescriptorField
-- WoWContainer
+- BagType
 - Vector3
 - SquadProvisioningService
 - Profile Root and AreaManager
@@ -93,20 +93,20 @@
 - WoWGameObject
 - BGBuddy Localized Resources
 - SquadRole IPC Definitions
-- ScriptHelpers.ControlledMoveTo
+- ScriptHelpers
 - SquadIpcServer
 - Druid Settings Configuration
-- NavigationProviderChangedEventArgs
+- Navigator
 - Quest Condition Globals
 - SpellManager Casting API
 - GlobalOffsets Client Pointers
-- ReloginManager.StartInternal
+- ReloginStep
 - Navigation Mesh Tile Identifiers
 - RoutineSettingsWindow
 - MemberSession
 - DungeonBuddy
 - DungeonBuddy Config UI
-- MetroWindow
+- RoutedEventArgs
 - GameStats and Overlay Toasts
 - WoWAura
 - Helpers
@@ -144,10 +144,10 @@
 - Wo WMovement Info
 - CompileBatch
 - Singular Settings
-- SquadTownRunRequestTests
+- WoWClass
 - TextBox
 - UnitNPCFlags
-- ProfileManager
+- MerchantFrame
 - Command Line
 - UnitThreatInfo
 - Wo WSpec
@@ -185,13 +185,13 @@
 - Wo WGame Object Type
 - Wo WTotem Info
 - QuestObjective
-- EventArgs
+- Player
 - Mailbox
 - Alterac Valley Landmark Type
 - SquadPartySyncService
 - Bot Message
 - PartyGrindBot.cs
-- WoWMovement.Move
+- KeyboardMover
 - Spell Attributes
 - Spell Attributes Ex2
 - Spell Attributes Ex3
@@ -201,26 +201,26 @@
 - Spell Attributes Ex7
 - Spell Attributes Ex8
 - Spell Attributes Ex
-- AutoEquipper
+- MeshNavigator
 - LuaTable
 - GossipFrame
 - Lfg Dungeons
 - Logging.Write
 - Enum Type Converter
 - QuestLog
-- IDisposable
+- Patch
 - WoWSpellMechanic
-- GameObjectInfo
+- QuestObjective
 - WoWItemQuality
 - Keyboard Manager
 - BlackspotManager
 - StyxWoW
-- Extensions
 - Area
+- WoWPlayer
 - PolygonArea
-- Styx.Helpers
+- system_text
 - InventorySlot
-- RoutedEventArgs
+- MetroWindow
 - Death Knight Settings
 - Npc Flags
 - Boss
@@ -232,16 +232,15 @@
 - CoroutineYieldController
 - convert Module
 - InventoryType
-- WindowsHookType
+- NativeMethods
 - Wo WTotem
 - Party Grind Config Window.xaml
 - Wo WPlayer Combat Rating
 - Wo WPaper Doll
-- CustomForcedBehavior.LogMessage
 - TaxiNodeInfo
 - BotBase
-- WoWAuraCollection
-- DynamicBlackspot
+- MetroWindow
+- Dictionary
 - GameState
 - Loot Frame
 - Isle Of Conquest Landmark
@@ -249,15 +248,15 @@
 - ReloginManager.MonitorLoop
 - Pe Header Parser
 - Profile
-- LogLevel
+- SquadPhase
 - Tree Hooks
 - CollectFrom
 - Weight Set Ex
 - CapabilityFlags
-- Unit
+- SunkenTemple
 - Wo WMovement
 - Wo WInventory Slot
-- WoWDynamicObject
+- GameWorld
 - GuildBankFrame
 - ToastOverlayWindow
 - Wo WCamera
@@ -270,7 +269,7 @@
 - WindowShowStyle
 - Shapeshift Form
 - ZulFarrak
-- NodeSelectionItem
+- Settings.Save
 - ReputationFlags
 - Coroutine Task
 - Loot Predictor
@@ -284,64 +283,66 @@
 - Wo WMovement Info
 - Wo WItem Weapon Class
 - extract gathernodes
-- ForcedBehaviorExecutor.CreateQuestObjective
+- PlayerQuest
 - Lru Cache
-- Edge
-- Landmarks.Refresh
+- IEquatable
+- WoWLandMark
 - MathEx
 - Range Module
-- GameObjectFlags
+- DefaultStuckHandler
 - Group
 - Wo WItem
 - BgBotProfile
 - BGBuddy Settings
-- Styx.Logic
+- TreeSharp
 - Action
 - CheckBox
 - GlueKind
 - Styx Settings
-- LandmarkControlType
+- Dungeon
 - QuestArea
 - Strand Of The Ancients
 - HBPlugin
 - Wo WEquip Slot
 - Area Table
 - ProfileHelper.ParseLocation
-- GlueScreen
+- Blackspot
 - SourceCompiler
-- LuaEvents.AttachEvent
-- WoWClient
+- LuaEvents
+- NavigationAction
 - Process Selector Window
-- Dictionary
+- WeightSet
 - Landmark Control Type
 - QuestInfoTagType
-- PolyNav
+- SpellManager.CanCast
 - Error
-- Status
+- Rotacje klas na poziom 60 — Protection Paladin / Feral Druid / Frost Mage / Destruction Warlock / Holy Priest
 - Performance Timer
 - Lfg Invalid Error
 - Window Message
-- WoWVehicle
+- ExternalReadCache
 - UnitFlags2
 - Wo WItem Trade Goods
 - Wo WObject Type
+- NavigationProvider
 - Rogue Settings
 - Shaman Settings
 - Map Difficulty
-- Color
+- WoWChatMessage
 - CapabilityManager
 - Stabled Pet
 - Warrior Settings
 - Set Window Pos Flags
-- PulseFlags
+- AvoidanceManager
 - WoWCache
 - convert batch
-- PoiType
+- BotPoi
+- LootTargeting
 - Spell Db
 - EncounterHandlerAttribute
 - SquadOverlayComponent
 - CorpseFlags
-- RoutineManager.SetCapabilityState
+- EventArgs
 - Cache Db
 - Wo WChair
 - Wo WItem Bag Family
@@ -350,25 +351,25 @@
 - Dispelling Module
 - LfgState
 - SquadIpcClient.RunConnectedSessionAsync
-- WoWLandMark
+- WoWSkill
 - Eye Of The Storm
-- ExecutorRand.WaitForInjection
+- WoWItemSpell
 - Wo WCreature Type
 - Battleground
 - ConditionHelper
 - WoWItemArmorClass
 - LuaTable
 - Vector2.Vector2
-- QuestDescriptorData
-- Resx
+- UISettings
+- SettingsWindow
 - Arathi Basin Landmark Type
 - CallBehaviorMode
 - JbnMap
 - ObjectHandlerAttribute
 - MapLoadedEventArgs
 - LfgDungeonExpansion
-- QuestLogEntry
-- AuctionFrame
+- WoWItemEnchantment
+- TrainerFrame
 - GossipEntryType
 - UseItemNode
 - Attribute
@@ -376,36 +377,37 @@
 - Wo WInteract Type
 - MountHelper
 - CoroutineStatus
-- WoWMathHelper.IsBehind
+- MoveDirection
 - Wo WItem Recipe Class
 - fill factions
-- system_runtime_compilerservices
-- HashSet
+- Styx.Logic.Pathing
+- BossList
 - Copilot Buddy
 - Sota Landmarks
 - Wo WGame Object Fields
 - Input Mouse Button
-- NodeTracker
+- QuestGiverStatus
 - TextToastComponent
 - CodeNode
 - DecoratorNeedToRelease
 - Wo WGlyph Info
 - Wo WItem Glyph Class
 - Wo WQuest Type
-- Totems Module
+- GameObjectInfo
+- IDisposable
 - Indexed List
 - ProfileException
 - BehaviorType
 - Item Stats
 - Raid Target Marker
-- RelayCommand
+- WoWBagSlot
 - Wo WItem Container Class
 - Wo WItem Gem Class
 - Wo WObject Type Flag
 - InvalidExecutorException
 - Lua
 - Behavior Flags
-- QuestObjectiveType
+- LuaType
 - Battleground Join Error
 - PartyDispellType
 - Mirror Timer Type
@@ -419,55 +421,55 @@
 - WoWItemRandomSuffix
 - PartyRole
 - Party Grind Quick Start
-- CorpseType
-- WoWGameObject.GetDataSlot
-- ForcedCodeBehavior
-- CollectFromCollection
+- WoWGuid
+- WoWSpellSchool
+- Cache
+- AuraFlags
 - Party Grind Review 2026
 - WoWDb
 - Generic Module
 - IntPtr
 - Connection
 - TargetingHelper.GetCountWithin
-- Avoid
+- AvoidObject
 - WoWDispelType
 - convert wrobot to hb
-- WoWSpell.FromId
+- LuaTValue
 - Destroyed Gate Flags
 - Exception
 - CustomForcedBehavior
 - OverlayWindowBase
-- InvalidObjectPointerException
+- LevelUpEventArgs
 - Sheath Type
-- FlightPathReason
+- LuaTString
 - Wo WGroup Info
 - Wo WItem Misc Class
 - Wo WUnit Classification Type
 - AGENTS Module
-- CombatLogEventArgs
+- ObjectManager.GetObjectsOfType
 - Pet Manager
 - IBehaviors
-- BlackspotQueryFlags
+- QuestFlags
 - Copilot Buddy.Party Grind.Tests
 - Bot Events
 - Difficulty Color
-- CorpseFlags
-- AuctionPostTime
+- InfoBlock
+- CreatureSpawnQueries
 - Logic Type
 - PathPostProcessing
 - Path Generation Fail Step
 - Point Location Type
-- SpellCooldownInfo
+- Avoid.IsPointInAvoid
 - Unit Pv PState Flags
 - WoWObject
 - Lua.DoString
-- Wo WTotem Type
+- PolyKey
 - Wo WItem Projectile Class
 - CONTRIBUTING Module
 - TraceLineHitFlags
 - LoginSubmitResult
-- RECT
-- TrainerServiceFilter
+- SotAGateType
+- Logging.WriteDebug
 - Resource Manager
 - Relogin Module
 - Per Frame Cached Value
@@ -479,7 +481,7 @@
 - Wo WSocket Color
 - Binary Extensions
 - CharacterNameState
-- Rest
+- CustomForcedBehavior.GetNumberedAttributesAsIntegerArray
 - BGBuddy Module
 - Framework Version Detection
 - icons8 бендер из футурамы
@@ -491,10 +493,10 @@
 - WoWPlayer.GetCombatRating
 - AuctionType
 - DebugStringDelegate
-- MoveResult
+- Class118
 - GuildBankTab
-- PathType
-- WoWArenaTeamInfo.cs
+- CreatureCacheTypeFlags
+- LuaState
 - DropDatabase
 - QuestCompleteRequirement
 - Pv PState
@@ -503,13 +505,17 @@
 - PostTime
 - QuestInLogRequirement
 - Wo WInebriation Level
+- WoWUnit.GetThreatInfoFor
 - Wo WState Flag
 - LandmarkType
 - Data Bin Importer
 - TaxiNodeType
 - icons8 бендер из футурамы
 - icons8 бендер из футурамы
-- WoWGender
+- StatusTextChangedEventArgs
+- ReloginTrigger
+- Iconflags
+- TrainerManager.cs
 - RaFHelper
 - Targeting
 - CachedValue
@@ -518,27 +524,27 @@
 
 ## God Nodes (most connected - your core abstractions)
 1. `GameError` - 736 edges
-2. `WoWUnit` - 601 edges
-3. `Composite` - 506 edges
-4. `WoWPoint` - 400 edges
-5. `Globalization` - 396 edges
+2. `WoWUnit` - 586 edges
+3. `Composite` - 430 edges
+4. `Globalization` - 396 edges
+5. `WoWPoint` - 392 edges
 6. `WoWSpellFocus` - 378 edges
 7. `FactionId` - 325 edges
-8. `PrioritySelector` - 325 edges
-9. `WoWApplyAuraType` - 301 edges
-10. `Styx.Helpers` - 278 edges
+8. `WoWApplyAuraType` - 301 edges
+9. `Styx.Helpers` - 273 edges
+10. `PrioritySelector` - 261 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `Metoda` --references--> `PrioritySelector`  [INFERRED]
+  Level60-Rotation-Review.md → TreeSharp/PrioritySelector.cs
+- `Implemented (Phase 1 of the plan — PartyGrind)` --references--> `SquadCoordinatorService`  [INFERRED]
+  Dungeon-Completion-Loot-Notes-2026-11-30.md → Bots/PartyGrind/Logic/SquadCoordinatorService.cs
+- `Not done yet` --references--> `WoWUnit`  [INFERRED]
+  Dungeon-Completion-Loot-Notes-2026-11-30.md → Styx/WoWInternals/WoWObjects/WoWUnit.cs
+- `Wymaga ręcznej weryfikacji w grze` --references--> `PriestSettings`  [INFERRED]
+  Level60-Rotation-Review.md → BotRoutines/Settings/PriestSettings.cs
 - `Location` --calls--> `WoWPoint`  [INFERRED]
   Bots/DungeonBuddy/Profiles/Handlers/Blackspot.cs → Styx/Logic/Pathing/WoWPoint.cs
-- `Location` --calls--> `WoWPoint`  [INFERRED]
-  Bots/DungeonBuddy/Profiles/Handlers/Boss.cs → Styx/Logic/Pathing/WoWPoint.cs
-- `Location` --calls--> `WoWPoint`  [INFERRED]
-  Bots/DungeonBuddy/Profiles/Handlers/PullBlackspot.cs → Styx/Logic/Pathing/WoWPoint.cs
-- `DiscoBot` --semantically_similar_to--> `PartyGrind QuickStart Guide (3-5 Clients)`  [INFERRED] [semantically similar]
-  README.md → Tools/PartyGrind-QuickStart/README.md
-- `ReloginSettings and Windows Credential Manager Vault` --semantically_similar_to--> `PartyGrindSecrets.json, SquadSettings XML, and Start-PartyGrind.bat`  [INFERRED] [semantically similar]
-  Styx/Logic/Relogin/README.md → Tools/PartyGrind-QuickStart/README.md
 
 ## Import Cycles
 - None detected.
@@ -548,7 +554,7 @@
 - **Stockade Wipe Root-Cause Stabilization Fixes** — partygrind_review_2026_11_25_dungeon_advance_corridor_gate, partygrind_review_2026_11_25_adaptive_pull_opener, partygrind_review_2026_11_25_heal_bridge_mana_guard, partygrind_review_2026_11_25_paladin_blessing_assignment [EXTRACTED 1.00]
 - **Runtime-Compiled Extension Surface and Build Blind Spot** — readme_combat_routines, readme_plugins_system, contributing_runtime_caller_compatibility, partygrind_review_2026_11_25_runtime_singular_squadrole_breakage [INFERRED 0.85]
 
-## Communities (509 total, 37 thin omitted)
+## Communities (512 total, 32 thin omitted)
 
 ### Community 0 - "WoW GameError Codes"
 Cohesion: 0.00
@@ -567,8 +573,8 @@ Cohesion: 0.01
 Nodes (325): FactionId, ActorEvil, ActorGood, Alliance, AllianceGeneric, Ambient, Arakkoa, ArcaneAnnihilatorDNR (+317 more)
 
 ### Community 4 - "WoWPoint"
-Cohesion: 0.02
-Nodes (67): BiggestFight, BiggestFriendlyPack, BgMeshNavigator, Entrance, WoWMathHelper, Flightor, AntiStuck, FlySpeedMultiplier (+59 more)
+Cohesion: 0.04
+Nodes (13): CorpseRetriever, WoWMathHelper, INavigationProvider, PathPrecision, StuckHandler, IPlayerMover, KeyboardMover, WoWPoint (+5 more)
 
 ### Community 5 - "WoW ApplyAura Types"
 Cohesion: 0.01
@@ -576,7 +582,7 @@ Nodes (296): WoWApplyAuraType, AbilityPeriodicCrit, AddCasterHitTrigger, AddCrea
 
 ### Community 7 - "WoWObject Collection Filters"
 Cohesion: 0.01
-Nodes (238): EnemyUnits, EnemyUnits, EnemyUnitsPvP, ILootableObject, CanLoot, WoWUnit, ActiveAuras, Aggro (+230 more)
+Nodes (260): ILootableObject, CanLoot, WoWUnit, ActiveAuras, Aggro, Agility, AgilityBonus, AgilityNegativeModifier (+252 more)
 
 ### Community 8 - "ClientDb Patchable Tables"
 Cohesion: 0.01
@@ -584,31 +590,31 @@ Nodes (238): ClientDb, Achievement, Achievement_Category, Achievement_Criteria, 
 
 ### Community 9 - "system_collections_generic"
 Cohesion: 0.03
-Nodes (18): Bots.DungeonBuddy.Forms, Styx.Logic.Pathing.FlightorAnnotation, Styx.Logic.Profiles.Quest, Bots.Quest.Actions, Styx.Logic.Pathing, Bots.Quest.QuestOrder, Bots.Quest, Styx.Logic.AreaManagement (+10 more)
+Nodes (8): Styx.Logic.Pathing.FlightorAnnotation, Styx.Logic.Profiles.Quest, Bots.Gatherbuddy, Styx.Helpers, Bots.DungeonBuddy.Profiles, Styx.Loaders, Styx.Logic.AreaManagement, Styx.Logic.Profiles
 
-### Community 10 - "Mount"
-Cohesion: 0.07
-Nodes (14): LocationRetriever, CanMountDelegate, LocationRetriever, Mount, AreMountTimersReady, CanMountDelegate, IsOutdoors, Me (+6 more)
+### Community 10 - "Flightor.MoveTo"
+Cohesion: 0.05
+Nodes (15): LocationRetriever, ActionPull, Me, CanMountDelegate, LocationRetriever, Mount, AreMountTimersReady, CanMountDelegate (+7 more)
 
 ### Community 11 - "system"
-Cohesion: 0.02
-Nodes (28): Styx.Logic.Pathing.OnDemandDownloading, Styx.Offsets, Bots.Gatherbuddy, Styx.CommonBot.Routines, GreenMagic.Internals, Styx, Bots.BGBuddy, GreenMagic.Native (+20 more)
+Cohesion: 0.01
+Nodes (45): Styx.Plugins.PluginClass, Styx.Logic.Pathing.OnDemandDownloading, Styx.Offsets, Styx.Logic.AreaManagement.Triangulation, GreenMagic.Internals, Styx, Styx.Plugins, Bots.BGBuddy (+37 more)
 
 ### Community 12 - "WoWInternals Core Extensions"
 Cohesion: 0.02
-Nodes (28): Styx.Logic.Pathing.Interop, Styx.Logic.Common, Styx.Logic.Inventory.Frames.AuctionHouse, Styx.WoWInternals, Styx.Logic.Inventory.Frames.Trainer, Styx.Logic.Inventory.Frames, GreenMagic, Styx.Logic.Inventory (+20 more)
+Nodes (33): Styx.Logic.Pathing.Interop, Styx.Logic.Common, Styx.Logic.Inventory.Frames.AuctionHouse, Styx.WoWInternals, GreenMagic, Styx.WoWInternals.DBC, Styx.Patchables, Styx.Logic.Inventory.Frames.Trade (+25 more)
 
 ### Community 13 - "IntPtr"
-Cohesion: 0.03
-Nodes (21): FormatMessageFlags, FORMAT_MESSAGE_ALLOCATE_BUFFER, FORMAT_MESSAGE_ARGUMENT_ARRAY, FORMAT_MESSAGE_FROM_HMODULE, FORMAT_MESSAGE_FROM_STRING, FORMAT_MESSAGE_FROM_SYSTEM, FORMAT_MESSAGE_IGNORE_INSERTS, GetWindowRelationship (+13 more)
+Cohesion: 0.05
+Nodes (6): ReloginCredentialStore, Credential, NativeMethods, NavLogCallbackDelegate, NavStats, TileLoadedCallbackDelegate
 
 ### Community 14 - "WoW EmoteState Constants"
 Cohesion: 0.01
 Nodes (181): EmoteState, ONE_SHOT_STUN, ONESHOT_APPLAUD, ONESHOT_ATTACK1H, ONESHOT_ATTACK2HLOOSE, ONESHOT_ATTACK2HTIGHT, ONESHOT_ATTACKBOW, ONESHOT_ATTACKOFF (+173 more)
 
-### Community 15 - "WoWPoint.Distance"
-Cohesion: 0.04
-Nodes (31): SquadPartyBuffService, WoWClass, DeathKnight, Druid, Hunter, Mage, None, Paladin (+23 more)
+### Community 15 - "Fact"
+Cohesion: 0.03
+Nodes (18): SquadFormationService, SquadTravelProgress, LastReachedSequence, LeaderGuid, MapId, RouteGeneration, SquadBreadcrumb, MapId (+10 more)
 
 ### Community 16 - "WoW Spell Effect Types"
 Cohesion: 0.01
@@ -619,28 +625,28 @@ Cohesion: 0.01
 Nodes (149): SkillLine, Affliction, Alchemy, Arcane, Arms, Assassination, Axes, Balance (+141 more)
 
 ### Community 18 - "DeathKnight Class Routines"
-Cohesion: 0.07
-Nodes (23): Singular.Managers, Singular.ClassSpecific.Warlock, TreeSharp, Styx.Combat.CombatRoutine, Singular.ClassSpecific.Paladin, Singular.ClassSpecific, CommonBehaviors.Actions, Singular.Helpers (+15 more)
+Cohesion: 0.06
+Nodes (25): FeralForm, Bear, Cat, None, Singular.Managers, Singular.ClassSpecific.Warlock, Styx.Combat.CombatRoutine, Singular.ClassSpecific.Paladin (+17 more)
 
 ### Community 19 - "WoWUnit Role and Casting"
 Cohesion: 0.02
-Nodes (84): Description, MerchantNumItems, NumBuybackItems, Questing, LocalPlayer, AllSkills, AuthRepeatingSpellId, AutoRepeatingSpellId (+76 more)
+Nodes (89): Spell, Questing, LocalPlayer, AllSkills, AuthRepeatingSpellId, AutoRepeatingSpellId, BloodRuneCount, CachedCurrentTarget (+81 more)
 
-### Community 20 - "ScriptHelpers"
-Cohesion: 0.05
-Nodes (14): ScriptHelpers, CurrentBoss, EnemyDispellType, Enrage, Magic, EventInProcess, MovementBlockType, DisableMovement (+6 more)
+### Community 20 - "WoWUnit"
+Cohesion: 0.06
+Nodes (7): Common, EnemyUnits, WantedDruidForm, MageTable, SoulWell, Gahzrilla, SergeantBly
 
 ### Community 21 - "WoWGameObject"
-Cohesion: 0.04
-Nodes (36): MageTable, Ritual, SoulWell, WoWGameObject, AnimationProgress, ArtKit, CanFish, CanHarvest (+28 more)
+Cohesion: 0.02
+Nodes (62): Common, CarriedMageFoodCount, Gotfood, Gotwater, HaveManaGem, MageTable, ShouldSummonTable, NodeTracker (+54 more)
 
-### Community 22 - "DungeonBuddy.cs"
-Cohesion: 0.07
-Nodes (9): DungeonMode, Farm, LookingForGroup, Bots.DungeonBuddy.Helpers, Bots.DungeonBuddy.Actions, Styx.WoWInternals.DBC, Bots.DungeonBuddy.Enums, Bots.DungeonBuddy.Profiles (+1 more)
+### Community 22 - "Bots.DungeonBuddy.Enums"
+Cohesion: 0.29
+Nodes (4): DungeonMode, Farm, LookingForGroup, Bots.DungeonBuddy.Enums
 
 ### Community 23 - "BotRoutines Shared Helpers"
-Cohesion: 0.03
-Nodes (34): Common, WantedDruidForm, Resto, Common, Holy, Discipline, Holy, Restoration (+26 more)
+Cohesion: 0.04
+Nodes (26): Resto, Holy, Discipline, Restoration, ChainHealPlayers, Common, DynamicRangeRetriever, Movement (+18 more)
 
 ### Community 24 - "Navigator"
 Cohesion: 0.04
@@ -648,11 +654,11 @@ Nodes (50): AbilityFlags, All, Alliance, Horde, Jump, KnownBuilding, None, OnlyW
 
 ### Community 25 - "Fact"
 Cohesion: 0.03
-Nodes (66): SquadCoordinatorService, IsHardBacktracking, IsPausedManually, IsWaitingForFollower, IsWaitingForFollowerDebounced, ManualPauseReason, MaxFollowerDistance, MemberHistoryRecord (+58 more)
+Nodes (68): SquadCoordinatorService, IsHardBacktracking, IsPausedManually, IsWaitingForFollower, IsWaitingForFollowerDebounced, ManualPauseReason, MaxFollowerDistance, MemberHistoryRecord (+60 more)
 
 ### Community 26 - "SpellManager.HasSpell"
-Cohesion: 0.07
-Nodes (13): DruidBossExts, Feral, Finisherhealth, Has2PieceTier13Bonus, Has4PieceTier11Bonus, Has4PieceTier13Bonus, IsrakeTfed, Settings (+5 more)
+Cohesion: 0.05
+Nodes (20): DruidBossExts, Feral, CurrentEnergy, EnergyRegen, Finisherhealth, Has2PieceTier13Bonus, Has4PieceTier11Bonus, Has4PieceTier13Bonus (+12 more)
 
 ### Community 27 - "CommonBehaviorsResources"
 Cohesion: 0.40
@@ -664,27 +670,27 @@ Nodes (114): CharSettings.DrinkAmount, CharSettings.DrinkName, CharSettings.Find
 
 ### Community 29 - "PartyGrind Squad Formation"
 Cohesion: 0.02
-Nodes (89): SquadLeaderState, AcceptLfgProposalOrder, ActiveDungeonId, ActiveDungeonMapId, ActiveDungeonName, ActiveHotspotX, ActiveHotspotY, ActiveHotspotZ (+81 more)
+Nodes (91): SquadPartyBuffService, SquadLeaderState, AcceptLfgProposalOrder, ActiveDungeonId, ActiveDungeonMapId, ActiveDungeonName, ActiveHotspotX, ActiveHotspotY (+83 more)
 
 ### Community 30 - "SquadSettings"
-Cohesion: 0.02
-Nodes (110): IsDungeonModeActive, SquadBotMode, Dungeon, OpenWorldGrind, SquadDungeonEntryMode, LfgRandomHeroic, LfgRandomNormal, LfgSpecificByBracket (+102 more)
+Cohesion: 0.03
+Nodes (62): SquadSettings, AllowPartialSquadLfg, AutoAcceptCoordinatorInvite, AutoInviteMembers, AutoLoadCoordinatorProfile, BotMode, CoordinatorName, DisconnectGraceSeconds (+54 more)
 
 ### Community 31 - "Battleground"
 Cohesion: 0.02
 Nodes (79): PreventDoubleCharge, PreventDoubleIntercept, PreventDoubleInterrupt, Battleground, ActualHotspot, ClosestConflicted, ClosestInBattle, ClosestToDefend (+71 more)
 
 ### Community 32 - "List"
-Cohesion: 0.05
-Nodes (24): HealerManager, HealList, Instance, NeedHealTargeting, TankManager, Instance, NeedToTaunt, HealTargeting (+16 more)
+Cohesion: 0.06
+Nodes (15): ResurrectablePlayers, HealerManager, HealList, Instance, NeedHealTargeting, TankManager, Instance, NeedToTaunt (+7 more)
 
 ### Community 33 - "Logger.Write"
 Cohesion: 0.03
-Nodes (45): Common, CarriedMageFoodCount, Gotfood, Gotwater, HaveManaGem, MageTable, ShouldSummonTable, Common (+37 more)
+Nodes (42): Item, HasWand, MountManager, PetManager, CurrentPetType, HavePet, WantedPet, TalentManager (+34 more)
 
 ### Community 34 - "SquadDungeonService"
-Cohesion: 0.04
-Nodes (21): WorldObstacleManager, BossManager, BossEncounters, Bosses, CurrentBoss, IsFinalBossDead, KilledBossIds, KillOptionalBossesEnabled (+13 more)
+Cohesion: 0.03
+Nodes (23): BossManager, BossEncounters, Bosses, CurrentBoss, IsFinalBossDead, KilledBossIds, KillOptionalBossesEnabled, DungeonBracketEntry (+15 more)
 
 ### Community 35 - "WoWUnitFields Offset Constants"
 Cohesion: 0.02
@@ -695,12 +701,12 @@ Cohesion: 0.02
 Nodes (98): UnitFields, AttackPower, AttackPowerMods, AttackPowerMultiplier, AuraState, BaseAttackTime, BaseHealth, BaseMana (+90 more)
 
 ### Community 37 - "PartyGrindBot"
-Cohesion: 0.02
-Nodes (49): Healer, Tank, PartyGrindBot, BacklineCornerAction, MoveTowardTankForLos, None, YieldToCombatRoutine, Name (+41 more)
+Cohesion: 0.04
+Nodes (17): PartyGrindBot, BacklineCornerAction, MoveTowardTankForLos, None, YieldToCombatRoutine, Name, PulseFlags, RequiresProfile (+9 more)
 
 ### Community 38 - "WoWUnit Power and Energy"
-Cohesion: 0.03
-Nodes (68): CurrentEnergy, EnergyRegen, TradeFrame, HasEmptyPlayerOffer, IsVisible, PartnerName, PlayerAccepted, PlayerOfferSignature (+60 more)
+Cohesion: 0.04
+Nodes (63): SpellFailedNoMountsAllowed, SpellFailedNotHere, TradeFrame, HasEmptyPlayerOffer, IsVisible, PartnerName, PlayerAccepted, PlayerOfferSignature (+55 more)
 
 ### Community 39 - "WoW ItemInfo Metadata"
 Cohesion: 0.02
@@ -711,12 +717,12 @@ Cohesion: 0.03
 Nodes (36): AbandonQuestNode, QuestId, CheckpointNode, Level, ClearGrindAreaNode, ClearMailboxNode, ClearVendorNode, DisableRepairNode (+28 more)
 
 ### Community 41 - "Logging"
-Cohesion: 0.09
-Nodes (7): Logging, ApplicationPath, FileLogging, LogFileLevel, LogFilePath, LoggingLevel, StartTime
+Cohesion: 0.06
+Nodes (19): Logging, ApplicationPath, FileLogging, LogFileLevel, LogFilePath, LoggingLevel, LogMessage, Color (+11 more)
 
 ### Community 42 - "RunStatus"
 Cohesion: 0.02
-Nodes (41): LogMessage, Action, ActionMoveToTarget, ActionPull, Me, ActionMoveToCorpse, DecoratorNeedToMoveToCorpse, DecoratorNeedToTakeCorpse (+33 more)
+Nodes (34): Action, DecoratorNeedToMoveToCorpse, DecoratorNeedToTakeCorpse, DecoratorCanMoveToGrindArea, ActionInteract, SequenceOpenGossip, DecoratorContextIs, DecoratorNeedToMoveToPoint (+26 more)
 
 ### Community 43 - "TreeRoot"
 Cohesion: 0.06
@@ -724,19 +730,19 @@ Nodes (23): HonorbuddyExitCode, Default, InactivityDetector, UserExit, UserLogou
 
 ### Community 44 - "Navigator"
 Cohesion: 0.04
-Nodes (30): IsleOfConquest, AttackToKeep, MapId, Name, ITerrainHeightProvider, NavigatorTerrainHeightProvider, XYZ, Navigator (+22 more)
+Nodes (31): MeshHeightHelper, NavigatorTerrainHeightProvider, XYZ, Navigator, CurrentMapId, EdgeDistance, Extents, GarbageCollectTime (+23 more)
 
 ### Community 45 - "WoWPlayerFields Offset Constants"
 Cohesion: 0.02
 Nodes (83): WoWPlayerFields, PLAYER_AMMO_ID, PLAYER_BLOCK_PERCENTAGE, PLAYER_BYTES, PLAYER_BYTES_2, PLAYER_BYTES_3, PLAYER_CHARACTER_POINTS, PLAYER_CHARACTER_POINTS2 (+75 more)
 
 ### Community 46 - "UI Commands and Config"
-Cohesion: 0.04
-Nodes (10): CopilotBuddy.Bots.PartyGrind.Forms, Styx.Localization, CopilotBuddy.Buddy.Overlay.Notifications, CopilotBuddy.Buddy.Overlay.Controls, CopilotBuddy.Buddy.Overlay, CopilotBuddy.UI, CopilotBuddy.Buddy.Overlay.Internal, Styx.CommonBot (+2 more)
-
-### Community 47 - "BotPoi"
 Cohesion: 0.03
-Nodes (36): FlightPaths, CanTakeFlightPaths, IsAtEnd, IsAtStart, NearestFlightMerchant, NeedFlightPath, Reason, TakingPathFrom (+28 more)
+Nodes (10): Bots.DungeonBuddy.Forms, Styx.Localization, CopilotBuddy.Buddy.Overlay.Notifications, CopilotBuddy.Buddy.Overlay.Controls, CopilotBuddy.Buddy.Overlay, CopilotBuddy.UI, CopilotBuddy.Buddy.Overlay.Internal, Styx.CommonBot (+2 more)
+
+### Community 47 - "FlightPaths"
+Cohesion: 0.07
+Nodes (22): FlightPathReason, Learn, None, Update, Use, FlightPaths, CanTakeFlightPaths, IsAtEnd (+14 more)
 
 ### Community 49 - "Vector3"
 Cohesion: 0.08
@@ -747,39 +753,39 @@ Cohesion: 0.04
 Nodes (39): ForcedBehaviorExecutor, Order, ForcedBehavior, Branch, IsDone, NavType, ForcedIf, IfNode (+31 more)
 
 ### Community 51 - "Spell.Cast"
-Cohesion: 0.09
-Nodes (26): Blood, Frost, Lowbie, Unholy, Balance, BestAoeTarget, BoomkinDpsSpell, StarfallRange (+18 more)
+Cohesion: 0.11
+Nodes (19): Lowbie, Lowbie, BeastMaster, Marksman, DoubleSteadyCast, Survival, Arcane, Fire (+11 more)
 
 ### Community 52 - "WoWItem and AuctionHouse"
 Cohesion: 0.03
-Nodes (72): Consumable, WoWItem, BuyPrice, CanExpire, CanProspect, ContainerGuid, Cooldown, CreatePlayedTime (+64 more)
+Nodes (60): Consumable, AuctionPostTime, Long, Medium, Short, WoWItem, BuyPrice, CanExpire (+52 more)
 
 ### Community 53 - "ExecutorRand"
-Cohesion: 0.06
-Nodes (18): ExecutorRand, DataPointer, FrameCount, InHook, InjectCodePointer, IsExecutingContinuously, IsInitialized, IsOpen (+10 more)
+Cohesion: 0.05
+Nodes (19): ExecutorRand, DataPointer, FrameCount, InHook, InjectCodePointer, IsExecutingContinuously, IsInitialized, IsOpen (+11 more)
 
 ### Community 54 - "SpellManagerEx Linq Extensions"
 Cohesion: 0.05
 Nodes (3): LinqExtensions, SpellManagerEx, Spells
 
 ### Community 55 - "MainWindow"
-Cohesion: 0.04
-Nodes (32): Rect, btnBotConfig, btnCancelReloginResume, btnClassConfig, btnDevTools, btnLoadProfile, btnPlugins, btnSettings (+24 more)
+Cohesion: 0.05
+Nodes (29): btnBotConfig, btnCancelReloginResume, btnClassConfig, btnDevTools, btnLoadProfile, btnPlugins, btnSettings, btnStart (+21 more)
 
 ### Community 56 - "Spell.WaitForCast"
-Cohesion: 0.10
-Nodes (12): Arms, RagePercent, Common, Extensions, Clusters, Throttle, Limit, TimeFrame (+4 more)
+Cohesion: 0.09
+Nodes (14): Balance, BestAoeTarget, BoomkinDpsSpell, StarfallRange, Common, Extensions, Clusters, Throttle (+6 more)
 
 ### Community 57 - "SquadMemberState IPC Messages"
 Cohesion: 0.03
-Nodes (74): SquadMemberState, ActiveSubProfileMaxLevel, ActiveSubProfileMinLevel, AggroAttackerGuid, CanFly, CanMount, CanProvideHealthstone, CanProvideMageDrink (+66 more)
+Nodes (76): SquadMemberState, ActiveSubProfileMaxLevel, ActiveSubProfileMinLevel, AggroAttackerGuid, CanFly, CanMount, CanProvideHealthstone, CanProvideMageDrink (+68 more)
 
 ### Community 58 - "WoWObject.ReadDescriptor"
-Cohesion: 0.02
-Nodes (127): WoWPlayer, ArcaneBonusNegative, ArcaneBonusPercent, ArcaneBonusPositive, ArcaneCritPercent, ArenaCurrency, BankBagSlotCount, BattlefieldArenaFaction (+119 more)
+Cohesion: 0.03
+Nodes (66): ArcaneBonusNegative, ArcaneBonusPercent, ArcaneBonusPositive, ArcaneCritPercent, BankBagSlotCount, BattlefieldArenaFaction, CharacterPoints, CharacterPoints2 (+58 more)
 
 ### Community 59 - "ForcedQuestPickUp"
-Cohesion: 0.09
+Cohesion: 0.10
 Nodes (18): PickUpNode, GiverId, GiverLocation, GiverName, GiverType, QuestId, QuestName, QuestObjectType (+10 more)
 
 ### Community 60 - "Inventory Stat Enums"
@@ -787,16 +793,16 @@ Cohesion: 0.03
 Nodes (69): Stat, Agility, ArcaneResistance, Armor, ArmorPenetrationRating, AttackPower, AttackPowerInForms, BlockRating (+61 more)
 
 ### Community 61 - "WoWObject.GetDescriptorField"
-Cohesion: 0.07
-Nodes (34): WoWCorpse, Bytes1, Bytes2, DisplayId, DynamicFlags, Face, Flags, Gender (+26 more)
+Cohesion: 0.03
+Nodes (65): WoWGender, Female, Male, Unknown, CorpseFlags, Bones, HideCloak, HideHelm (+57 more)
 
-### Community 62 - "WoWContainer"
-Cohesion: 0.04
-Nodes (43): BagHelper, EmptyHerbSlots, EmptyMineSlots, BagType, Ammo, Enchanting, Engineering, Gem (+35 more)
+### Community 62 - "BagType"
+Cohesion: 0.17
+Nodes (11): BagType, Ammo, Enchanting, Engineering, Gem, Herb, Inscription, Leatherworking (+3 more)
 
 ### Community 63 - "Vector3"
 Cohesion: 0.08
-Nodes (7): Location, Location, Vector3, Magnitude, MagnitudeSqr, One, Zero
+Nodes (5): Vector3, Magnitude, MagnitudeSqr, One, Zero
 
 ### Community 64 - "SquadProvisioningService"
 Cohesion: 0.05
@@ -804,7 +810,7 @@ Nodes (21): ConsumableNeedEvaluation, WantsDrink, WantsFood, WantsHealthstone, D
 
 ### Community 65 - "Profile Root and AreaManager"
 Cohesion: 0.04
-Nodes (49): Profile, AvoidMobs, Blackspots, CodeComposition, ContinentId, Factions, FilePath, ForceMail (+41 more)
+Nodes (46): Profile, AvoidMobs, Blackspots, CodeComposition, ContinentId, Factions, FilePath, ForceMail (+38 more)
 
 ### Community 66 - "Character StatTypes Enums"
 Cohesion: 0.03
@@ -812,18 +818,18 @@ Nodes (68): StatTypes, Agility, ArcaneResistance, Armor, ArmorPenetrationRating,
 
 ### Community 67 - "WoWSpell Range and Lookup"
 Cohesion: 0.04
-Nodes (45): SpellCollection, SpellEntry, SpellRangeId, WoWSpell, AttributesEx, BaseCooldown, BaseDuration, BaseLevel (+37 more)
+Nodes (47): SpellCollection, this[], SpellEntry, SpellRangeId, WoWSpell, AttributesEx, BaseCooldown, BaseDuration (+39 more)
 
 ### Community 68 - "LineCircleTangentPoints"
-Cohesion: 0.15
-Nodes (9): Class108, Class109, Class246, Class247, Class248, Class249, Class250, LineCircleTangentPoints (+1 more)
+Cohesion: 0.10
+Nodes (20): Avoid, AvoidInfo, IsBlocking, LeashPoint, LeashRadius, LeashRadiusSqr, Location, Radius (+12 more)
 
 ### Community 69 - "OrderNodeCollection"
 Cohesion: 0.05
-Nodes (31): QuestState, CurrentGrindArea, CurrentMailboxes, CurrentVendors, Order, Else, Body, Element (+23 more)
+Nodes (28): ForcedCodeBehavior, IsDone, Else, Body, Element, ElseIf, Body, Condition (+20 more)
 
 ### Community 70 - "Helpers.ComputeAvoidForTarget"
-Cohesion: 0.11
+Cohesion: 0.09
 Nodes (14): AvoidPathNotFoundException, AvoidPathResult, AvoidSide, Left, Right, AvoidTarget, Avoid, Point (+6 more)
 
 ### Community 71 - "XElement"
@@ -836,15 +842,15 @@ Nodes (59): CGWorldFrame__GetActiveCamera Enum (Camera_Pointer 0x00B7436C, Offse
 
 ### Community 73 - "Vector2"
 Cohesion: 0.09
-Nodes (4): Areas, Vector2, One, Zero
+Nodes (3): Vector2, One, Zero
 
 ### Community 74 - "WoWUnit PowerInfo Modifiers"
-Cohesion: 0.04
-Nodes (52): PowerInfo, CostModifier, CostMultiplier, Current, Max, Percent, RegenFlat, RegenInterrupted (+44 more)
+Cohesion: 0.07
+Nodes (27): PowerInfo, CostModifier, CostMultiplier, Current, Max, Percent, RegenFlat, RegenInterrupted (+19 more)
 
 ### Community 75 - "WoWGameObject"
-Cohesion: 0.12
-Nodes (5): Uldaman, DungeonId, Entrance, HallOfCraftersDoor, TrollCage
+Cohesion: 0.14
+Nodes (5): Ritual, Uldaman, DungeonId, Entrance, HallOfCraftersDoor
 
 ### Community 76 - "BGBuddy Localized Resources"
 Cohesion: 0.03
@@ -852,27 +858,27 @@ Nodes (62): BGBuddyResources, AcceptingJoin, AlteracValley, ArathiBasin, Assault
 
 ### Community 77 - "SquadRole IPC Definitions"
 Cohesion: 0.03
-Nodes (50): SquadFormationService, SquadTravelProgress, LastReachedSequence, LeaderGuid, MapId, RouteGeneration, SquadMemberSummary, CanFly (+42 more)
+Nodes (59): Common, Healer, Tank, SquadMemberSummary, CanFly, CanMount, CanProvideHealthstone, CanProvideMageDrink (+51 more)
 
-### Community 78 - "ScriptHelpers.ControlledMoveTo"
-Cohesion: 0.10
-Nodes (8): btnToggleMovement, MovementBlock, Condition, IsUserInitiated, Type, NoMover, NoUnstuck, ClickToMoveMover
+### Community 78 - "ScriptHelpers"
+Cohesion: 0.04
+Nodes (20): ScriptHelpers, CurrentBoss, EnemyDispellType, Enrage, Magic, EventInProcess, LastContinuousDungeonEventUtcMs, MovementBlock (+12 more)
 
 ### Community 79 - "SquadIpcServer"
-Cohesion: 0.12
+Cohesion: 0.11
 Nodes (25): SquadIpcClient, AssignedSlotIndex, DisconnectTimeoutMs, HasFreshLeaderState, IsConnected, KeepAliveIntervalMs, LastLeaderStateUtcMs, LastReceivedUtcMs (+17 more)
 
 ### Community 80 - "Druid Settings Configuration"
 Cohesion: 0.03
 Nodes (60): DruidSettings, BalanceBarkskinHealth, Barkskin, BearRaidAoe, BearRaidBerserk, BearRaidBerserkFun, BearRaidCooldown, BearRaidUseFeralCharge (+52 more)
 
-### Community 81 - "NavigationProviderChangedEventArgs"
-Cohesion: 0.36
-Nodes (6): NavigationProviderChangedEventArgs, NewProvider, OldProvider, HeightProvider, NavigationProvider, PlayerMover
+### Community 81 - "Navigator"
+Cohesion: 0.06
+Nodes (23): PathDistanceFunction, VectorDistanceFunction, NavigationProviderChangedEventArgs, NewProvider, OldProvider, Navigator, CurrentPath, CurrentPathGeneration (+15 more)
 
 ### Community 82 - "Quest Condition Globals"
 Cohesion: 0.05
-Nodes (25): ConditionGlobals, HerbalismSkill, Me, MiningSkill, OnTransport, SkinningSkill, ProfileHelperFunctionsBase, HerbalismSkill (+17 more)
+Nodes (13): ConditionGlobals, HerbalismSkill, Me, MiningSkill, OnTransport, SkinningSkill, ProfileHelperFunctionsBase, HerbalismSkill (+5 more)
 
 ### Community 83 - "SpellManager Casting API"
 Cohesion: 0.05
@@ -882,89 +888,89 @@ Nodes (17): SpellManager, CastBarVisible, GlobalCooldown, GlobalCooldownLeft, Ha
 Cohesion: 0.03
 Nodes (61): GlobalOffsets, CGDoor_C__CanOpenNow, CGGameUI__Target, CGInputControl__ToggleControlBit, CGInputControl__UpdatePlayer, CGItem_C__BuildItemName, CGItem_C__CreateItemLink, CGItem_C__CreateItemLink2 (+53 more)
 
-### Community 85 - "ReloginManager.StartInternal"
-Cohesion: 0.09
-Nodes (17): Config, MonitorRun, ReloginStep, Idle, LoggingIn, SelectingCharacter, StartingClient, WaitingForCharacterSelect (+9 more)
+### Community 85 - "ReloginStep"
+Cohesion: 0.22
+Nodes (9): ReloginStep, Idle, LoggingIn, SelectingCharacter, StartingClient, WaitingForCharacterSelect, WaitingForInWorld, WaitingForLoginScreen (+1 more)
 
 ### Community 86 - "Navigation Mesh Tile Identifiers"
-Cohesion: 0.05
-Nodes (20): GarrisonMeshManager, IsLoaded, Mesh, MeshQuery, MeshMapCalculator, Default, DetourTileSize, SubTilesPerAdt (+12 more)
+Cohesion: 0.06
+Nodes (18): GarrisonMeshManager, IsLoaded, Mesh, MeshQuery, IMeshManager, Mesh, MeshQuery, MeshMapCalculator (+10 more)
 
 ### Community 87 - "RoutineSettingsWindow"
 Cohesion: 0.06
-Nodes (23): ConfigurationWindow, FieldDisplayNameAttribute, Arrow, Border, btnCancel, btnSave, ContentSite, Popup (+15 more)
+Nodes (24): ConfigurationWindow, FieldDisplayNameAttribute, Arrow, Border, btnCancel, btnSave, ContentSite, Popup (+16 more)
 
 ### Community 88 - "MemberSession"
-Cohesion: 0.11
-Nodes (7): MemberSession, OutboundFrame, SquadLeaderStateDelivery, IsDelivered, WhenDelivered, SquadPeerAuthentication, MemberName
+Cohesion: 0.15
+Nodes (5): MemberSession, OutboundFrame, SquadLeaderStateDelivery, IsDelivered, WhenDelivered
 
 ### Community 89 - "DungeonBuddy"
-Cohesion: 0.03
-Nodes (28): DungeonBuddy, CarriedMageFoodCount, ConfigurationWindow, HasHearthStone, ISeeAGhost, IsPrimaryType, Name, PartyMemberInfos (+20 more)
+Cohesion: 0.05
+Nodes (18): DungeonBuddy, CarriedMageFoodCount, ConfigurationWindow, HasHearthStone, ISeeAGhost, IsPrimaryType, Name, PartyMemberInfos (+10 more)
 
 ### Community 90 - "DungeonBuddy Config UI"
 Cohesion: 0.06
-Nodes (34): btnSelectAll, btnUnselectAll, button1, cbShowAll, dbgButton2, dungeonSelectionButtons, label1, lblWarningText (+26 more)
+Nodes (36): btnSelectAll, btnToggleMovement, btnUnselectAll, button1, cbShowAll, dbgButton2, debugBtn3, dungeonSelectionButtons (+28 more)
 
-### Community 91 - "MetroWindow"
-Cohesion: 0.03
-Nodes (68): Distance, Entry, FactionId, Guid, Location, LockType, SpellFocus, StackCount (+60 more)
+### Community 91 - "RoutedEventArgs"
+Cohesion: 0.05
+Nodes (22): ConfigurationWindow, GatherBuddySettingsWindow, ViewModel, QuestObjective, IsEmpty, btnCopyAllQuestOverrides, btnCopyAllQuests, btnCopyCTXmlInfo (+14 more)
 
 ### Community 92 - "GameStats and Overlay Toasts"
 Cohesion: 0.06
 Nodes (24): GameStats, BGsCompleted, BGsLost, BGsLostPerHour, BGsPerHour, BGsWon, BGsWonPerHour, Deaths (+16 more)
 
 ### Community 93 - "WoWAura"
-Cohesion: 0.03
-Nodes (40): Party, PartyBuff, Fortitude, KingsOrMark, None, Resistance, StrengthAgility, PVP (+32 more)
+Cohesion: 0.05
+Nodes (23): WoWAura, ApplyAuraType, AuraInfo, Cancellable, CreatorGuid, Duration, EndTime, Flags (+15 more)
 
 ### Community 94 - "Helpers"
-Cohesion: 0.08
+Cohesion: 0.09
 Nodes (17): AvoidTracelineResult, Avoid, Enter, Exit, Hits, ClusterHit, Cluster, HitAngle (+9 more)
 
 ### Community 95 - "Buddy Coroutines Engine"
 Cohesion: 0.09
-Nodes (14): Coroutine, Current, FaultingException, IsDisposed, IsFinished, Result, Status, Ticks (+6 more)
+Nodes (12): Coroutine, Current, FaultingException, IsDisposed, IsFinished, Result, Status, Ticks (+4 more)
 
 ### Community 96 - "PlayerQuest and Questing"
-Cohesion: 0.04
-Nodes (50): Quest, CollectIntermediateItemCounts, CollectIntermediateItemIds, CollectItemCounts, CollectItemIds, CompletionText, Description, Flags (+42 more)
+Cohesion: 0.03
+Nodes (57): Quest, CollectIntermediateItemCounts, CollectIntermediateItemIds, CollectItemCounts, CollectItemIds, CompletionText, Description, Flags (+49 more)
 
 ### Community 97 - "WoWCursorType Constants"
 Cohesion: 0.04
 Nodes (54): WoWCursorType, AttackCursor, AttackErrorCursor, BuyCursor, BuyErrorCursor, CastCursor, CastErrorCursor, GatherCursor (+46 more)
 
 ### Community 98 - "Logging.WriteException"
-Cohesion: 0.04
-Nodes (33): BagStructure, WoWBag, FirstSlotIndex, FreeSlots, Guid, IsInventory, ItemGuids, Items (+25 more)
+Cohesion: 0.03
+Nodes (52): BagHelper, EmptyHerbSlots, EmptyMineSlots, BagStructure, WoWBag, FirstSlotIndex, FreeSlots, Guid (+44 more)
 
 ### Community 99 - "CombatRoutine Base API"
 Cohesion: 0.05
 Nodes (31): CombatRoutine, ButtonText, Class, CombatBehavior, CombatBuffBehavior, HealBehavior, MoveToTargetBehavior, Name (+23 more)
 
 ### Community 100 - "Dictionary"
-Cohesion: 0.08
-Nodes (16): CompositeBuilder, DungeonManager, CurrentDungeon, CurrentDungeonBehavior, CurrentEncounterHandlersBehavior, CurrentObjectHandlersBehavior, IsObjectHandlerCompositeSuppressed, IsObjectHandlerSuppressed (+8 more)
+Cohesion: 0.06
+Nodes (15): CompositeBuilder, DungeonManager, CurrentDungeon, CurrentDungeonBehavior, CurrentEncounterHandlersBehavior, CurrentObjectHandlersBehavior, IsObjectHandlerCompositeSuppressed, IsObjectHandlerSuppressed (+7 more)
 
 ### Community 101 - "ReloginManager"
-Cohesion: 0.15
-Nodes (7): ReloginManager, AttachedProcessId, CurrentGeneration, CurrentStep, IsSequenceActive, PinnedProcessId, StrictProcessBinding
+Cohesion: 0.12
+Nodes (9): ReloginManager, AttachedProcessId, Config, CurrentGeneration, CurrentStep, IsSequenceActive, MonitorRun, PinnedProcessId (+1 more)
 
 ### Community 102 - "CreatureFamily"
 Cohesion: 0.09
 Nodes (21): CreatureFamily, CreatureFamilyRecord, Diet, Id, IsValid, MaxScale, MaxScaleLevel, MinScale (+13 more)
 
 ### Community 104 - "NpcResult"
-Cohesion: 0.09
-Nodes (15): NpcQueries, NpcResult, Entry, Faction, Location, MapId, Name, NpcFlags (+7 more)
+Cohesion: 0.08
+Nodes (18): NpcQueries, NpcResult, Entry, Faction, IsHostile, Location, MapId, Name (+10 more)
 
 ### Community 105 - "Dungeon Avoidance Registration"
-Cohesion: 0.06
-Nodes (21): IsValid, AvoidanceManager, AvoidancePriority, High, Low, Medium, AvoidInfo, Condition (+13 more)
+Cohesion: 0.07
+Nodes (16): IsValid, AvoidanceManager, AvoidancePriority, High, Low, Medium, AvoidInfo, Condition (+8 more)
 
 ### Community 106 - "ReloginSettings Credential Vault"
-Cohesion: 0.07
-Nodes (23): ReloginCredentialStore, Credential, ReloginSettings, AccountName, CharacterName, Enabled, HangGraceSeconds, InWorldTimeoutSeconds (+15 more)
+Cohesion: 0.09
+Nodes (21): ReloginSettings, AccountName, CharacterName, Enabled, HangGraceSeconds, InWorldTimeoutSeconds, IsCredentialUnavailable, LoginRejectSeconds (+13 more)
 
 ### Community 107 - "CharacterSettings Persistence"
 Cohesion: 0.08
@@ -975,16 +981,16 @@ Cohesion: 0.04
 Nodes (50): WoWItemFields, ITEM_END, ITEM_FIELD_CONTAINED, ITEM_FIELD_CREATE_PLAYED_TIME, ITEM_FIELD_CREATOR, ITEM_FIELD_DURABILITY, ITEM_FIELD_DURATION, ITEM_FIELD_ENCHANTMENT_10_1 (+42 more)
 
 ### Community 109 - "ObjectiveNode"
-Cohesion: 0.14
-Nodes (13): ObjectiveNode, ObjectiveCount, ObjectiveId, ObjectiveIndex, ObjectiveName, ObjectiveType, QuestId, ObjectiveType (+5 more)
+Cohesion: 0.08
+Nodes (17): ProfileUnknownElementException, ObjectiveNode, ObjectiveCount, ObjectiveId, ObjectiveIndex, ObjectiveName, ObjectiveType, QuestId (+9 more)
 
 ### Community 110 - "Window"
 Cohesion: 0.03
 Nodes (82): BlacklistTimerValue, BottingHours, DisplayName, FaceNodes, FindVendorsAutomatically, GatherChests, GatherHerbs, GatherMinerals (+74 more)
 
 ### Community 111 - "WoWGuidType Constants"
-Cohesion: 0.03
-Nodes (54): WoWGuid, Entry, IsValid, RealmId, Type, WoWGuidType, AIGroup, AILock (+46 more)
+Cohesion: 0.04
+Nodes (49): WoWGuidType, AIGroup, AILock, AILockTicket, AIResource, AreaTrigger, BattlePet, BNetAccount (+41 more)
 
 ### Community 112 - "Flightor.BuildPath"
 Cohesion: 0.25
@@ -1004,11 +1010,11 @@ Nodes (34): WoWChat, ChatAddonEventArgs, Message, Prefix, Sender, Type, ChatAuth
 
 ### Community 116 - "PartyGrind Config Window"
 Cohesion: 0.08
-Nodes (46): LblCmbBotMode, LblCmbClientCount, LblCmbDungeonEntryMode, LblCmbDungeonLootMode, LblCmbLevelAdvanceMode, LblCmbLootMethod, LblCmbMountPolicy, LblCmbRole (+38 more)
+Nodes (48): LblCmbBotMode, LblCmbClientCount, LblCmbDungeonEntryMode, LblCmbDungeonLootMode, LblCmbLevelAdvanceMode, LblCmbLootMethod, LblCmbMountPolicy, LblCmbRole (+40 more)
 
 ### Community 117 - "PathFindResult"
 Cohesion: 0.05
-Nodes (40): MeshMovePath, Index, IsExitingGarrison, Path, IMeshManager, Mesh, MeshQuery, PathProgressEventArgs (+32 more)
+Nodes (37): MeshMovePath, Index, IsExitingGarrison, Path, PathProgressEventArgs, Result, PathFindProgressEventArgs, Cancel (+29 more)
 
 ### Community 118 - "WoWMovementInfo Structs"
 Cohesion: 0.07
@@ -1020,7 +1026,7 @@ Nodes (18): TimeCachedValue, Value, ObjectListUpdateFinishedDelegate, ObjectMana
 
 ### Community 120 - "Battlegrounds Module"
 Cohesion: 0.06
-Nodes (34): BattlefieldWinner, Alliance, GreenTeam, Horde, None, NotFinished, YellowTeam, Battlegrounds (+26 more)
+Nodes (35): BattlefieldWinner, Alliance, GreenTeam, Horde, None, NotFinished, YellowTeam, Battlegrounds (+27 more)
 
 ### Community 121 - "Item Stats"
 Cohesion: 0.04
@@ -1035,12 +1041,12 @@ Cohesion: 0.06
 Nodes (30): AuctionHouse, AuctionListType, Bidder, List, Owner, Frame, FullNumListAuctions, IsOpen (+22 more)
 
 ### Community 124 - "Dual Hash Set"
-Cohesion: 0.07
-Nodes (7): DualHashSet, Count, HashSet1, HashSet2, ValuePair, ForceMailManager, ProtectedItemsManager
+Cohesion: 0.06
+Nodes (9): DualHashSet, Count, HashSet1, HashSet2, ValuePair, InventoryManager, HaveItemsToMail, ForceMailManager (+1 more)
 
 ### Community 125 - "GatherbuddyBot"
-Cohesion: 0.07
-Nodes (14): GatherbuddyBot, ArrivalThresholdSqr, IsPrimaryType, Name, PulseFlags, RequiresProfile, Root, RunningTime (+6 more)
+Cohesion: 0.10
+Nodes (8): GatherbuddyBot, ArrivalThresholdSqr, IsPrimaryType, Name, PulseFlags, RequiresProfile, Root, RunningTime
 
 ### Community 126 - "Wo WMovement Info"
 Cohesion: 0.04
@@ -1048,30 +1054,30 @@ Nodes (45): MovementFlag, Ascending, Backward, CanFly, Descending, Falling, Fall
 
 ### Community 127 - "CompileBatch"
 Cohesion: 0.05
-Nodes (30): CompileExpressionAttribute, CompileBatch, BatchEntry, Code, Context, LineCount, StartLine, CodeEntry (+22 more)
+Nodes (30): CompileStringAttribute, CompileBatch, BatchEntry, Code, Context, LineCount, StartLine, CodeEntry (+22 more)
 
 ### Community 128 - "Singular Settings"
 Cohesion: 0.04
 Nodes (47): HunterSettings, FeedPet, MendPetPercent, PetSlot, UseDisengage, ViperManaPercent, ViperResumeManaPercent, MageSettings (+39 more)
 
-### Community 129 - "SquadTownRunRequestTests"
-Cohesion: 0.27
-Nodes (7): SquadTownRunRequest, CharacterName, Guid, Reason, RequestedUtcMs, Role, SquadTownRunRequestTests
+### Community 129 - "WoWClass"
+Cohesion: 0.11
+Nodes (22): WoWClass, DeathKnight, Druid, Hunter, Mage, None, Paladin, Priest (+14 more)
 
 ### Community 130 - "TextBox"
 Cohesion: 0.05
-Nodes (37): TxtCoordinatorName, TxtDisconnectGrace, TxtDpsDelay, TxtDungeonIds, TxtExpectedRoster, TxtGeneratedScript, TxtHardBacktrack, TxtHealerAssistMana (+29 more)
+Nodes (39): TxtCompletionLootGrace, TxtCompletionLootMax, TxtCoordinatorName, TxtDisconnectGrace, TxtDpsDelay, TxtDungeonIds, TxtExpectedRoster, TxtGeneratedScript (+31 more)
 
 ### Community 131 - "UnitNPCFlags"
 Cohesion: 0.04
 Nodes (52): SquadTownRunService, BlockedReason, SquadVendorAttemptDecision, Exhausted, Try, Wait, SquadVendorAttempts, Count (+44 more)
 
-### Community 132 - "ProfileManager"
-Cohesion: 0.22
-Nodes (3): Logger, ProfileManager, CurrentProfile
+### Community 132 - "MerchantFrame"
+Cohesion: 0.04
+Nodes (35): BuyItemsEventArgs, BuyItemsIds, BuyItemsEventHandler, MerchantFrame, Merchant, MerchantItems, MerchantNumItems, NumBuybackItems (+27 more)
 
 ### Community 133 - "Command Line"
-Cohesion: 0.10
+Cohesion: 0.09
 Nodes (19): Arguments, Count, this[], CommandLine, Arguments, AutoAttachProcessId, AutoLoadProfile, AutoSelectCustomClass (+11 more)
 
 ### Community 134 - "UnitThreatInfo"
@@ -1091,8 +1097,8 @@ Cohesion: 0.07
 Nodes (26): VendorManager, Vendor, Element, Entry, Entry2, Location, Name, TrainClass (+18 more)
 
 ### Community 138 - "Settings Module"
-Cohesion: 0.04
-Nodes (32): BGBotSettings, BG1, BG2, IncludeMountedPlayers, IsHealer, CombatAssistSettings, RafFollowDistance, PVPSettings (+24 more)
+Cohesion: 0.07
+Nodes (20): BGBotSettings, BG1, BG2, IncludeMountedPlayers, IsHealer, CombatAssistSettings, RafFollowDistance, PVPSettings (+12 more)
 
 ### Community 139 - "Common Module"
 Cohesion: 0.05
@@ -1100,7 +1106,7 @@ Nodes (40): PaladinAura, Auto, Concentration, Crusader, Devotion, Resistance, Re
 
 ### Community 140 - "Gather Buddy Settings"
 Cohesion: 0.05
-Nodes (37): GatherbuddySettings, BlacklistedEntries, BlacklistedEntriesRaw, BlacklistTimer, BottingHours, FaceNodes, FindVendorsAutomatically, GatherChests (+29 more)
+Nodes (40): GatherbuddySettings, BlacklistedEntries, BlacklistedEntriesRaw, BlacklistTimer, BottingHours, FaceNodes, FindVendorsAutomatically, GatherChests (+32 more)
 
 ### Community 141 - "IConstraintChecker"
 Cohesion: 0.12
@@ -1119,8 +1125,8 @@ Cohesion: 0.07
 Nodes (29): WoWCorpseFields, CORPSE_END, CORPSE_FIELD_BYTES_1, CORPSE_FIELD_BYTES_2, CORPSE_FIELD_DISPLAY_ID, CORPSE_FIELD_DYNAMIC_FLAGS, CORPSE_FIELD_FLAGS, CORPSE_FIELD_GUILD (+21 more)
 
 ### Community 145 - "Chat Type"
-Cohesion: 0.04
-Nodes (51): ChatType, Addon, Afk, Battleground, BattlegroundLeader, BgEventAlliance, BgEventHorde, BgEventNeutral (+43 more)
+Cohesion: 0.05
+Nodes (41): ChatType, Addon, Afk, Battleground, BattlegroundLeader, BgEventAlliance, BgEventHorde, BgEventNeutral (+33 more)
 
 ### Community 146 - "Move Flags"
 Cohesion: 0.05
@@ -1132,27 +1138,27 @@ Nodes (7): ActionRunCoroutine, HookCoroutineTask, HookExecutor, HookDescription,
 
 ### Community 148 - "WoWMovement"
 Cohesion: 0.05
-Nodes (29): WoWMovement, ActiveInputControl, ActiveMover, ActiveMoverGuid, ClickToMoveInfo, ClickToMoveInfoStruct, IsClickMoving, IsUsing (+21 more)
+Nodes (27): WoWMovement, ActiveInputControl, ActiveMover, ActiveMoverGuid, ClickToMoveInfo, ClickToMoveInfoStruct, IsClickMoving, IsUsing (+19 more)
 
 ### Community 149 - "Wo WContainer Fields"
 Cohesion: 0.05
 Nodes (40): WoWContainerFields, CONTAINER_ALIGN_PAD, CONTAINER_END, CONTAINER_FIELD_NUM_SLOTS, CONTAINER_FIELD_SLOT_1, CONTAINER_FIELD_SLOT_10, CONTAINER_FIELD_SLOT_11, CONTAINER_FIELD_SLOT_12 (+32 more)
 
 ### Community 150 - "Auction House"
-Cohesion: 0.08
-Nodes (20): AuctionFrame, AuctionHouse, CanPerformGetAllSearch, CanPerformSearch, Frame, FullNumBidderAuctions, FullNumListAuctions, NumBidderAuctions (+12 more)
+Cohesion: 0.09
+Nodes (18): AuctionHouse, CanPerformGetAllSearch, CanPerformSearch, FullNumBidderAuctions, FullNumListAuctions, NumBidderAuctions, NumListAuctionPages, NumListAuctions (+10 more)
 
 ### Community 151 - "PolyNav"
-Cohesion: 0.27
-Nodes (4): AStarSolver, GraphNode, VisibilityGraph, All
+Cohesion: 0.18
+Nodes (7): AStarSolver, GraphNode, PolyNav, Holes, Points, VisibilityGraph, All
 
 ### Community 152 - "Gather Buddy Settings Window.xaml"
-Cohesion: 0.10
-Nodes (37): GatherBuddySettingsViewModel, BlacklistTimerValue, BottingHours, FaceNodes, FindVendorsAutomatically, GatherChests, GatherHerbs, GatherMinerals (+29 more)
+Cohesion: 0.08
+Nodes (43): GatherBuddySettingsViewModel, BlacklistTimerValue, BottingHours, FaceNodes, FindVendorsAutomatically, GatherChests, GatherHerbs, GatherMinerals (+35 more)
 
 ### Community 153 - "OverlayControl"
-Cohesion: 0.08
-Nodes (6): OverlayControl, AllowMoving, AllowResizing, X, Y, IWidgetHost
+Cohesion: 0.09
+Nodes (8): RelayCommand, OverlayControl, AllowMoving, AllowResizing, DragMoveCommand, DragResizeCommand, X, Y
 
 ### Community 154 - "Unit Flags"
 Cohesion: 0.05
@@ -1171,32 +1177,32 @@ Cohesion: 0.11
 Nodes (19): IWorldInfoProvider, WorldInfoProvider, IWorldObject, ID, Location, Model, Name, Type (+11 more)
 
 ### Community 158 - "Quest Behavior Helper"
-Cohesion: 0.11
-Nodes (6): AssemblyFactory, CompilerErrors, CustomClassLoader, DllLoader, QuestBehaviorHelper, Path
+Cohesion: 0.08
+Nodes (7): AssemblyFactory, CompilerErrors, AssemblyVerifier, CustomClassLoader, DllLoader, QuestBehaviorHelper, Path
 
 ### Community 159 - "Talent Manager"
 Cohesion: 0.06
 Nodes (33): TalentSpec, AfflictionWarlock, Any, ArcaneMage, ArmsWarrior, AssasinationRogue, BalanceDruid, BeastMasteryHunter (+25 more)
 
 ### Community 160 - "Config Window"
-Cohesion: 0.08
-Nodes (26): Arrow, Bd, Border, cbQueue1, cbQueue2, chkLootCorpses, ContentSite, DropDown (+18 more)
+Cohesion: 0.09
+Nodes (25): Arrow, Bd, Border, cbQueue1, cbQueue2, chkLootCorpses, ContentSite, DropDown (+17 more)
 
 ### Community 161 - "BlackspotManager"
 Cohesion: 0.21
 Nodes (7): BlackspotManager, Blackspots, PlayerFaction, WoWFactionGroup, Alliance, Horde, Neutral
 
 ### Community 162 - "SquadHealBridge.RunHealerTick"
-Cohesion: 0.07
-Nodes (10): SquadHealBridge, SquadHealCandidate, Distance, Guid, HealthPercent, InCombat, IsSelf, IsTankLeader (+2 more)
+Cohesion: 0.04
+Nodes (35): SquadHealBridge, SquadHealCandidate, Distance, Guid, HealthPercent, InCombat, IsSelf, IsTankLeader (+27 more)
 
 ### Community 163 - "Wo WPrice"
 Cohesion: 0.08
 Nodes (6): WoWPrice, Copper, Gold, Silver, TotalCoppers, Zero
 
 ### Community 164 - "Hotkey Module"
-Cohesion: 0.08
-Nodes (15): Hotkey, Callback, Id, IsRegistered, Key, ModifierKeys, Name, HotkeysManager (+7 more)
+Cohesion: 0.06
+Nodes (17): Hotkey, Callback, Id, IsRegistered, Key, ModifierKeys, Name, HotkeysManager (+9 more)
 
 ### Community 165 - "Map Module"
 Cohesion: 0.06
@@ -1211,46 +1217,44 @@ Cohesion: 0.06
 Nodes (35): WoWGameObjectType, AreaDamage, AuraGenerator, BarberChair, Binder, Button, Camera, CapturePoint (+27 more)
 
 ### Community 168 - "Wo WTotem Info"
-Cohesion: 0.09
-Nodes (20): Totems, WoWTotemInfo, Active, Duration, Expired, Expires, Guid, IconPath (+12 more)
+Cohesion: 0.07
+Nodes (26): Totems, WoWTotemInfo, Active, Duration, Expired, Expires, Guid, IconPath (+18 more)
 
 ### Community 169 - "QuestObjective"
-Cohesion: 0.03
-Nodes (45): CollectItemObjective, CanComplete, IsCompleted, Objective, GrindObjective, CanComplete, IsCompleted, Objective (+37 more)
+Cohesion: 0.05
+Nodes (24): CollectItemObjective, CanComplete, IsCompleted, Objective, ForcedGrindTo, IsDone, Node, GrindArea (+16 more)
 
-### Community 170 - "EventArgs"
-Cohesion: 0.04
-Nodes (25): ConfigurationForm, FormConfig, ConfigurationForm, FormLevelbotSettings, Player, LevelUpDelegate, LevelUpEventArgs, MapChangedEventArgs (+17 more)
+### Community 170 - "Player"
+Cohesion: 0.10
+Nodes (9): Player, LevelUpDelegate, LevelUpEventArgs, MapChangedEventArgs, MobKilledDelegate, MobKilledEventArgs, MobLootedDelegate, MobLootedEventArgs (+1 more)
 
 ### Community 171 - "Mailbox"
-Cohesion: 0.10
-Nodes (11): Mailbox, Element, Location, UsableWhen, MailboxManager, AllMailboxes, Blacklist, ForcedMailboxes (+3 more)
+Cohesion: 0.07
+Nodes (16): QuestState, CurrentGrindArea, CurrentMailboxes, CurrentVendors, Order, Mailbox, Element, Location (+8 more)
 
 ### Community 172 - "Alterac Valley Landmark Type"
-Cohesion: 0.07
-Nodes (27): AlteracValleyLandmarkType, AllianceTowers, ColdtoothMine, DunBaldar, DunBaldarNorthBunker, DunBaldarSouthBunker, EastFrostwolfTower, FrostwolfGraveyard (+19 more)
+Cohesion: 0.06
+Nodes (30): AlteracValleyLandmark, ControlType, LandmarkType, AlteracValleyLandmarkType, AllianceTowers, ColdtoothMine, DunBaldar, DunBaldarNorthBunker (+22 more)
 
 ### Community 173 - "SquadPartySyncService"
-Cohesion: 0.11
+Cohesion: 0.10
 Nodes (3): SquadInviteTracker, SquadPartySyncService, SquadPartySyncTests
 
 ### Community 174 - "Bot Message"
-Cohesion: 0.08
-Nodes (8): ClientBotMessageRecievedEventArgs, RemotingClient, RemotingServer, BotMessage, Cache, Instance, Message, IObserver
+Cohesion: 0.09
+Nodes (10): LeaderPlugin, Author, Name, Version, RemotingServer, BotMessage, Cache, Instance (+2 more)
 
 ### Community 175 - "PartyGrindBot.cs"
-Cohesion: 0.06
-Nodes (14): CopilotBuddy.PartyGrind.Tests, Bots.DungeonBuddyDll.Dungeon_Scripts.Classic
-     
-using Bots.DungeonBuddy.Profiles.Bots.DungeonBuddy.Dungeon_Scripts.Classic, Bots.DungeonBuddyDll.Dungeon_Scripts.Classic
-     
-using Bots.DungeonBuddy.Bots.DungeonBuddy.Dungeon_Scripts.Classic, Styx.PartyGrind.IPC, Bots.DungeonBuddyDll.Dungeon_Scripts.Classic
-     
-using Bots.DungeonBuddy, CopilotBuddy.Bots.PartyGrind, Styx.PartyGrind, CopilotBuddy.Bots.PartyGrind.Logic (+6 more)
-
-### Community 176 - "WoWMovement.Move"
 Cohesion: 0.07
-Nodes (18): KeyboardMover, Facing, IsStuck, IMover, Facing, IsStuck, Location, LocalPlayerMover (+10 more)
+Nodes (16): BacklineMovement, HoldPosition, MoveToSlot, Bots.DungeonBuddyDll.Dungeon_Scripts.Classic
+     
+using Bots.DungeonBuddy, CopilotBuddy.Bots.PartyGrind.Forms, CopilotBuddy.PartyGrind.Tests, Bots.DungeonBuddyDll.Dungeon_Scripts.Classic
+     
+using Bots.DungeonBuddy.Profiles.Bots.DungeonBuddy.Dungeon_Scripts.Classic, Styx.PartyGrind.IPC (+8 more)
+
+### Community 176 - "KeyboardMover"
+Cohesion: 0.11
+Nodes (12): KeyboardMover, Facing, IsStuck, Location, IMover, Facing, IsStuck, Location (+4 more)
 
 ### Community 177 - "Spell Attributes"
 Cohesion: 0.06
@@ -1288,13 +1292,13 @@ Nodes (33): SpellAttributesEx8, AuraSendsAmount, IgnoreTargetForComboPoints, Rai
 Cohesion: 0.06
 Nodes (33): SpellAttributesEx, CantReflected, Channeled1, Channeled2, DispelAurasOnImmunity, DrainAllPower, Farsight, Negative (+25 more)
 
-### Community 186 - "AutoEquipper"
-Cohesion: 0.14
-Nodes (9): Styx.CommonBot.CharacterManagement, AutoEquipper, CharacterManager, AutoEquip, QuestRewardItem, Count, Index, ItemInfo (+1 more)
+### Community 186 - "MeshNavigator"
+Cohesion: 0.05
+Nodes (18): StuckHandler, MeshNavigator, CurrentPath, CurrentPathIndex, Destination, HasActivePath, IsRidingElevator, PathGeneration (+10 more)
 
 ### Community 187 - "LuaTable"
-Cohesion: 0.09
-Nodes (23): State, LuaState, Address, Globals, IsValid, Value, LuaTable, Address (+15 more)
+Cohesion: 0.16
+Nodes (11): LuaTable, Address, Count, Flags, MetaTable, NativeSize, NodesCount, ValuesCount (+3 more)
 
 ### Community 188 - "GossipFrame"
 Cohesion: 0.29
@@ -1302,34 +1306,34 @@ Nodes (6): GossipQuestEntry, Id, IsValid, Name, QuestInfoStruct, RequiredLevel
 
 ### Community 189 - "Lfg Dungeons"
 Cohesion: 0.07
-Nodes (26): LfgDungeon, LfgDungeons, All, Description, Difficulty, ExpansionId, FactionId, Flags (+18 more)
+Nodes (26): InstanceNotFoundException, LfgDungeons, All, Description, Difficulty, ExpansionId, FactionId, Flags (+18 more)
 
 ### Community 190 - "Logging.Write"
-Cohesion: 0.02
-Nodes (42): DiscoBot, LeaderLocation, Name, PulseFlags, CompleteReason, AbandonedInDungeon, Completed, MissingTank (+34 more)
+Cohesion: 0.04
+Nodes (29): DiscoBot, LeaderLocation, Name, PulseFlags, CompleteReason, AbandonedInDungeon, Completed, MissingTank (+21 more)
 
 ### Community 191 - "Enum Type Converter"
 Cohesion: 0.11
 Nodes (5): EnumTypeConverter, CultureCacheEntry, EnumCacheEntry, LocalizerDelegate, ResourceLocalizer
 
 ### Community 192 - "QuestLog"
-Cohesion: 0.12
-Nodes (8): LogMessageDelegate, PlayerQuest, IsCompleted, IsFailed, QuestLog, CompletedQuestNode, QuestCount, WoWDescriptorQuest
+Cohesion: 0.07
+Nodes (11): QuestLog, CompletedQuestNode, QuestCount, QuestLogEntry, StateFlag, Complete, Failed, None (+3 more)
 
-### Community 193 - "IDisposable"
-Cohesion: 0.05
-Nodes (19): ExternalReadCache, FrameLockRelease, IMemoryOperation, IsApplied, Name, Patch, IsApplied, Name (+11 more)
+### Community 193 - "Patch"
+Cohesion: 0.10
+Nodes (10): IMemoryOperation, IsApplied, Name, Patch, IsApplied, Name, PatchManager, Manager (+2 more)
 
 ### Community 194 - "WoWSpellMechanic"
-Cohesion: 0.06
-Nodes (34): WoWSpellMechanic, Asleep, Banished, Bleeding, Charmed, Dazed, Disarmed, Discovery (+26 more)
+Cohesion: 0.03
+Nodes (45): Party, PartyBuff, Fortitude, KingsOrMark, None, Resistance, StrengthAgility, PVP (+37 more)
 
-### Community 195 - "GameObjectInfo"
-Cohesion: 0.10
-Nodes (12): ForcedQuestObjective, IsDone, Objective, ItemInfo, GameObject, GameObjectInfo, BaseAddress, Id (+4 more)
+### Community 195 - "QuestObjective"
+Cohesion: 0.04
+Nodes (27): GrindObjective, CanComplete, IsCompleted, Objective, QuestObjective, CanComplete, DonePrerequisites, IsCompleted (+19 more)
 
 ### Community 196 - "WoWItemQuality"
-Cohesion: 0.06
+Cohesion: 0.05
 Nodes (35): WoWItemQualityExtensions, ItemQuality, Artifact, Common, Epic, Heirloom, Legendary, None (+27 more)
 
 ### Community 197 - "Keyboard Manager"
@@ -1337,32 +1341,36 @@ Cohesion: 0.08
 Nodes (21): KeyboardManager, ActionBar, Bar1, Bar2, Bar3, Bar4, Bar5, Bar6 (+13 more)
 
 ### Community 198 - "BlackspotManager"
-Cohesion: 0.04
-Nodes (17): AvoidanceManager, AvoidanceData, BlackspotManager, Blackspots, GlobalBlackspot, Blackspot, MapId, GlobalBlackspots (+9 more)
+Cohesion: 0.12
+Nodes (6): BlackspotManager, Blackspots, GlobalBlackspot, Blackspot, MapId, GlobalBlackspots
 
 ### Community 199 - "StyxWoW"
-Cohesion: 0.07
-Nodes (26): GraphicsApi, D3D11, D3D9, GLL, OpenGL, AreaManager, CurrentGrindArea, StyxWoW (+18 more)
+Cohesion: 0.04
+Nodes (44): GlueScreen, CharCreate, CharSelect, Credits, End, Login, Movie, PatchDownload (+36 more)
 
-### Community 201 - "Area"
-Cohesion: 0.10
-Nodes (8): Area, CircledHotspots, Guid, Hotspots, Type, Hotspot, Position, HotspotExtensions
+### Community 200 - "Area"
+Cohesion: 0.05
+Nodes (9): Extensions, Area, CircledHotspots, Guid, Hotspots, Type, Hotspot, Position (+1 more)
+
+### Community 201 - "WoWPlayer"
+Cohesion: 0.03
+Nodes (61): WoWPlayer, ArenaCurrency, BlockPercent, ContestedPvPFlagged, Copper, CritPercent, DodgePercent, DuelArbiterGuid (+53 more)
 
 ### Community 202 - "PolygonArea"
 Cohesion: 0.13
 Nodes (13): DungeonArea, Type, AreaType, Grind, Polygon, PvP, Quest, PolygonArea (+5 more)
 
-### Community 203 - "Styx.Helpers"
-Cohesion: 0.03
-Nodes (21): FeralForm, Bear, Cat, None, PartyBot.IPC, Styx.Plugins.PluginClass, Styx.Logic.BehaviorTree, Styx.RemotableObjects (+13 more)
+### Community 203 - "system_text"
+Cohesion: 0.11
+Nodes (3): PartyBot.IPC, Styx.RemotableObjects, GameDebugAddStringDelegate
 
 ### Community 204 - "InventorySlot"
 Cohesion: 0.07
 Nodes (27): InventorySlot, AmmoSlot, BackSlot, Bag0Slot, Bag1Slot, Bag2Slot, Bag3Slot, ChestSlot (+19 more)
 
-### Community 205 - "RoutedEventArgs"
-Cohesion: 0.05
-Nodes (36): Enabled, ConfigurationWindow, GatherBuddySettingsWindow, ViewModel, btnRecompile, btnSettings, LayoutRoot, lblAuthor (+28 more)
+### Community 205 - "MetroWindow"
+Cohesion: 0.09
+Nodes (21): Enabled, btnRecompile, btnSettings, LayoutRoot, lblAuthor, lblAuthorLabel, lblVersion, lblVersionLabel (+13 more)
 
 ### Community 206 - "Death Knight Settings"
 Cohesion: 0.07
@@ -1377,47 +1385,47 @@ Cohesion: 0.10
 Nodes (15): Boss, CastingSpellId, Entry, EntryId, Faction, FinalFaction, HasNavigationData, IsAlive (+7 more)
 
 ### Community 209 - "OverlayManager"
-Cohesion: 0.10
-Nodes (13): LowLevelKeyboardProc, WidgetOverlayWindow, ToastSettings, DisplayTopToBottom, OverlayManager, AttachedProcess, Dispatcher, IsActive (+5 more)
+Cohesion: 0.07
+Nodes (20): ToastSettings, DisplayTopToBottom, ToastUIComponent, DisplayDuration, Stopwatch, OverlayManager, AttachedProcess, Dispatcher (+12 more)
 
 ### Community 210 - "Action"
-Cohesion: 0.16
-Nodes (10): BotSequence, BattlegroundsRess, Loot, MailItems, MountUp, Pull, ReleaseSpirit, RetrieveCorpse (+2 more)
+Cohesion: 0.13
+Nodes (12): BotSequence, BattlegroundsRess, Loot, MailItems, MountUp, Pull, ReleaseSpirit, RetrieveCorpse (+4 more)
 
 ### Community 211 - "Executor"
-Cohesion: 0.11
+Cohesion: 0.09
 Nodes (7): EventWaitHandleCompat, Executor, DataPointer, InjectCodePointer, IsInitialized, IsOpen, ReturnPointer
 
 ### Community 212 - "WoWFaction"
-Cohesion: 0.10
-Nodes (18): WoWFaction, Description, FactionRecord, FactionTemplateRecord, Id, IsValid, Name, ParentFaction (+10 more)
+Cohesion: 0.08
+Nodes (22): WoWFaction, Description, FactionRecord, FactionTemplateRecord, Id, IsValid, Name, ParentFaction (+14 more)
 
 ### Community 213 - "Flag Checked List Box"
 Cohesion: 0.10
 Nodes (5): FlagCheckedListBox, EnumValue, FlagCheckedListBoxItem, IsFlag, FlagEnumUIEditor
 
 ### Community 214 - "CoroutineYieldController"
-Cohesion: 0.35
-Nodes (3): CoroutineBehaviorException, CoroutineException, CoroutineUnhandledException
+Cohesion: 0.18
+Nodes (5): CoroutineYieldController, IsCompleted, CoroutineBehaviorException, CoroutineException, CoroutineUnhandledException
 
 ### Community 215 - "convert Module"
 Cohesion: 0.11
 Nodes (11): build_hb_profile(), centroid(), dist3(), find_nearby_npcs(), main(), _normalize_name(), _parse_blackspots(), _parse_grind_zones() (+3 more)
 
 ### Community 216 - "InventoryType"
-Cohesion: 0.06
-Nodes (34): InventoryType, Ammo, Bag, Body, Chest, Cloak, Feet, Finger (+26 more)
+Cohesion: 0.07
+Nodes (30): InventoryType, Ammo, Bag, Body, Chest, Cloak, Feet, Finger (+22 more)
 
-### Community 217 - "WindowsHookType"
-Cohesion: 0.12
-Nodes (16): WindowsHookType, WH_CALLWNDPROC, WH_CALLWNDPROCRET, WH_CBT, WH_DEBUG, WH_FOREGROUNDIDLE, WH_GETMESSAGE, WH_HARDWARE (+8 more)
+### Community 217 - "NativeMethods"
+Cohesion: 0.04
+Nodes (34): FormatMessageFlags, FORMAT_MESSAGE_ALLOCATE_BUFFER, FORMAT_MESSAGE_ARGUMENT_ARRAY, FORMAT_MESSAGE_FROM_HMODULE, FORMAT_MESSAGE_FROM_STRING, FORMAT_MESSAGE_FROM_SYSTEM, FORMAT_MESSAGE_IGNORE_INSERTS, GetWindowRelationship (+26 more)
 
 ### Community 218 - "Wo WTotem"
-Cohesion: 0.07
-Nodes (27): WoWTotem, Cleansing, DiseaseCleansingTotem, Earthbind, EarthElemental, FireElemental, FireResistance, Flametongue (+19 more)
+Cohesion: 0.06
+Nodes (32): Totems, NeedToRecallTotems, TotemsDisabled, TotemsInRange, WoWTotem, Cleansing, DiseaseCleansingTotem, Earthbind (+24 more)
 
 ### Community 219 - "Party Grind Config Window.xaml"
-Cohesion: 0.14
+Cohesion: 0.15
 Nodes (8): BtnBrowseSecrets, BtnCancel, BtnCopyScript, BtnGenerateScript, BtnSave, PartyGrindConfigWindow, Button, ConfigurationWindow
 
 ### Community 220 - "Wo WPlayer Combat Rating"
@@ -1429,20 +1437,20 @@ Cohesion: 0.15
 Nodes (26): WoWPaperDoll, Back, Bag1, Bag2, Bag3, Bag4, Chest, Feet (+18 more)
 
 ### Community 223 - "TaxiNodeInfo"
-Cohesion: 0.11
+Cohesion: 0.10
 Nodes (12): TaxiNodeInfo, AllianceMountCreatureId, AllianceOnly, HordeMountCreatureId, HordeOnly, Id, IsFlightPath, IsValid (+4 more)
 
 ### Community 224 - "BotBase"
 Cohesion: 0.04
-Nodes (23): BotBase, ConfigurationForm, ConfigurationWindow, Initialized, IsPrimaryType, Name, PulseFlags, RequirementsMet (+15 more)
+Nodes (21): BotBase, ConfigurationForm, ConfigurationWindow, Initialized, IsPrimaryType, Name, PulseFlags, RequirementsMet (+13 more)
 
-### Community 225 - "WoWAuraCollection"
-Cohesion: 0.12
-Nodes (5): WoWAuraCollection, ActiveAuras, Buffs, Debuffs, PassiveAuras
+### Community 225 - "MetroWindow"
+Cohesion: 0.06
+Nodes (51): Distance, Entry, FactionId, Guid, Location, LockType, SpellFocus, StackCount (+43 more)
 
-### Community 226 - "DynamicBlackspot"
-Cohesion: 0.19
-Nodes (6): DynamicBlackspot, EffectedPolys, Location, ShouldApplyNow, ShouldRemove, DynamicBlackspotManager
+### Community 226 - "Dictionary"
+Cohesion: 0.04
+Nodes (27): SessionState, BgMeshNavigator, IsleOfConquest, AttackToKeep, MapId, Name, DynamicBlackspot, EffectedPolys (+19 more)
 
 ### Community 227 - "GameState"
 Cohesion: 0.12
@@ -1453,83 +1461,83 @@ Cohesion: 0.12
 Nodes (14): LootRarity, Blue, Epic, Green, Grey, Unknown, White, LootSlotInfo (+6 more)
 
 ### Community 229 - "Isle Of Conquest Landmark"
-Cohesion: 0.09
+Cohesion: 0.08
 Nodes (22): IsleOfConquestLandmark, ControlType, LandmarkType, IsleOfConquestLandmarkType, AllianceGateEast, AllianceGateFront, AllianceGates, AllianceGateWest (+14 more)
 
-### Community 230 - "Path View"
-Cohesion: 0.13
-Nodes (3): debugBtn3, PathView, Instance
-
 ### Community 231 - "ReloginManager.MonitorLoop"
-Cohesion: 0.20
-Nodes (5): ProcessIdentityCheck, Exited, Match, Mismatch, Unreadable
+Cohesion: 0.16
+Nodes (6): ProcessIdentityCheck, Exited, Match, Mismatch, Unreadable, ClientProbe
 
 ### Community 232 - "Pe Header Parser"
-Cohesion: 0.09
-Nodes (9): PeHeaderParser, DosHeader, ImageDataDirectory, ImageDosHeader, ImageFileHeader, ImageNtHeader, ImageOptionalHeader, NtHeader (+1 more)
+Cohesion: 0.07
+Nodes (11): PatternManager, this[], PeHeaderParser, DosHeader, ImageDataDirectory, ImageDosHeader, ImageFileHeader, ImageNtHeader (+3 more)
 
 ### Community 233 - "Profile"
-Cohesion: 0.33
-Nodes (4): Profile, NewProfileLoadedDelegate, NewProfileLoadedEventArgs, CurrentOuterProfile
+Cohesion: 0.22
+Nodes (6): ProfileManager, CurrentProfile, Profile, NewProfileLoadedDelegate, NewProfileLoadedEventArgs, CurrentOuterProfile
 
-### Community 234 - "LogLevel"
-Cohesion: 0.13
-Nodes (11): LogMessage, Color, Level, Message, Timestamp, LogLevel, Diagnostic, None (+3 more)
+### Community 234 - "SquadPhase"
+Cohesion: 0.04
+Nodes (49): SquadBotMode, Dungeon, OpenWorldGrind, SquadDungeonEntryMode, LfgRandomHeroic, LfgRandomNormal, LfgSpecificByBracket, WalkInPortalFarm (+41 more)
 
 ### Community 235 - "Tree Hooks"
-Cohesion: 0.13
+Cohesion: 0.12
 Nodes (10): AddCompositeListOperation, CompositeListOperation, Composite, InsertCompositeListOperation, Index, ReplaceCompositeListOperation, TreeHooks, HookDescriptions (+2 more)
 
 ### Community 236 - "CollectFrom"
-Cohesion: 0.20
-Nodes (9): CollectFrom, ID, Name, Type, CollectFromType, GameObject, Mob, None (+1 more)
+Cohesion: 0.13
+Nodes (10): CollectFrom, ID, Name, Type, CollectFromCollection, CollectFromType, GameObject, Mob (+2 more)
 
 ### Community 237 - "Weight Set Ex"
 Cohesion: 0.12
 Nodes (8): WeightSetEx, Class, CurrentWeightSet, Name, Specialization, StatScores, ItemStats, TotalStats
 
 ### Community 238 - "CapabilityFlags"
-Cohesion: 0.10
-Nodes (20): CapabilityFlags, All, Aoe, DefensiveCooldowns, DefensiveDispel, Facing, GapCloser, Interrupting (+12 more)
+Cohesion: 0.07
+Nodes (27): CapabilityFlags, All, Aoe, DefensiveCooldowns, DefensiveDispel, Facing, GapCloser, Interrupting (+19 more)
 
-### Community 239 - "Unit"
-Cohesion: 0.19
-Nodes (5): Unit, NearbyFriendlyPlayers, NearbyUnfriendlyUnits, NearbyUnitsInCombatWithMe, ResurrectablePlayers
+### Community 239 - "SunkenTemple"
+Cohesion: 0.07
+Nodes (17): SunkenTemple, DungeonId, Entrance, EntranceApproachPhase, BreakWaterSurface, DirectPortal, SurfaceApproach, SwimDiveToDoor (+9 more)
 
 ### Community 240 - "Wo WMovement"
 Cohesion: 0.08
 Nodes (25): MovementDirection, All, AllAllowed, AutoRun, Backwards, ClickToMove, Descend, Forward (+17 more)
 
 ### Community 241 - "Wo WInventory Slot"
-Cohesion: 0.08
-Nodes (25): WoWInventorySlot, Back, Bag1, Bag2, Bag3, Bag4, Chest, Feet (+17 more)
+Cohesion: 0.06
+Nodes (34): Styx.CommonBot.CharacterManagement, AutoEquipper, CharacterManager, AutoEquip, QuestRewardItem, Count, Index, ItemInfo (+26 more)
 
-### Community 242 - "WoWDynamicObject"
-Cohesion: 0.11
-Nodes (18): DynamicObjectType, AreaSpell, FarSightFocus, Portal, RaidMarker, WoWDynamicObject, AmIInRange, Caster (+10 more)
+### Community 242 - "GameWorld"
+Cohesion: 0.14
+Nodes (7): CanMount, FlyingMount, GameWorld, WorldLine, InLineOfSight, InLineOfSight, InLineOfSpellSight
 
 ### Community 243 - "GuildBankFrame"
-Cohesion: 0.12
+Cohesion: 0.11
 Nodes (6): GuildBankFrame, CanWithdrawMoney, CurrentTab, IsVisible, Money, NumTabs
+
+### Community 244 - "ToastOverlayWindow"
+Cohesion: 0.11
+Nodes (5): IToastHost, IWidgetHost, LowLevelKeyboardProc, ToastOverlayWindow, WidgetOverlayWindow
 
 ### Community 245 - "Wo WCamera"
 Cohesion: 0.13
 Nodes (15): WoWCamera, Aspect, CameraData, CameraMatrix3x3, FarZ, FieldOfView, Forward, Matrix (+7 more)
 
 ### Community 246 - "EquipmentSet"
-Cohesion: 0.12
+Cohesion: 0.13
 Nodes (12): EquipmentManager, ActiveSet, IsEnabled, EquipmentSet, IsEquipped, Items, Name, NumEquipped (+4 more)
 
 ### Community 247 - "WoWRace"
-Cohesion: 0.09
-Nodes (18): FastPathParser, ProfileHelperFunctions, WoWRace, BloodElf, Broken, Draenei, Dwarf, FelOrc (+10 more)
+Cohesion: 0.10
+Nodes (17): ProfileHelperFunctions, WoWRace, BloodElf, Broken, Draenei, Dwarf, FelOrc, Gnome (+9 more)
 
 ### Community 248 - "Levelbot Settings"
 Cohesion: 0.08
 Nodes (24): LevelbotSettings, DrinkName, FindVendorsAutomatically, FoodName, FreeLook, GroundMountFarmingMode, HarvestHerbs, HarvestMinerals (+16 more)
 
 ### Community 249 - "ReloginResumeToken"
-Cohesion: 0.19
+Cohesion: 0.20
 Nodes (5): ReloginResumeToken, Generation, IsValid, ProcessId, RecoveryId
 
 ### Community 250 - "Wo WLock Type"
@@ -1538,7 +1546,7 @@ Nodes (23): WoWLockType, ArmTrap, Blasting, CalcifiedElvenGems, Close, DisarmTra
 
 ### Community 251 - "LevelBot"
 Cohesion: 0.03
-Nodes (38): BGBuddy, Battlegrounds, BgRandomTimeout, ConfigurationWindow, CurrentBattleground, DynamicRangeRetriever, Instance, IsPrimaryType (+30 more)
+Nodes (41): BGBuddy, Battlegrounds, BgRandomTimeout, ConfigurationWindow, CurrentBattleground, DynamicRangeRetriever, Instance, IsPrimaryType (+33 more)
 
 ### Community 252 - "WindowShowStyle"
 Cohesion: 0.13
@@ -1548,21 +1556,25 @@ Nodes (14): WindowShowStyle, ForceMinimized, Hide, Maximize, Minimize, Restore, 
 Cohesion: 0.09
 Nodes (23): ShapeshiftForm, Ambient, Aqua, BattleStance, Bear, BerserkerStance, Cat, CreatureBear (+15 more)
 
-### Community 255 - "NodeSelectionItem"
-Cohesion: 0.22
-Nodes (6): NodeSelectionItem, DisplayName, Entry, IsChecked, Name, RequiredSkill
+### Community 254 - "ZulFarrak"
+Cohesion: 0.19
+Nodes (3): ZulFarrak, DungeonId, TrollCage
+
+### Community 255 - "Settings.Save"
+Cohesion: 0.09
+Nodes (6): ConfigurationForm, FormConfig, ConfigurationForm, FormLevelbotSettings, EnhancedMode, CheckBox
 
 ### Community 256 - "ReputationFlags"
-Cohesion: 0.07
-Nodes (21): IsHostile, WoWFactionTemplate, Faction, FactionTemplateDbcRecord, Id, Record, FactionStanding, TotalReputation (+13 more)
+Cohesion: 0.12
+Nodes (14): Faction, FactionStanding, TotalReputation, ReputationFlags, AtWar, Expansion_2, Flag_0x40, ForcedInvisible (+6 more)
 
 ### Community 258 - "Coroutine Task"
-Cohesion: 0.08
-Nodes (12): CoroutineYieldController, IsCompleted, CoroutineTask, InternalAwaiter, InternalTask, CoroutineTaskAwaiter, IsCompleted, CoroutineTaskAwaiter (+4 more)
+Cohesion: 0.11
+Nodes (10): CoroutineTask, InternalAwaiter, InternalTask, CoroutineTaskAwaiter, IsCompleted, CoroutineTaskAwaiter, IsCompleted, CoroutineTask (+2 more)
 
 ### Community 259 - "Loot Predictor"
-Cohesion: 0.13
-Nodes (11): LootPredictor, KillRecord, DidLoot, Guid, HasLootData, PredictLoot, Watch, MobHistory (+3 more)
+Cohesion: 0.10
+Nodes (13): LootPredictor, KillRecord, DidLoot, Guid, HasLootData, PredictLoot, Watch, MobHistory (+5 more)
 
 ### Community 260 - "LootRoll"
 Cohesion: 0.10
@@ -1585,7 +1597,7 @@ Cohesion: 0.09
 Nodes (21): MountWrapper, CanMount, CreatureId, CreatureSpell, CreatureSpellId, Icon, IsSummoned, Name (+13 more)
 
 ### Community 265 - "Wo WCurrency"
-Cohesion: 0.10
+Cohesion: 0.12
 Nodes (15): WoWCurrency, Amount, CurrencyCategoryEntry, CurrencyType, Entry, IsValid, Name, TotalMax (+7 more)
 
 ### Community 266 - "UnitDynamicFlags"
@@ -1604,29 +1616,29 @@ Nodes (22): WoWItemWeaponClass, Axe, AxeTwoHand, Bow, Crossbow, Dagger, Exotic, 
 Cohesion: 0.17
 Nodes (8): classify(), fetch_nodes(), find_zone(), main(), slugify(), check_zone(), load_zones(), main()
 
-### Community 270 - "ForcedBehaviorExecutor.CreateQuestObjective"
-Cohesion: 0.16
-Nodes (7): QuestObjective, IsEmpty, QuestStepLocation, IsValid, WoWQuestCompletionInfo, WoWQuestState, Completed
+### Community 270 - "PlayerQuest"
+Cohesion: 0.11
+Nodes (17): PlayerQuest, IsCompleted, IsFailed, QuestDescriptorData, IsCompleted, IsFailed, IsValid, QuestStepLocation (+9 more)
 
 ### Community 271 - "Lru Cache"
+Cohesion: 0.15
+Nodes (7): BuffCastKeyComparer, LruCache, Capacity, Count, Entry, PrimeSizes, this[]
+
+### Community 272 - "IEquatable"
 Cohesion: 0.14
-Nodes (8): BuffCastKeyComparer, LruCache, Capacity, Count, Entry, PrimeSizes, this[], this[]
+Nodes (7): Edge, IHBPlugin, Author, ButtonText, Name, Version, WantButton
 
-### Community 272 - "Edge"
-Cohesion: 0.21
-Nodes (3): Styx.Logic.AreaManagement.Triangulation, Edge, Triangle
-
-### Community 273 - "Landmarks.Refresh"
-Cohesion: 0.12
-Nodes (11): SotAGate, GateType, IsDestroyed, SotAGateType, Ancient, Blue, Green, None (+3 more)
+### Community 273 - "WoWLandMark"
+Cohesion: 0.10
+Nodes (19): Landmarks, NumMapLandmarks, SotAGate, GateType, IsDestroyed, WoWLandMark, AreaId, Description (+11 more)
 
 ### Community 275 - "Range Module"
 Cohesion: 0.13
 Nodes (6): IRangeAble, Range, Higher, Lower, RangedDictionary, ValueCount
 
-### Community 276 - "GameObjectFlags"
-Cohesion: 0.11
-Nodes (17): GameObjectFlags, ConditionInteract, Damaged, Destroyed, InUse, Locked, NoDespawn, None (+9 more)
+### Community 276 - "DefaultStuckHandler"
+Cohesion: 0.08
+Nodes (9): Entrance, MountUpEventArgs, Cancel, Destination, IsFlying, MountName, ITerrainHeightProvider, StuckHandler (+1 more)
 
 ### Community 277 - "Group"
 Cohesion: 0.29
@@ -1637,48 +1649,48 @@ Cohesion: 0.10
 Nodes (21): ItemFlagValues, CanExpire, CanProspect, Conjured, GiftWrapped, IsAccountBound, IsCharter, IsEnchantScroll (+13 more)
 
 ### Community 279 - "BgBotProfile"
-Cohesion: 0.14
-Nodes (10): BattlegroundSide, Alliance, Attack, Defend, Horde, BgBotProfile, Blackspots, Boxes (+2 more)
+Cohesion: 0.12
+Nodes (13): BattlegroundSide, Alliance, Attack, Defend, Horde, BgBotProfile, Blackspots, Boxes (+5 more)
 
 ### Community 280 - "BGBuddy Settings"
 Cohesion: 0.11
 Nodes (19): BGBuddySettings, AbLogicType, AVLogicType, BfgLogicType, EotsLogicType, FirstTime, Instance, IocLogicType (+11 more)
 
-### Community 281 - "Styx.Logic"
+### Community 281 - "TreeSharp"
 Cohesion: 0.03
-Nodes (24): CommonBehaviors, Styx.Logic.Inventory.Frames.Gossip, Styx.Logic.Inventory.Frames.LootFrame, Bots.Grind, Styx.Logic.Inventory.Frames.Taxi, Styx.WoWInternals.World, CommonBehaviors.Decorators, Bots.BGBuddy.Helpers (+16 more)
+Nodes (32): CommonBehaviors, Bots.DungeonBuddy.Helpers, Styx.Logic.Inventory.Frames.Trainer, Styx.Logic.Inventory.Frames.Gossip, Styx.Logic.BehaviorTree, Bots.DungeonBuddy.Actions, Styx.Logic.Inventory.Frames.LootFrame, Bots.Grind (+24 more)
 
 ### Community 282 - "Action"
-Cohesion: 0.05
-Nodes (48): CreateCommonLogic, Logic, Logic, Logic, Logic, Logic, Logic, Logic (+40 more)
+Cohesion: 0.04
+Nodes (53): CreateCommonLogic, Logic, Logic, Logic, Logic, Logic, Logic, Logic (+45 more)
 
 ### Community 283 - "CheckBox"
 Cohesion: 0.11
 Nodes (19): ChkAllowPartialLfg, ChkAutoAcceptInvite, ChkAutoInvite, ChkAutoLoadProfile, ChkEmergencySelfHeal, ChkEnableCrossBuffs, ChkEnableMageProv, ChkEnableWarlockHs (+11 more)
 
 ### Community 284 - "GlueKind"
-Cohesion: 0.16
-Nodes (9): GlueKind, CharCreate, CharSelect, Login, Other, PatchDownload, RealmWizard, Unknown (+1 more)
+Cohesion: 0.22
+Nodes (8): GlueKind, CharCreate, CharSelect, Login, Other, PatchDownload, RealmWizard, Unknown
 
 ### Community 285 - "Styx Settings"
 Cohesion: 0.11
 Nodes (18): StyxSettings, EnabledPlugins, FormLocationX, FormLocationY, KillBetweenHotspots, Language, LoggingLevel, LogoutForInactivity (+10 more)
 
-### Community 286 - "LandmarkControlType"
-Cohesion: 0.14
-Nodes (10): AlteracValleyLandmark, ControlType, LandmarkType, LandmarkControlType, AllianceControlled, Destroyed, HordeControlled, InConflict (+2 more)
+### Community 286 - "Dungeon"
+Cohesion: 0.09
+Nodes (8): Dungeon, DungeonId, ExitLocation, IsComplete, IsFlyingCorpseRun, IsSurfaceDiveActive, LfgDungeon, Name
 
 ### Community 287 - "QuestArea"
-Cohesion: 0.23
-Nodes (5): QuestArea, AreaDefinitions, HotspotsCreated, Quest, Type
+Cohesion: 0.14
+Nodes (7): RaidHelper, QuestArea, AreaDefinitions, HotspotsCreated, Quest, Type, Triangle
 
 ### Community 288 - "Strand Of The Ancients"
 Cohesion: 0.11
 Nodes (17): StrandOfTheAncientsLandmark, ControlType, LandmarkType, StrandOfTheAncientsLandmarkType, AllianceDefense, ChamberOfAncientRelics, EastGraveyard, GateOfTheBlueSapphire (+9 more)
 
 ### Community 289 - "HBPlugin"
-Cohesion: 0.04
-Nodes (36): LeaderPlugin, Author, Name, Version, HBPlugin, Author, ButtonText, Name (+28 more)
+Cohesion: 0.06
+Nodes (26): HBPlugin, Author, ButtonText, Name, Version, WantButton, PluginContainer, Author (+18 more)
 
 ### Community 290 - "Wo WEquip Slot"
 Cohesion: 0.10
@@ -1689,52 +1701,52 @@ Cohesion: 0.11
 Nodes (16): AreaTable, AreaId, AreaLevel, AreaName, CurrentMinimapZone, CurrentSubZoneName, CurrentZoneName, ExplorationBit (+8 more)
 
 ### Community 292 - "ProfileHelper.ParseLocation"
-Cohesion: 0.17
-Nodes (5): IndoorEntrance, Dismount, Location, Radius, ProfileHelper
+Cohesion: 0.10
+Nodes (10): IndoorEntrance, Dismount, Location, Radius, ProfileHelper, Trainer, Entry, Location (+2 more)
 
-### Community 293 - "GlueScreen"
-Cohesion: 0.15
-Nodes (12): GlueScreen, CharCreate, CharSelect, Credits, End, Login, Movie, PatchDownload (+4 more)
+### Community 293 - "Blackspot"
+Cohesion: 0.12
+Nodes (5): EyeOfTheStorm, AllBasesUncontrolled, MapId, Name, Blackspot
 
 ### Community 294 - "SourceCompiler"
 Cohesion: 0.07
 Nodes (21): ClassCollection, Utilities, AssemblyDirectory, DynamicLoader, CompilerResults, IsDirectory, Path, SourceCompiler (+13 more)
 
-### Community 295 - "LuaEvents.AttachEvent"
-Cohesion: 0.22
-Nodes (7): Poisons, MainHandNeedsPoison, MainHandPoison, OffHandNeedsPoison, OffHandPoison, ThrownNeedsPoison, ThrownPoison
+### Community 295 - "LuaEvents"
+Cohesion: 0.04
+Nodes (20): Poisons, MainHandNeedsPoison, MainHandPoison, OffHandNeedsPoison, OffHandPoison, ThrownNeedsPoison, ThrownPoison, ActionWaitForLuaEvent (+12 more)
 
-### Community 296 - "WoWClient"
-Cohesion: 0.23
-Nodes (8): TimeLeft, TimeLeftMs, WoWClient, NetStats, TimeLeft, WoWClient, Latency, NetStats
+### Community 296 - "NavigationAction"
+Cohesion: 0.10
+Nodes (6): ActionMoveToTarget, ActionMoveToCorpse, ActionMoveToGrindArea, ActionMoveToPoint, GetPointDelegate, NavigationAction
 
 ### Community 297 - "Process Selector Window"
 Cohesion: 0.11
 Nodes (14): btnCancel, btnRefresh, btnSelect, cbProcesses, LayoutRoot, MetroWindow, Window, ProcessSelectorWindow (+6 more)
 
-### Community 298 - "Dictionary"
-Cohesion: 0.08
-Nodes (9): SessionState, PatternManager, this[], DictionaryExtensions, BuyItemsEventArgs, BuyItemsIds, WeightSet, Name (+1 more)
+### Community 298 - "WeightSet"
+Cohesion: 0.27
+Nodes (3): WeightSet, Name, Weights
 
 ### Community 299 - "Landmark Control Type"
-Cohesion: 0.24
+Cohesion: 0.22
 Nodes (8): BattleForGilneasLandmark, ControlType, LandmarkType, BattleForGilneasLandmarkType, Lighthouse, Mines, Unknown, Waterworks
 
 ### Community 300 - "QuestInfoTagType"
 Cohesion: 0.15
 Nodes (13): QuestInfoTagType, Dungeon, Escort, Group, Heroic, Legendary, Life, None (+5 more)
 
-### Community 301 - "PolyNav"
-Cohesion: 0.36
-Nodes (3): PolyNav, Holes, Points
+### Community 301 - "SpellManager.CanCast"
+Cohesion: 0.22
+Nodes (5): Blood, Frost, Unholy, Generic, Shadow
 
 ### Community 302 - "Error"
 Cohesion: 0.17
 Nodes (8): Error, LineNumber, LinePosition, Message, Type, ErrorType, Error, Warning
 
-### Community 303 - "Status"
-Cohesion: 0.15
-Nodes (8): Status, Failed, Failure, InProgress, IsPartialResult, Succeeded, Success, Value
+### Community 303 - "Rotacje klas na poziom 60 — Protection Paladin / Feral Druid / Frost Mage / Destruction Warlock / Holy Priest"
+Cohesion: 0.10
+Nodes (20): 1. Protection Paladin (tank), 2. Feral Druid (melee DPS), 3. Frost Mage (ranged DPS), 4. Destruction Warlock (ranged DPS), 5. Holy Priest (healer), Czego nie udało się wykonać, Metoda, Rotacje klas na poziom 60 — Protection Paladin / Feral Druid / Frost Mage / Destruction Warlock / Holy Priest (+12 more)
 
 ### Community 304 - "Performance Timer"
 Cohesion: 0.14
@@ -1748,10 +1760,6 @@ Nodes (17): LfgInvalidError, AchievementNotCompleted, AreaNotExplored, Expansion
 Cohesion: 0.11
 Nodes (18): WindowMessage, KEY_DOWN, KEY_UP, LBUTTONDBLCLK, LBUTTONDOWN, LBUTTONUP, MBUTTONDOWN, MBUTTONUP (+10 more)
 
-### Community 307 - "WoWVehicle"
-Cohesion: 0.15
-Nodes (5): WoWVehicle, Location, Rotation, Unit, VehicleRecord
-
 ### Community 308 - "UnitFlags2"
 Cohesion: 0.10
 Nodes (20): UnitFlags2, AllowCheatSpells, AllowEnemyInteract, ComprehendLang, DisablePredStats, DisableTurn, DisarmOffhand, DisarmRanged (+12 more)
@@ -1764,6 +1772,10 @@ Nodes (18): WoWItemTradeGoodsClass, ArmorEnchantment, Cloth, Devices, Elemental,
 Cohesion: 0.11
 Nodes (18): WoWObjectType, AiGroup, AreaTrigger, Container, Corpse, DynamicObject, GameObject, Item (+10 more)
 
+### Community 311 - "NavigationProvider"
+Cohesion: 0.17
+Nodes (5): StuckHandler, NavigationProvider, IsCurrent, PathPrecision, StuckHandler
+
 ### Community 312 - "Rogue Settings"
 Cohesion: 0.12
 Nodes (16): PoisonType, Crippling, Deadly, Instant, MindNumbing, Wound, RogueSettings, CombatUseRuptureFinisher (+8 more)
@@ -1773,8 +1785,12 @@ Cohesion: 0.12
 Nodes (16): ShamanSettings, AirTotem, CastOn, DisableTotems, EarthTotem, ElementalHeal, EnhancementHeal, FireTotem (+8 more)
 
 ### Community 314 - "Map Difficulty"
-Cohesion: 0.14
+Cohesion: 0.15
 Nodes (12): MapDifficulty, All, AreaTriggerText, Difficulty, DifficultyString, DurationString, Id, IsHeroic (+4 more)
+
+### Community 315 - "WoWChatMessage"
+Cohesion: 0.13
+Nodes (12): ChatMessageEventArgs, Message, WoWChatMessage, Channel, ChatMessageData, ChatType, Content, FormattedMessage (+4 more)
 
 ### Community 316 - "CapabilityManager"
 Cohesion: 0.14
@@ -1792,21 +1808,21 @@ Nodes (15): Warrior, WarriorSettings, UseWarriorAOE, UseWarriorBasicRotation, Us
 Cohesion: 0.12
 Nodes (16): SetWindowPosFlags, DeferErase, DoNotActivate, DoNotChangeOwnerZOrder, DoNotCopyBits, DoNotRedraw, DoNotReposition, DoNotSendChangingEvent (+8 more)
 
-### Community 320 - "PulseFlags"
-Cohesion: 0.15
-Nodes (12): PulseFlags, All, AllExceptQuesting, BotEvents, InfoPanel, Looting, Lua, Objects (+4 more)
-
 ### Community 321 - "WoWCache"
-Cohesion: 0.04
-Nodes (41): Cache, WoWCache, Cache, HashBucket, HashTableInfo, CreatureCacheEntry, CreatureCacheTypeFlags, Exotic (+33 more)
+Cohesion: 0.10
+Nodes (15): Cache, WoWCache, CreatureCacheEntry, GameObjectCacheEntry, ItemCacheEntry, BagFamilyId, StartQuestId, QuestCacheEntry (+7 more)
 
 ### Community 322 - "convert batch"
 Cohesion: 0.18
 Nodes (4): mysql_query(), convert_all(), is_wrobot_grind_file(), main()
 
-### Community 323 - "PoiType"
-Cohesion: 0.11
-Nodes (18): PoiType, Buy, Corpse, Fly, Harvest, Hotspot, InnKeeper, Kill (+10 more)
+### Community 323 - "BotPoi"
+Cohesion: 0.04
+Nodes (35): BotPoi, AsGameObject, AsItem, AsMailbox, AsPickUp, AsPlayer, AsQuest, AsTurnIn (+27 more)
+
+### Community 324 - "LootTargeting"
+Cohesion: 0.14
+Nodes (12): LootTargeting, FirstObject, HarvestHerbs, HarvestMinerals, Instance, LootChests, LootFrameIsOpen, LootingList (+4 more)
 
 ### Community 325 - "Spell Db"
 Cohesion: 0.20
@@ -1817,16 +1833,16 @@ Cohesion: 0.27
 Nodes (6): EncounterHandlerAttribute, BossEntry, BossName, BossRange, BossRangeSqr, Mode
 
 ### Community 327 - "SquadOverlayComponent"
-Cohesion: 0.12
-Nodes (12): ToastUIComponent, DisplayDuration, Stopwatch, OverlayUIComponent, Control, GuiElement, OverlayUIComponentBase, GuiElement (+4 more)
+Cohesion: 0.27
+Nodes (3): SquadOverlay, SquadOverlayComponent, Control
 
 ### Community 328 - "CorpseFlags"
 Cohesion: 0.25
 Nodes (8): CorpseFlags, Bones, HideCloak, HideHelm, Lootable, None, Unk1, Unk2
 
-### Community 329 - "RoutineManager.SetCapabilityState"
-Cohesion: 0.13
-Nodes (13): CapabilityState, Disallowed, DontCare, CapabilityStateChangedArgs, Capability, NewState, OldState, RoutineManager (+5 more)
+### Community 329 - "EventArgs"
+Cohesion: 0.10
+Nodes (12): GoalTextChangedEventArgs, NewGoal, OldGoal, GoalText, RoutineManager, Current, DefaultCombatRoutine, Class (+4 more)
 
 ### Community 330 - "Cache Db"
 Cohesion: 0.12
@@ -1857,20 +1873,20 @@ Cohesion: 0.20
 Nodes (9): LfgState, AbandonedInDungeon, InDungeon, InQueue, None, NotInLfg, Proposal, RoleCheck (+1 more)
 
 ### Community 337 - "SquadIpcClient.RunConnectedSessionAsync"
-Cohesion: 0.19
-Nodes (7): SquadEnvelope, MessageType, PayloadJson, SequenceId, TeamId, TimestampUtcMs, SquadJson
+Cohesion: 0.12
+Nodes (9): SquadEnvelope, MessageType, PayloadJson, SequenceId, TeamId, TimestampUtcMs, SquadJson, SquadPeerAuthentication (+1 more)
 
-### Community 338 - "WoWLandMark"
-Cohesion: 0.08
-Nodes (31): Iconflags, Bg, ShowInBattlemap, Zone, WoWLandMark, AreaId, Description, Entry (+23 more)
+### Community 338 - "WoWSkill"
+Cohesion: 0.12
+Nodes (13): WoWSkill, Bonus, CanLink, CategoryId, CurrentValue, CurrentValueWithBonus, Id, IsValid (+5 more)
 
 ### Community 339 - "Eye Of The Storm"
-Cohesion: 0.15
-Nodes (10): EyeOfTheStormLandmark, ControlType, LandmarkType, EyeOfTheStormLandmarkType, BloodElfTower, DraeneiRuins, FelReaverRuins, Flag (+2 more)
+Cohesion: 0.10
+Nodes (17): EyeOfTheStormLandmark, ControlType, LandmarkType, EyeOfTheStormLandmarkType, BloodElfTower, DraeneiRuins, FelReaverRuins, Flag (+9 more)
 
-### Community 340 - "ExecutorRand.WaitForInjection"
-Cohesion: 0.31
-Nodes (5): InjectionDesyncException, InjectionException, StatusCode, InjectionSEHException, ExceptionCode
+### Community 340 - "WoWItemSpell"
+Cohesion: 0.15
+Nodes (10): ItemSpells, WoWItemSpell, ActualSpell, Category, CategoryCooldown, Charges, Cooldown, Id (+2 more)
 
 ### Community 341 - "Wo WCreature Type"
 Cohesion: 0.13
@@ -1881,28 +1897,28 @@ Cohesion: 0.14
 Nodes (6): Battleground, BattlegroundEnterDelegate, BattlegroundLeftDelegate, SotA, GateDestroyedDelegate, SwitchedSideDelegate
 
 ### Community 343 - "ConditionHelper"
-Cohesion: 0.29
-Nodes (3): CantCompileException, ConditionHelper, ExpressionBinder
+Cohesion: 0.24
+Nodes (4): CantCompileException, ConditionHelper, ExpressionBinder, FastPathParser
 
 ### Community 344 - "WoWItemArmorClass"
 Cohesion: 0.15
 Nodes (13): WoWItemArmorClass, Buckler, Cloth, Idol, Leather, Libram, Mail, Misc (+5 more)
 
 ### Community 345 - "LuaTable"
-Cohesion: 0.11
-Nodes (22): LuaNode, Address, Key, NativeSize, LuaTKey, Address, NativeSize, Next (+14 more)
+Cohesion: 0.24
+Nodes (11): LuaNode, Address, Key, NativeSize, LuaTKey, Address, NativeSize, Next (+3 more)
 
 ### Community 346 - "Vector2.Vector2"
 Cohesion: 0.29
 Nodes (3): Vector2i, WoWQuestCurrentStep, AreaPoints
 
-### Community 347 - "QuestDescriptorData"
-Cohesion: 0.22
-Nodes (8): QuestDescriptorData, IsCompleted, IsFailed, IsValid, WoWDescriptorQuestFlags, Completed, Failed, None
+### Community 347 - "UISettings"
+Cohesion: 0.14
+Nodes (12): UISettings, EnhancedMode, MainWindowHeight, MainWindowLocationX, MainWindowLocationY, MainWindowState, MainWindowWidth, SettingsWindowHeight (+4 more)
 
-### Community 348 - "Resx"
-Cohesion: 0.20
-Nodes (4): Resx, DefaultValue, Key, ResxName
+### Community 348 - "SettingsWindow"
+Cohesion: 0.07
+Nodes (16): Resx, DefaultValue, Key, ResxName, btnBotConfig, btnClassConfig, btnDevTools, btnPlugins (+8 more)
 
 ### Community 349 - "Arathi Basin Landmark Type"
 Cohesion: 0.15
@@ -1921,16 +1937,20 @@ Cohesion: 0.32
 Nodes (5): ObjectHandlerAttribute, ObjectEntry, ObjectName, ObjectRange, ObjectRangeSqr
 
 ### Community 353 - "MapLoadedEventArgs"
-Cohesion: 0.36
+Cohesion: 0.24
 Nodes (3): MapLoadedEventArgs, IsTiled, Names
 
 ### Community 354 - "LfgDungeonExpansion"
-Cohesion: 0.13
-Nodes (13): LfgDungeonExpansion, ExpansionLevel, HardLevelMax, HardLevelMin, Id, IsValid, LfgDungeonExpansionRecord, LfgId (+5 more)
+Cohesion: 0.17
+Nodes (11): LfgDungeonExpansion, ExpansionLevel, HardLevelMax, HardLevelMin, Id, IsValid, LfgDungeonExpansionRecord, LfgId (+3 more)
 
-### Community 355 - "QuestLogEntry"
-Cohesion: 0.25
-Nodes (5): QuestLogEntry, StateFlag, Complete, Failed, None
+### Community 355 - "WoWItemEnchantment"
+Cohesion: 0.22
+Nodes (7): TemporaryEnchantment, WoWItemEnchantment, ChargesLeft, ExpirationTimestamp, Id, IsValid, Name
+
+### Community 356 - "TrainerFrame"
+Cohesion: 0.10
+Nodes (9): AuctionFrame, IsOpen, TrainerFrame, IsTradeskillTrainer, IsVisible, NumTrainerServices, Selected, AuctionFrame (+1 more)
 
 ### Community 357 - "GossipEntryType"
 Cohesion: 0.15
@@ -1960,9 +1980,9 @@ Nodes (6): MapChangedDelegate, MountHelper, FlyingMounts, GroundMounts, NumMount
 Cohesion: 0.33
 Nodes (5): CoroutineStatus, Faulted, RanToCompletion, Runnable, Stopped
 
-### Community 364 - "WoWMathHelper.IsBehind"
-Cohesion: 0.25
-Nodes (3): MeIsBehind, BehindTarget, IsPlayerBehind
+### Community 364 - "MoveDirection"
+Cohesion: 0.21
+Nodes (8): MoveDirection, Backwards, Forward, None, StrafeLeft, StrafeRight, TurnLeft, TurnRight
 
 ### Community 365 - "Wo WItem Recipe Class"
 Cohesion: 0.15
@@ -1972,21 +1992,21 @@ Nodes (13): WoWItemRecipeClass, Alchemy, Blacksmithing, Book, Cooking, Enchantin
 Cohesion: 0.22
 Nodes (5): main(), process_file(), query_factions(), query_factions_for_entries(), _run_mysql()
 
-### Community 367 - "system_runtime_compilerservices"
-Cohesion: 0.07
-Nodes (8): Tripper.Tools.Math, Buddy.Coroutines, Styx.CommonBot.Coroutines, Bots.DungeonBuddy.Avoidance, Styx.Bot.Properties, Settings, Default, Locale
+### Community 367 - "Styx.Logic.Pathing"
+Cohesion: 0.04
+Nodes (17): Tripper.Tools.Math, Styx.Common, Styx.Logic.Pathing, Buddy.Coroutines, Styx.CommonBot.Coroutines, Bots.DungeonBuddy.Avoidance, Styx.Bot.Properties, Bots.DungeonBuddy.Profiles.Handlers (+9 more)
 
-### Community 368 - "HashSet"
-Cohesion: 0.07
-Nodes (10): BossList, BossIds, TrainingDummies, BgTargeting, GatherableNode, GatherableNodes, AssemblyVerifier, ThreatInfo (+2 more)
+### Community 368 - "BossList"
+Cohesion: 0.33
+Nodes (4): BossList, BossIds, TrainingDummies, Singular.Lists
 
 ### Community 369 - "Copilot Buddy"
 Cohesion: 0.17
 Nodes (11): net10.0-windows7.0, Microsoft.NET.Sdk, MahApps.Metro (2.4.11), Microsoft.CodeAnalysis.CSharp (4.12.0), Microsoft.CodeAnalysis.CSharp.Scripting (4.12.0), System.Drawing.Common (10.0.0), System.IO.FileSystem.Watcher (4.3.0), System.Runtime.Serialization.Xml (4.3.0) (+3 more)
 
 ### Community 370 - "Sota Landmarks"
-Cohesion: 0.11
-Nodes (14): Landmarks, NumMapLandmarks, SotaLandmarks, AllianceDefense, AncientGate, BlueGate, EastGraveyard, GreenGate (+6 more)
+Cohesion: 0.17
+Nodes (12): SotaLandmarks, AllianceDefense, AncientGate, BlueGate, EastGraveyard, GreenGate, HordeDefense, PurpleGate (+4 more)
 
 ### Community 371 - "Wo WGame Object Fields"
 Cohesion: 0.18
@@ -1996,9 +2016,13 @@ Nodes (11): GameObjectFlags, Damaged, Destroyed, InteractionCondition, InUse, Lo
 Cohesion: 0.21
 Nodes (8): GameInput, InputMouseButton, Button4, Button5, Left, Middle, None, Right
 
+### Community 373 - "QuestGiverStatus"
+Cohesion: 0.15
+Nodes (12): QuestGiverStatus, Available, AvailableRepeatable, Incomplete, LowLevelAvailable, LowLevelAvailableRepeatable, LowLevelTurnInRepeatable, None (+4 more)
+
 ### Community 374 - "TextToastComponent"
-Cohesion: 0.10
-Nodes (10): TextToastComponent, FontFamily, FontSize, FontWeight, GuiElement, ShadowColor, TextBlock, TextColor (+2 more)
+Cohesion: 0.11
+Nodes (10): ActionLogger, TextToastComponent, FontFamily, FontSize, FontWeight, GuiElement, ShadowColor, TextBlock (+2 more)
 
 ### Community 375 - "CodeNode"
 Cohesion: 0.29
@@ -2016,17 +2040,21 @@ Nodes (12): WoWItemGlyphClass, DeathKnight, Druid, Hunter, Mage, None, Paladin, 
 Cohesion: 0.17
 Nodes (12): WoWQuestType, Dungeon, Escort, Group, Heroic, Legendary, Life, PvP (+4 more)
 
-### Community 380 - "Totems Module"
-Cohesion: 0.31
-Nodes (4): Totems, NeedToRecallTotems, TotemsDisabled, TotemsInRange
+### Community 380 - "GameObjectInfo"
+Cohesion: 0.21
+Nodes (7): GameObject, GameObjectInfo, BaseAddress, Id, InternalInfo, IsCached, QuestItems
+
+### Community 381 - "IDisposable"
+Cohesion: 0.18
+Nodes (5): ActivitySetter, CleanupHandler, Context, IsDisposed, Owner
 
 ### Community 382 - "Indexed List"
 Cohesion: 0.20
 Nodes (5): IndexedList, Current, CurrentOrDefault, Index, IsCyclic
 
 ### Community 383 - "ProfileException"
-Cohesion: 0.08
-Nodes (18): ProfileAttributeExpectedException, ProfileAttributeExpectedException, ProfileException, ProfileMissingAttributeException, ProfileMissingAttributeException, ProfileMissingElementException, ProfileTagExpectedException, ProfileUnknownAttributeException (+10 more)
+Cohesion: 0.09
+Nodes (17): ProfileAttributeExpectedException, ProfileAttributeExpectedException, ProfileException, ProfileMissingAttributeException, ProfileMissingAttributeException, ProfileMissingElementException, ProfileTagExpectedException, ProfileUnknownAttributeException (+9 more)
 
 ### Community 384 - "BehaviorType"
 Cohesion: 0.12
@@ -2040,9 +2068,9 @@ Nodes (10): WoWSocketColor, Blue, Green, Meta, None, Orange, Prismatic, Purple (
 Cohesion: 0.18
 Nodes (10): RaidTargetMarker, Circle, Cross, Diamond, Moon, None, Skull, Square (+2 more)
 
-### Community 387 - "RelayCommand"
-Cohesion: 0.38
-Nodes (3): RelayCommand, DragMoveCommand, DragResizeCommand
+### Community 387 - "WoWBagSlot"
+Cohesion: 0.17
+Nodes (12): WoWBagSlot, Bag1, Bag2, Bag3, Bag4, Bank1, Bank2, Bank3 (+4 more)
 
 ### Community 388 - "Wo WItem Container Class"
 Cohesion: 0.18
@@ -2060,9 +2088,9 @@ Nodes (11): WoWObjectTypeFlag, AiGroup, AreaTrigger, Container, Corpse, DynamicO
 Cohesion: 0.20
 Nodes (10): BehaviorFlags, All, Combat, Death, FlightPath, Loot, Pull, Rest (+2 more)
 
-### Community 394 - "QuestObjectiveType"
-Cohesion: 0.29
-Nodes (7): QuestObjectiveType, AcquireFactionValue, CollectIntermediateItem, CollectItem, KillMob, Special, UseGameObject
+### Community 394 - "LuaType"
+Cohesion: 0.17
+Nodes (11): LuaType, Boolean, Function, LightUserData, Nil, None, Number, String (+3 more)
 
 ### Community 395 - "Battleground Join Error"
 Cohesion: 0.20
@@ -2085,8 +2113,8 @@ Cohesion: 0.29
 Nodes (6): SpecType, Healer, MeleeDps, None, RangedDps, Tank
 
 ### Community 401 - "LuaValue"
-Cohesion: 0.13
-Nodes (17): Value, LuaTString, Address, Hash, NativeSize, Value, Value, LuaValue (+9 more)
+Cohesion: 0.24
+Nodes (10): Value, Value, LuaValue, Address, Bool, Double, NativeSize, Pointer (+2 more)
 
 ### Community 402 - "CGWorldFrameHitFlags"
 Cohesion: 0.17
@@ -2112,13 +2140,21 @@ Nodes (5): PartyRole, Dps, Healer, None, Tank
 Cohesion: 0.22
 Nodes (6): DiscoBot, ReloginSettings and Windows Credential Manager Vault, PartyGrindSecrets.json, SquadSettings XML, and Start-PartyGrind.bat, PartyGrind QuickStart Guide (3-5 Clients), PartyGrind Squad, Formation and Provisioning Settings, PartyGrind QuickStart Troubleshooting Diagnostics
 
-### Community 408 - "CorpseType"
-Cohesion: 0.40
-Nodes (4): CorpseType, Bones, ResurrectablePvE, ResurrectablePvP
+### Community 408 - "WoWGuid"
+Cohesion: 0.21
+Nodes (5): WoWGuid, Entry, IsValid, RealmId, Type
 
-### Community 409 - "WoWGameObject.GetDataSlot"
-Cohesion: 0.40
-Nodes (3): LockEntry, LockRecord, SpellFocus
+### Community 409 - "WoWSpellSchool"
+Cohesion: 0.20
+Nodes (10): SpellImmunityManager, WoWSpellSchool, Arcane, Fire, Frost, Holy, Nature, None (+2 more)
+
+### Community 410 - "Cache"
+Cohesion: 0.22
+Nodes (3): Cache, HashBucket, HashTableInfo
+
+### Community 411 - "AuraFlags"
+Cohesion: 0.18
+Nodes (11): AuraFlags, AnyEffectActive, Cancellable, FirstEffect, Harmful, NoCaster, NoDuration, None (+3 more)
 
 ### Community 412 - "Party Grind Review 2026"
 Cohesion: 0.39
@@ -2133,16 +2169,16 @@ Cohesion: 0.25
 Nodes (7): DragMoveCommand, DragResizeCommand, PART_ContentHost, PART_Resizer, ResourceDictionary, ContentPresenter, TextBlock
 
 ### Community 415 - "IntPtr"
-Cohesion: 0.03
-Nodes (32): WINDOWPOS, Extensions, Memory, Asm, CacheEnabled, ImageBase, IsProcessOpen, IsThreadOpen (+24 more)
+Cohesion: 0.02
+Nodes (34): WINDOWPOS, Extensions, Memory, Asm, CacheEnabled, ImageBase, IsProcessOpen, IsThreadOpen (+26 more)
 
 ### Community 416 - "Connection"
-Cohesion: 0.24
+Cohesion: 0.29
 Nodes (3): Connection, Instance, IsAvailable
 
-### Community 418 - "Avoid"
-Cohesion: 0.07
-Nodes (21): Avoid, AvoidInfo, IsBlocking, LeashPoint, LeashRadius, LeashRadiusSqr, Location, Radius (+13 more)
+### Community 418 - "AvoidObject"
+Cohesion: 0.16
+Nodes (6): AvoidLocation, Location, AvoidObject, IsValid, Location, Object
 
 ### Community 419 - "WoWDispelType"
 Cohesion: 0.20
@@ -2152,21 +2188,21 @@ Nodes (10): WoWDispelType, All, Curse, Disease, Enrage, Invisibility, Magic, Non
 Cohesion: 0.39
 Nodes (3): convert_file(), convert_folder(), main()
 
-### Community 421 - "WoWSpell.FromId"
-Cohesion: 0.10
-Nodes (13): Spell, LegacySpellManager, GlobalCooldown, KnownSpells, Spell, CurrentCursorSpell, CurrentPendingCursorSpell, KnownSpells (+5 more)
+### Community 421 - "LuaTValue"
+Cohesion: 0.25
+Nodes (6): Value, LuaTValue, Address, NativeSize, Type, NativeLuaTValue
 
 ### Community 422 - "Destroyed Gate Flags"
 Cohesion: 0.25
 Nodes (8): DestroyedGateFlags, Ancient, Blue, Green, None, Purple, Red, Yellow
 
 ### Community 423 - "Exception"
-Cohesion: 0.10
-Nodes (6): CoroutineStoppedException, InstanceNotFoundException, InvalidProcessException, InvalidFileFormatException, ProfileNotFoundException, ProfilePath
+Cohesion: 0.08
+Nodes (11): CoroutineStoppedException, InjectionDesyncException, InjectionException, StatusCode, InjectionSEHException, ExceptionCode, InvalidObjectPointerException, InvalidProcessException (+3 more)
 
 ### Community 424 - "CustomForcedBehavior"
-Cohesion: 0.13
-Nodes (9): CustomForcedBehavior, Args, AttributeNamePair, Branch, Element, IsAttributeProblem, IsDone, SubversionId (+1 more)
+Cohesion: 0.12
+Nodes (9): CustomForcedBehavior, Args, Branch, Element, IConstraintChecker, IsAttributeProblem, IsDone, SubversionId (+1 more)
 
 ### Community 425 - "OverlayWindowBase"
 Cohesion: 0.17
@@ -2176,9 +2212,9 @@ Nodes (9): OverlayWindowBase, AttachedProcess, Canvas, Handle, LayoutGrid, Scale
 Cohesion: 0.25
 Nodes (8): SheathType, Light, Melee, None, Ranged, Rod, Shield, Undetermined
 
-### Community 428 - "FlightPathReason"
-Cohesion: 0.40
-Nodes (5): FlightPathReason, Learn, None, Update, Use
+### Community 428 - "LuaTString"
+Cohesion: 0.24
+Nodes (8): LuaTString, Address, Hash, NativeSize, Value, String, NativeLuaCommonHeader, NativeLuaTString
 
 ### Community 429 - "Wo WGroup Info"
 Cohesion: 0.25
@@ -2196,9 +2232,9 @@ Nodes (8): WoWUnitClassificationType, Elite, Normal, NotSpecified, Rare, RareEli
 Cohesion: 0.29
 Nodes (4): DungeonBuddy, Gatherbuddy, LevelBot, Quest Botbase
 
-### Community 433 - "CombatLogEventArgs"
-Cohesion: 0.08
-Nodes (25): SpellImmunityManager, CombatLogEventArgs, DestFlags, DestGuid, DestName, DestUnit, Event, SourceFlags (+17 more)
+### Community 433 - "ObjectManager.GetObjectsOfType"
+Cohesion: 0.05
+Nodes (30): EnemyUnits, EnemyUnitsPvP, Rest, CorpseAround, PetInCombat, Unit, NearbyFriendlyPlayers, NearbyUnfriendlyUnits (+22 more)
 
 ### Community 434 - "Pet Manager"
 Cohesion: 0.29
@@ -2208,9 +2244,9 @@ Nodes (7): PetType, Felguard, Felhunter, Imp, None, Succubus, Voidwalker
 Cohesion: 0.22
 Nodes (9): IBehaviors, CombatBehavior, CombatBuffBehavior, HealBehavior, MoveToTargetBehavior, PreCombatBuffBehavior, PullBehavior, PullBuffBehavior (+1 more)
 
-### Community 436 - "BlackspotQueryFlags"
-Cohesion: 0.40
-Nodes (4): BlackspotQueryFlags, All, Dynamic, Static
+### Community 436 - "QuestFlags"
+Cohesion: 0.20
+Nodes (10): QuestFlags, All, AutoAccept, Daily, FlagsPVP, None, PartyQuest, Shareable (+2 more)
 
 ### Community 437 - "Copilot Buddy.Party Grind.Tests"
 Cohesion: 0.29
@@ -2224,13 +2260,9 @@ Nodes (7): SotAGateType, Blue, Green, None, Purple, Red, Yellow
 Cohesion: 0.29
 Nodes (7): DifficultyColor, Gray, Green, Orange, Red, Skull, Yellow
 
-### Community 440 - "CorpseFlags"
-Cohesion: 0.22
-Nodes (9): CorpseFlags, Bones, HideCloak, HideHelm, Lootable, None, Unk1, Unk2 (+1 more)
-
-### Community 441 - "AuctionPostTime"
-Cohesion: 0.40
-Nodes (4): AuctionPostTime, Long, Medium, Short
+### Community 440 - "InfoBlock"
+Cohesion: 0.31
+Nodes (6): InfoBlock, Address, Creature, Id, Item, Quest
 
 ### Community 442 - "Logic Type"
 Cohesion: 0.29
@@ -2248,25 +2280,21 @@ Nodes (7): PathGenerationFailStep, FindEndNode, FindPath, FindStartNode, Mesh, N
 Cohesion: 0.29
 Nodes (6): PointLocationType, InFreeAir, InsideStructure, UnderGround, UnderLiquid, Unknown
 
-### Community 446 - "SpellCooldownInfo"
-Cohesion: 0.25
-Nodes (6): SpellCooldownInfo, Duration, IsOnCooldown, SpellId, StartTime, TimeLeft
-
 ### Community 447 - "Unit Pv PState Flags"
 Cohesion: 0.29
 Nodes (7): UnitPvPStateFlags, ContestedPvP, FreeForAllPvP, None, PvP, PvPDesired, Sanctuary
 
 ### Community 449 - "WoWObject"
 Cohesion: 0.04
-Nodes (31): DungeonTargeting, PartyTargetChecker, ObjectInvalidateDelegate, WoWObject, BaseAddress, DescriptorGuid, Distance, Distance2D (+23 more)
+Nodes (32): DungeonTargeting, PartyTargetChecker, ObjectInvalidateDelegate, WoWObject, BaseAddress, DescriptorGuid, Distance, Distance2D (+24 more)
 
 ### Community 450 - "Lua.DoString"
-Cohesion: 0.02
-Nodes (68): ActionReleaseFromCorpse, ForcedQuestPickUp, GiverId, GiverLocation, GiverName, GiverType, IsDone, Me (+60 more)
+Cohesion: 0.03
+Nodes (36): LocationRetriever, BiggestFight, BiggestFriendlyPack, ActionReleaseFromCorpse, ActionRetrieveCorpse, ActionSleep, DecoratorFrameIsVisible, Healing (+28 more)
 
-### Community 451 - "Wo WTotem Type"
-Cohesion: 0.17
-Nodes (7): WoWTotemExtensions, WoWTotemType, Air, Earth, Fire, None, Water
+### Community 451 - "PolyKey"
+Cohesion: 0.32
+Nodes (3): PolyKey, MapId, PolyRef
 
 ### Community 452 - "Wo WItem Projectile Class"
 Cohesion: 0.29
@@ -2284,9 +2312,13 @@ Nodes (8): TraceLineHitFlags, All, Collision, Doodad, Liquid, Nothing, Terrain, 
 Cohesion: 0.50
 Nodes (4): LoginSubmitResult, NotSubmitted, Submitted, Unknown
 
-### Community 457 - "TrainerServiceFilter"
-Cohesion: 0.40
-Nodes (4): TrainerServiceFilter, Available, Unavailable, Used
+### Community 456 - "SotAGateType"
+Cohesion: 0.25
+Nodes (8): SotAGateType, Ancient, Blue, Green, None, Purple, Red, Yellow
+
+### Community 457 - "Logging.WriteDebug"
+Cohesion: 0.05
+Nodes (17): Logger, ForcedQuestTurnIn, IsDone, Location, Me, NpcId, NpcName, QuestId (+9 more)
 
 ### Community 458 - "Resource Manager"
 Cohesion: 0.33
@@ -2328,10 +2360,6 @@ Nodes (6): WoWSocketColor, Blue, Meta, None, Red, Yellow
 Cohesion: 0.50
 Nodes (4): CharacterNameState, LookupFailed, Resolved, UnresolvedPlaceholder
 
-### Community 469 - "Rest"
-Cohesion: 0.67
-Nodes (3): Rest, CorpseAround, PetInCombat
-
 ### Community 470 - "BGBuddy Module"
 Cohesion: 0.40
 Nodes (5): BGBuddy, extractor-csharp, Tripper.Navigation.MeshMapCalculator, MeshViewer 3D, Navigation-C- (Navigation.dll)
@@ -2341,8 +2369,8 @@ Cohesion: 0.50
 Nodes (5): Icons8 Bender Futurama Icon Asset (128px), Bender (Futurama) Character Mascot, Icons8 Pastel Filled-Outline Icon Style (Blue-Gray, Yellow, Purple Stroke), Application UI Icon and Mascot Resource, Robot Head Design (Antenna, Visor, Yellow Eyes, Five-Slot Mouth)
 
 ### Community 473 - "Boss"
-Cohesion: 0.06
-Nodes (28): CorpseRunBreadCrumb, BossAvailableToFaction, Alliance, Both, Horde, Boss, Entry, Faction (+20 more)
+Cohesion: 0.04
+Nodes (41): CorpseRunBreadCrumb, BossAvailableToFaction, Alliance, Both, Horde, Boss, Entry, Faction (+33 more)
 
 ### Community 474 - "Log Type"
 Cohesion: 0.40
@@ -2368,20 +2396,20 @@ Nodes (4): ArmorPenetration, ExpertiseRating, HasteRating, Resilience
 Cohesion: 0.40
 Nodes (4): AuctionType, Bidder, List, Owner
 
-### Community 481 - "MoveResult"
-Cohesion: 0.50
-Nodes (4): MoveResult, Failed, NoWallNearPoint, Succeeded
-
 ### Community 482 - "GuildBankTab"
 Cohesion: 0.14
-Nodes (11): GuildBankTab, CanDeposit, Icon, IsFiltered, IsViewable, Name, NumWithdrawls, RemainingWithdrawals (+3 more)
+Nodes (10): GuildBankTab, CanDeposit, Icon, IsFiltered, IsViewable, Name, NumWithdrawls, RemainingWithdrawals (+2 more)
 
-### Community 483 - "PathType"
-Cohesion: 0.50
-Nodes (3): PathType, Bounce, Circle
+### Community 483 - "CreatureCacheTypeFlags"
+Cohesion: 0.29
+Nodes (7): CreatureCacheTypeFlags, Exotic, GhostVisible, HerbSkin, MineSkin, Salvageable, Tameable
+
+### Community 484 - "LuaState"
+Cohesion: 0.40
+Nodes (5): State, LuaState, Address, Globals, IsValid
 
 ### Community 485 - "DropDatabase"
-Cohesion: 0.28
+Cohesion: 0.24
 Nodes (4): DropDatabase, GameObjects, Mobs, Vendors
 
 ### Community 486 - "QuestCompleteRequirement"
@@ -2432,17 +2460,25 @@ Nodes (4): Bender Head PNG Icon Asset (256x256 Transparent PNG), Bender Robot He
 Cohesion: 0.67
 Nodes (4): Bender Futurama 64px PNG Icon Asset, Bender Robot Character Motif (Futurama), Application / Bot Mascot UI Icon, Icons8 Flat Color Icon Design (Silver-Blue Head, Purple Outline, Antenna, Yellow Eyes, Slotted Mouth)
 
-### Community 500 - "WoWGender"
+### Community 500 - "StatusTextChangedEventArgs"
 Cohesion: 0.50
-Nodes (4): WoWGender, Female, Male, Unknown
+Nodes (4): StatusTextChangedEventArgs, NewStatus, OldStatus, StatusText
+
+### Community 501 - "ReloginTrigger"
+Cohesion: 0.40
+Nodes (5): ReloginTrigger, ClientHung, ClientLoggedOut, None, ProcessExited
+
+### Community 502 - "Iconflags"
+Cohesion: 0.50
+Nodes (4): Iconflags, Bg, ShowInBattlemap, Zone
 
 ### Community 506 - "Targeting"
-Cohesion: 0.06
-Nodes (18): Blacklist, RemoveTargetsFilterDelegate, Targeting, AllowEvents, CollectionRange, DisplayTargetingExceptions, FirstUnit, IncludeElites (+10 more)
+Cohesion: 0.05
+Nodes (19): Blacklist, RemoveTargetsFilterDelegate, Targeting, AllowEvents, CollectionRange, DisplayTargetingExceptions, FirstUnit, IncludeElites (+11 more)
 
 ### Community 542 - "PrioritySelector"
-Cohesion: 0.08
-Nodes (18): Common, Lowbie, Lowbie, Protection, Retribution, Lowbie, Lowbie, Common (+10 more)
+Cohesion: 0.06
+Nodes (22): Common, Lowbie, Lowbie, Lowbie, Protection, Common, Holy, Lowbie (+14 more)
 
 ## Ambiguous Edges - Review These
 - `Battleground Enum (IsBattlegroundFinished 0x00BEA588)` → `WoW Offset Dumper 0.1 Provenance & Credits (3.3.5 Build 12340, Jun 24 2010)`  [AMBIGUOUS]
@@ -2453,23 +2489,23 @@ Nodes (18): Common, Lowbie, Lowbie, Protection, Retribution, Lowbie, Lowbie, Com
   Offsets335.txt · relation: semantically_similar_to
 
 ## Knowledge Gaps
-- **9237 isolated node(s):** `Entry`, `EntryId`, `Name`, `IsOptional`, `Optional` (+9232 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 10333 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **37 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **9261 isolated node(s):** `WantedDruidForm`, `Settings`, `Has4PieceTier11Bonus`, `Has2PieceTier13Bonus`, `Has4PieceTier13Bonus` (+9256 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 10378 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **32 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `GameError` connect `WoW GameError Codes` to `Logging.WriteException`, `system`, `ExecutorRand`, `WoW ItemInfo Metadata`?**
-  _High betweenness centrality (0.131) - this node is a cross-community bridge._
-- **Are the 55 inferred relationships involving `WoWPoint` (e.g. with `LeaderLocation` and `Helpers.GetBestLocationOutsideCluster()`) actually correct?**
-  _`WoWPoint` has 55 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `Entry`, `EntryId`, `Name` to the rest of the system?**
-  _9237 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Why does `WoWUnit` connect `WoWObject Collection Filters` to `WoWPoint`, `Elemental.CreateElementalShamanInstancePullAndCombat`, `WoWInternals Core Extensions`, `WoWUnit Role and Casting`, `WoWGameObject`, `BotRoutines Shared Helpers`, `SpellManager.HasSpell`, `PartyGrind Squad Formation`, `PrioritySelector`, `Battleground`, `List`, `Logger.Write`, `PartyGrindBot`, `RunStatus`, `FlightPaths`, `Spell.Cast`, `ExecutorRand`, `SpellManagerEx Linq Extensions`, `Spell.WaitForCast`, `WoWObject.GetDescriptorField`, `WoWSpell Range and Lookup`, `WoWUnit PowerInfo Modifiers`, `SpellManager Casting API`, `RoutedEventArgs`, `WoWAura`, `Buddy Coroutines Engine`, `NpcResult`, `WoWMovementInfo Structs`, `Memory.Read`, `GatherbuddyBot`, `WoWClass`, `UnitNPCFlags`, `MerchantFrame`, `UnitThreatInfo`, `Wo WPet Spell`, `WoWMovement`, `Unit Flags`, `SquadHealBridge.RunHealerTick`, `Wo WTotem Info`, `QuestObjective`, `Player`, `WoWSpellMechanic`, `QuestObjective`, `WoWPlayer`, `WoWFaction`, `Wo WTotem`, `Dictionary`, `GameWorld`, `WoWRace`, `LevelBot`, `Shapeshift Form`, `ReputationFlags`, `Loot Predictor`, `UnitDynamicFlags`, `DefaultStuckHandler`, `Group`, `Action`, `SpellManager.CanCast`, `UnitFlags2`, `AvoidanceManager`, `BotPoi`, `Dispelling Module`, `Wo WCreature Type`, `TargetingHelper.GetCountWithin`, `Sheath Type`, `Wo WUnit Classification Type`, `ObjectManager.GetObjectsOfType`, `Difficulty Color`, `Unit Pv PState Flags`, `WoWObject`, `Lua.DoString`, `Logging.WriteDebug`, `Per Frame Cached Value`, `Wo WCreature Skin Type`, `Boss`, `WoWUnit.GetThreatInfoFor`, `Wo WState Flag`, `Targeting`?**
+  _High betweenness centrality (0.096) - this node is a cross-community bridge._
+- **Are the 2 inferred relationships involving `WoWUnit` (e.g. with `Not done yet` and `ObjectManager.CreateWoWObject()`) actually correct?**
+  _`WoWUnit` has 2 INFERRED edges - model-reasoned connections that need verification._
+- **What connects `WantedDruidForm`, `Settings`, `Has4PieceTier11Bonus` to the rest of the system?**
+  _9261 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `WoW GameError Codes` be split into smaller, more focused modules?**
   _Cohesion score 0.00273224043715847 - nodes in this community are weakly interconnected._
-- **Why does `WoWUnit` connect `WoWObject Collection Filters` to `WoWPoint`, `Elemental.CreateElementalShamanInstancePullAndCombat`, `WoWPoint.Distance`, `DeathKnight Class Routines`, `WoWUnit Role and Casting`, `BotRoutines Shared Helpers`, `SpellManager.HasSpell`, `PrioritySelector`, `Battleground`, `List`, `Logger.Write`, `PartyGrindBot`, `RunStatus`, `BotPoi`, `Spell.Cast`, `ExecutorRand`, `SpellManagerEx Linq Extensions`, `Spell.WaitForCast`, `WoWObject.ReadDescriptor`, `WoWObject.GetDescriptorField`, `WoWSpell Range and Lookup`, `WoWUnit PowerInfo Modifiers`, `SpellManager Casting API`, `DungeonBuddy`, `MetroWindow`, `WoWAura`, `Buddy Coroutines Engine`, `SquadTankBridge`, `WoWMovementInfo Structs`, `Memory.Read`, `GatherbuddyBot`, `UnitNPCFlags`, `ProfileManager`, `UnitThreatInfo`, `Wo WPet Spell`, `WoWMovement`, `Unit Flags`, `SquadHealBridge.RunHealerTick`, `Wo WTotem Info`, `QuestObjective`, `EventArgs`, `WoWMovement.Move`, `Logging.Write`, `BlackspotManager`, `WoWFaction`, `Unit`, `WoWDynamicObject`, `WoWRace`, `LevelBot`, `Shapeshift Form`, `ReputationFlags`, `Loot Predictor`, `UnitDynamicFlags`, `Group`, `Action`, `Dictionary`, `WoWVehicle`, `UnitFlags2`, `Dispelling Module`, `Wo WCreature Type`, `WoWMathHelper.IsBehind`, `HashSet`, `Totems Module`, `TargetingHelper.GetCountWithin`, `WoWSpell.FromId`, `Sheath Type`, `Wo WUnit Classification Type`, `CombatLogEventArgs`, `Difficulty Color`, `Unit Pv PState Flags`, `WoWObject`, `Lua.DoString`, `Per Frame Cached Value`, `Wo WCreature Skin Type`, `Rest`, `Boss`, `Wo WState Flag`, `WoWGender`, `Targeting`?**
-  _High betweenness centrality (0.093) - this node is a cross-community bridge._
+- **Why does `GameError` connect `WoW GameError Codes` to `Logging.WriteException`, `system`, `ExecutorRand`, `WoW ItemInfo Metadata`?**
+  _High betweenness centrality (0.074) - this node is a cross-community bridge._
 
 ### Low-confidence Hints
 _AMBIGUOUS edges — the extractor was unsure. Verify before acting on these._

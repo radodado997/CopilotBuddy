@@ -53,3 +53,4 @@ datadb/*.backup
 output/
 
 graphify-out/
+graphify-out
