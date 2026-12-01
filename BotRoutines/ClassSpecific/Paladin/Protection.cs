@@ -44,6 +44,55 @@ namespace Singular.ClassSpecific.Paladin
         }
 
 
+        private static WoWPlayer GetSalvationTarget()
+        {
+            if (!StyxWoW.Me.IsInInstance || !StyxWoW.Me.IsInParty)
+                return null;
+
+            return StyxWoW.Me.PartyMembers
+                .FirstOrDefault(p => p != null &&
+                                     p.IsValid &&
+                                     p.IsAlive &&
+                                     !p.IsMe &&
+                                     !Group.Tanks.Contains(p) &&
+                                     p.DistanceSqr <= 30 * 30 &&
+                                     p.InLineOfSpellSight &&
+                                     !p.HasAura("Hand of Salvation") &&
+                                     Unit.NearbyUnfriendlyUnits.Any(u => u.Combat && u.CurrentTargetGuid == p.Guid));
+        }
+
+        private static Composite CreateProtSealBehavior()
+        {
+            return new PrioritySelector(
+                Spell.BuffSelf("Seal of Wisdom",
+                    ret => SpellManager.HasSpell("Seal of Wisdom") && StyxWoW.Me.ManaPercent < 20),
+                Spell.BuffSelf("Seal of Vengeance",
+                    ret => SpellManager.HasSpell("Seal of Vengeance") &&
+                           !SpellManager.HasSpell("Seal of Corruption") &&
+                           (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Vengeance", "Seal of Righteousness"))),
+                Spell.BuffSelf("Seal of Corruption",
+                    ret => SpellManager.HasSpell("Seal of Corruption") &&
+                           (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Corruption", "Seal of Righteousness"))),
+                Spell.BuffSelf("Seal of Righteousness",
+                    ret => SpellManager.HasSpell("Seal of Righteousness") &&
+                           !SpellManager.HasSpell("Seal of Vengeance") &&
+                           !SpellManager.HasSpell("Seal of Corruption") &&
+                           (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Righteousness")))
+                );
+        }
+
+        private static Composite CreateProtJudgementBehavior()
+        {
+            return new PrioritySelector(
+                Spell.Cast("Judgement of Light",
+                    ret => SpellManager.HasSpell("Judgement of Light") &&
+                           ((StyxWoW.Me.HealthPercent < 55 && Common.HasHealingProblems()) ||
+                            !SpellManager.HasSpell("Judgement of Wisdom"))),
+                Spell.Cast("Judgement of Wisdom",
+                    ret => SpellManager.HasSpell("Judgement of Wisdom"))
+                );
+        }
+
         [Class(WoWClass.Paladin)]
         [Spec(TalentSpec.ProtectionPaladin)]
         [Behavior(BehaviorType.Combat)]
@@ -68,15 +117,9 @@ namespace Singular.ClassSpecific.Paladin
                 // WotLK Level 60: Righteous Fury must always be up for threat, solo included.
                 Spell.BuffSelf("Righteous Fury"),
                 Spell.BuffSelf("Holy Shield"),
+                Spell.BuffSelf("Sacred Shield", ret => SpellManager.HasSpell("Sacred Shield")),
 
-                // Seal twisting. If our mana gets stupid low, just throw on wisdom to get some mana back quickly, then put our main seal back on.
-                // This is Seal of Vengeance (Alliance) / Seal of Corruption (Horde) once we get it, Righteousness when we dont.
-                // WotLK uses Seal of Wisdom for mana regen (renamed to Seal of Insight in Cata 4.0.1)
-                // WotLK Level 60: Seal of Vengeance/Corruption need level 64 — guards fall back to Seal of Righteousness.
-                Spell.BuffSelf("Seal of Wisdom", ret => SpellManager.HasSpell("Seal of Wisdom") && StyxWoW.Me.ManaPercent < 25),
-                Spell.BuffSelf("Seal of Vengeance", ret => SpellManager.HasSpell("Seal of Vengeance") && StyxWoW.Me.ManaPercent >= 25 && !SpellManager.HasSpell("Seal of Corruption")),
-                Spell.BuffSelf("Seal of Corruption", ret => SpellManager.HasSpell("Seal of Corruption") && StyxWoW.Me.ManaPercent >= 25),
-                Spell.BuffSelf("Seal of Righteousness", ret => SpellManager.HasSpell("Seal of Righteousness") && StyxWoW.Me.ManaPercent >= 25 && !SpellManager.HasSpell("Seal of Vengeance") && !SpellManager.HasSpell("Seal of Corruption")),
+                CreateProtSealBehavior(),
 
                 // Defensive
                 Spell.BuffSelf("Hand of Freedom",
@@ -94,6 +137,9 @@ namespace Singular.ClassSpecific.Paladin
                 Spell.Cast("Hand of Reckoning",
                     ret => TankManager.Instance.NeedToTaunt.FirstOrDefault(),
                     ret => SingularSettings.Instance.EnableTaunting && StyxWoW.Me.IsInInstance && !Styx.PartyGrind.SquadContext.IsActive),
+                Spell.Cast("Hand of Salvation",
+                    ret => GetSalvationTarget(),
+                    ret => StyxWoW.Me.IsInInstance && StyxWoW.Me.Combat),
 
                 Common.CreatePaladinCombatSelfHeal(),
 
@@ -113,52 +159,46 @@ namespace Singular.ClassSpecific.Paladin
 
                 //Multi target
                 new Decorator(
-                    ret => Unit.UnfriendlyUnitsNearTarget(8f).Any(),
+                    ret => Unit.UnfriendlyUnitsNearTarget(8f).Count() >= 2,
                     new PrioritySelector(
-			// WotLK Level 60: Divine Plea is a level 71 spell — guarded, and never used below 70% health.
-			Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
+                        Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
                         Spell.Cast("Hammer of the Righteous"),
-                        Spell.Cast("Hammer of Justice", ctx => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty),
                         Spell.Cast("Consecration", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
-                        // WotLK: Holy Wrath is a self-centred AoE — it hits undead/demons within 10 yds of us,
-                        // regardless of what the current target is.
-                        Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
                         Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly),
-                        // WotLK: one judgement slot — prefer Wisdom, fall back to Light only if Wisdom is unknown.
-                        Spell.Cast("Judgement of Wisdom", ret => SpellManager.HasSpell("Judgement of Wisdom")),
-                        Safers.EnsureTarget(),
-                        Spell.WaitForCast(false),
-                        Movement.CreateMoveToLosBehavior(),
-                        Movement.CreateFaceTargetBehavior(),
-                        Helpers.Common.CreateAutoAttack(true),
-                        Spell.Cast("Judgement of Light", ret => !SpellManager.HasSpell("Judgement of Wisdom") && SpellManager.HasSpell("Judgement of Light")),
-                        // WotLK Level 60: Shield of Righteousness needs level 75 — guarded, so 75+ keeps the filler.
+                        Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
+                        CreateProtJudgementBehavior(),
                         Spell.Cast("Shield of Righteousness", ret => SpellManager.HasSpell("Shield of Righteousness")),
-                        Spell.Cast("Exorcism", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsUndeadOrDemon()),
+                        Spell.Cast("Hammer of Wrath", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.HealthPercent <= 20),
+                        Spell.Cast("Exorcism",
+                            ret => StyxWoW.Me.CurrentTarget != null &&
+                                   (StyxWoW.Me.HasAura("The Art of War") ||
+                                    (StyxWoW.Me.CurrentTarget.Distance > Spell.GetMeleeRange(StyxWoW.Me.CurrentTarget) &&
+                                     !StyxWoW.Me.IsMoving &&
+                                     StyxWoW.Me.ManaPercent > 50))),
+                        Spell.Cast("Hammer of Justice", ctx => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty),
                         Movement.CreateMoveToMeleeBehavior(true)
                         )),
                 //Single target
-		// WotLK Level 60: Divine Plea needs level 71 — guarded, so it is simply skipped at 60.
-		Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
-                Safers.EnsureTarget(),
-                // WotLK Level 60: Shield of Righteousness needs level 75 — guarded, so 75+ keeps the filler.
+                Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
                 Spell.Cast("Shield of Righteousness", ret => SpellManager.HasSpell("Shield of Righteousness")),
-                Spell.Cast("Hammer of Justice", ret => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty),
-                Spell.Cast("Judgement of Wisdom", ret => SpellManager.HasSpell("Judgement of Wisdom")),
-                Spell.WaitForCast(false),
-                Movement.CreateMoveToLosBehavior(),
-                Movement.CreateFaceTargetBehavior(),
-                Helpers.Common.CreateAutoAttack(true),
-                Spell.Cast("Judgement of Light", ret => !SpellManager.HasSpell("Judgement of Wisdom") && SpellManager.HasSpell("Judgement of Light")),
-                Spell.Cast("Exorcism", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsUndeadOrDemon()),
-                // WotLK: Hammer of Wrath is usable only on targets at 20% health or less.
+                Spell.Cast("Hammer of the Righteous"),
+                CreateProtJudgementBehavior(),
                 Spell.Cast("Hammer of Wrath", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.HealthPercent <= 20),
+                Spell.Cast("Consecration",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           StyxWoW.Me.CurrentTarget.Distance <= 8 &&
+                           StyxWoW.Me.ManaPercent > 30 &&
+                           (StyxWoW.Me.CurrentTarget.IsBoss() ||
+                            Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount)),
                 Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly),
-                // Don't waste mana on cons if its not a boss.
-                Spell.Cast("Consecration", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
-                // WotLK: Holy Wrath is a self-centred AoE — it hits undead/demons within 10 yds of us,
-                // regardless of what the current target is.
                 Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
+                Spell.Cast("Exorcism",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           (StyxWoW.Me.HasAura("The Art of War") ||
+                            (StyxWoW.Me.CurrentTarget.Distance > Spell.GetMeleeRange(StyxWoW.Me.CurrentTarget) &&
+                             !StyxWoW.Me.IsMoving &&
+                             StyxWoW.Me.ManaPercent > 50))),
+                Spell.Cast("Hammer of Justice", ret => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty),
                 Movement.CreateMoveToMeleeBehavior(true));
         }
 
@@ -197,7 +237,14 @@ namespace Singular.ClassSpecific.Paladin
                         ret => TankManager.Instance.NeedToTaunt.FirstOrDefault(),
                         ret => SingularSettings.Instance.EnableTaunting && !Styx.PartyGrind.SquadContext.IsActive && TankManager.Instance.NeedToTaunt.Count != 0),
                     // WotLK Level 60: Avenging Wrath is a level 70 trainer ability — guarded, used again from 70.
-                    Spell.BuffSelf("Avenging Wrath", ret => SpellManager.HasSpell("Avenging Wrath")),
+                    Spell.BuffSelf("Avenging Wrath",
+                        ret => SpellManager.HasSpell("Avenging Wrath") &&
+                               !StyxWoW.Me.HasAura("Forbearance") &&
+                               StyxWoW.Me.HealthPercent > 60 &&
+                               (StyxWoW.Me.CurrentTarget != null &&
+                                (StyxWoW.Me.CurrentTarget.IsBoss() ||
+                                 (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 50)) ||
+                                Unit.NearbyUnfriendlyUnits.Count(u => u.Combat && u.Distance <= 10) >= 3)),
                     Spell.BuffSelf(
                         "Lay on Hands",
                         ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.LayOnHandsHealth && !StyxWoW.Me.HasAura("Forbearance")),

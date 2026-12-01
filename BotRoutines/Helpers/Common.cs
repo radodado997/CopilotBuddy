@@ -104,7 +104,7 @@ namespace Singular.Helpers
                     ret => onUnit != null && onUnit(ret) != null && onUnit(ret).IsCasting && onUnit(ret).CanInterruptCurrentSpellCast,
                     new PrioritySelector(
                         Spell.Cast("Avenger's Shield", onUnit),
-                        Spell.Cast("Hammer of Justice", onUnit),
+                        Spell.Cast("Hammer of Justice", onUnit, ret => !onUnit(ret).IsBoss()),
                         Spell.Cast("Repentance", onUnit,
                             ret => onUnit(ret).IsPlayer || onUnit(ret).IsDemon || onUnit(ret).IsHumanoid ||
                                     onUnit(ret).IsDragon || onUnit(ret).IsGiant || onUnit(ret).IsUndead),
@@ -133,7 +133,7 @@ namespace Singular.Helpers
 
 
                         // Racials last.
-                        Spell.Cast("Arcane Torrent", onUnit),
+                        new Throttle(1, Spell.Cast("Arcane Torrent", onUnit)),
                 // Don't waste stomp on bosses. They can't be stunned 99% of the time!
                         Spell.Cast("War Stomp", onUnit, ret => !onUnit(ret).IsBoss() && onUnit(ret).Distance < 8)
                         ));

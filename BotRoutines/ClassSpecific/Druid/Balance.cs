@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 using Singular.Dynamics;
@@ -8,6 +9,7 @@ using Singular.Settings;
 using Styx;
 using Styx.Combat.CombatRoutine;
 using Styx.Logic.Combat;
+using Styx.Logic.Pathing;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
 
@@ -19,6 +21,9 @@ namespace Singular.ClassSpecific.Druid
     {
         # region Properties & Fields
 
+        private static DateTime _lastLunarEclipse = DateTime.MinValue;
+        private static bool _fishSolarEclipse;
+
         private static int StarfallRange { get { return TalentManager.HasGlyph("Focus") ? 20 : 40; } }
 
         private static string BoomkinDpsSpell
@@ -26,18 +31,64 @@ namespace Singular.ClassSpecific.Druid
             get
             {
                 if (StyxWoW.Me.HasAura("Eclipse (Solar)"))
+                {
+                    _fishSolarEclipse = false;
                     return "Wrath";
+                }
 
                 if (StyxWoW.Me.HasAura("Eclipse (Lunar)"))
+                {
+                    _lastLunarEclipse = DateTime.UtcNow;
+                    _fishSolarEclipse = true;
                     return "Starfire";
+                }
+
+                if (_fishSolarEclipse)
+                {
+                    if ((DateTime.UtcNow - _lastLunarEclipse).TotalSeconds > 30)
+                        _fishSolarEclipse = false;
+                    else if (SpellManager.HasSpell("Starfire"))
+                        return "Starfire";
+                }
 
                 return "Wrath";
             }
         }
 
+        private static IEnumerable<WoWUnit> GetEngagedUnits()
+        {
+            return Unit.NearbyUnfriendlyUnits.Where(u =>
+                u.Combat &&
+                !u.IsCrowdControlled() &&
+                (u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember));
+        }
+
+        private static bool IsStarfallSafe()
+        {
+            if (StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsBoss())
+                return true;
+
+            return !Unit.NearbyUnfriendlyUnits.Any(u =>
+                !u.Combat &&
+                !u.IsCrowdControlled() &&
+                u.Distance <= StarfallRange + 5);
+        }
+
+        private static WoWPlayer GetHealerInnervateTarget()
+        {
+            return Group.Healers.FirstOrDefault(h =>
+                !h.IsMe &&
+                !h.Dead &&
+                !h.IsGhost &&
+                h.DistanceSqr <= 30 * 30 &&
+                h.InLineOfSpellSight &&
+                h.ManaPercent <= 25 &&
+                !h.HasAura("Innervate"));
+        }
+
         static WoWUnit BestAoeTarget
         {
-            get { return Clusters.GetBestUnitForCluster(Unit.NearbyUnfriendlyUnits.Where(u => u.Combat && !u.IsCrowdControlled()), ClusterType.Radius, 8f); }
+            get { return Clusters.GetBestUnitForCluster(GetEngagedUnits(), ClusterType.Radius, 8f); }
         }
 
         #endregion
@@ -53,7 +104,6 @@ namespace Singular.ClassSpecific.Druid
         {
             Common.WantedDruidForm = ShapeshiftForm.Moonkin;
             return new PrioritySelector(
-                Spell.WaitForCast(true),
                 Spell.WaitForCastOrChannel(),
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),
@@ -76,35 +126,37 @@ namespace Singular.ClassSpecific.Druid
                 Movement.CreateFaceTargetBehavior(),
 
                 // Ensure we do /petattack if we have treants up.
-                Helpers.Common.CreateAutoAttack(true),
+                Helpers.Common.CreatePetAttack(),
                 Helpers.Common.CreateInterruptSpellCast(ret => StyxWoW.Me.CurrentTarget),
 
                 new Decorator(
-                    ret => Unit.UnfriendlyUnitsNearTarget(10f).Count() >= 3,
+                    ret => GetEngagedUnits().Count() >= 3,
                     new PrioritySelector(
                         // WotLK QC: Removed Eclipse (Solar)/(Lunar) gates — in WotLK Eclipse only buffs Wrath damage or Starfire crit,
                         // it does NOT buff Nature/Arcane schools like in Cata. Use cooldowns on CD.
                         Spell.CastOnGround("Force of Nature", 
-                            ret => StyxWoW.Me.CurrentTarget.Location),
+                            ret => StyxWoW.Me.CurrentTarget != null ? StyxWoW.Me.CurrentTarget.Location : WoWPoint.Zero),
                         Spell.Cast("Starfall", 
                             ret => StyxWoW.Me, 
-                            ret => SingularSettings.Instance.Druid.UseStarfall),
+                            ret => SingularSettings.Instance.Druid.UseStarfall && IsStarfallSafe()),
                 
                         Spell.Cast("Moonfire", 
-                            ret => Unit.NearbyUnfriendlyUnits.FirstOrDefault(u => 
-                                        u.Combat && !u.IsCrowdControlled() && !u.HasMyAura("Moonfire"))),
+                            ret => GetEngagedUnits().FirstOrDefault(u => !u.HasMyAura("Moonfire") && u.InLineOfSpellSight)),
                         Spell.Cast("Insect Swarm", 
-                            ret => Unit.NearbyUnfriendlyUnits.FirstOrDefault(u => 
-                                        u.Combat && !u.IsCrowdControlled() && !u.HasMyAura("Insect Swarm")))
+                            ret => GetEngagedUnits().FirstOrDefault(u => !u.HasMyAura("Insect Swarm") && u.InLineOfSpellSight))
                         )),
 
                 // Refresh MF/SF
                 Spell.Cast("Moonfire", 
-                    ret => (StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Moonfire", true).TotalSeconds < 3) ||
-                            StyxWoW.Me.IsMoving),
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           ((StyxWoW.Me.CurrentTarget.HealthPercent > 20 && StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Moonfire", true).TotalSeconds < 2) ||
+                            StyxWoW.Me.IsMoving)),
 
-                // Make sure we keep IS up. Clip the last tick. (~3s)
-                Spell.Cast("Insect Swarm", ret => StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Insect Swarm", true).TotalSeconds < 3),
+                // Make sure we keep IS up. Clip the last tick. (~2s)
+                Spell.Cast("Insect Swarm",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           StyxWoW.Me.CurrentTarget.HealthPercent > 20 &&
+                           StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Insect Swarm", true).TotalSeconds < 2),
 
                 // Cast Typhoon if we have it
                 Spell.Cast("Typhoon", ret => SingularSettings.Instance.Druid.UseTyphoon && SpellManager.HasSpell("Typhoon")),
@@ -112,7 +164,7 @@ namespace Singular.ClassSpecific.Druid
                 // And then just spam Wrath/Starfire
                 Spell.Cast("Wrath", ret => BoomkinDpsSpell == "Wrath"),
                 Spell.Cast("Starfire", ret => BoomkinDpsSpell == "Starfire"))),
-                Movement.CreateMoveToTargetBehavior(true, 32f)
+                Movement.CreateMoveToTargetBehavior(true, 27f)
                 );
         }
 
@@ -129,7 +181,6 @@ namespace Singular.ClassSpecific.Druid
         {
             Common.WantedDruidForm = ShapeshiftForm.Moonkin;
             return new PrioritySelector(
-                Spell.WaitForCast(true),
                 Spell.WaitForCastOrChannel(),
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),
@@ -146,7 +197,7 @@ namespace Singular.ClassSpecific.Druid
                 Movement.CreateFaceTargetBehavior(),
 
                 // Ensure we do /petattack if we have treants up.
-                Helpers.Common.CreateAutoAttack(true),
+                Helpers.Common.CreatePetAttack(),
                 Helpers.Common.CreateInterruptSpellCast(ret => StyxWoW.Me.CurrentTarget),
 
                 // Spread MF/IS
@@ -167,7 +218,7 @@ namespace Singular.ClassSpecific.Druid
                 // And then just spam Wrath/Starfire
                 Spell.Cast("Wrath", ret => BoomkinDpsSpell == "Wrath"),
                 Spell.Cast("Starfire", ret => BoomkinDpsSpell == "Starfire"))),
-                Movement.CreateMoveToTargetBehavior(true, 32f)
+                Movement.CreateMoveToTargetBehavior(true, 27f)
                 );
         }
 
@@ -184,7 +235,6 @@ namespace Singular.ClassSpecific.Druid
         {
             Common.WantedDruidForm = ShapeshiftForm.Moonkin;
             return new PrioritySelector(
-                Spell.WaitForCast(true),
                 Spell.WaitForCastOrChannel(),
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),
@@ -192,61 +242,82 @@ namespace Singular.ClassSpecific.Druid
 
                 //Inervate
                 Spell.Buff("Innervate",
-                    ret => (from raidMember in StyxWoW.Me.RaidMemberInfos
-                                let player = raidMember.ToPlayer()
-                                where player != null && raidMember.HasRole(WoWPartyMember.GroupRole.Healer) && player.ManaPercent <= 15
-                                select player).FirstOrDefault()),
+                    ret => GetHealerInnervateTarget(),
+                    ret => StyxWoW.Me.Combat),
 
                 Spell.BuffSelf("Innervate", 
-                    ret => StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Druid.InnervateMana),
+                    ret => StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Druid.InnervateMana &&
+                           !StyxWoW.Me.HasAura("Innervate")),
                 Spell.BuffSelf("Moonkin Form"),
+                Spell.BuffSelf("Barkskin",
+                    ret => StyxWoW.Me.IsCrowdControlled() ||
+                           StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Druid.BalanceBarkskinHealth),
 
                 Safers.EnsureTarget(),
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
 
                 // Ensure we do /petattack if we have treants up.
-                Helpers.Common.CreateAutoAttack(true),
+                Helpers.Common.CreatePetAttack(),
                 Helpers.Common.CreateInterruptSpellCast(ret => StyxWoW.Me.CurrentTarget),
 
                 // WotLK QC: Removed Eclipse gates — WotLK Eclipse doesn't buff Starfall/Treant damage schools
                 Spell.Cast("Starfall", 
                     ret => StyxWoW.Me, 
-                    ret => SingularSettings.Instance.Druid.UseStarfall && StyxWoW.Me.CurrentTarget.IsBoss()),
+                    ret => SingularSettings.Instance.Druid.UseStarfall &&
+                           StyxWoW.Me.CurrentTarget != null &&
+                           StyxWoW.Me.CurrentTarget.IsBoss()),
                 Spell.CastOnGround("Force of Nature", 
-                    ret => StyxWoW.Me.CurrentTarget.Location, 
-                    ret => StyxWoW.Me.CurrentTarget.IsBoss()),
+                    ret => StyxWoW.Me.CurrentTarget != null ? StyxWoW.Me.CurrentTarget.Location : WoWPoint.Zero, 
+                    ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsBoss()),
+                Spell.Buff("Faerie Fire",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           SpellManager.HasSpell("Faerie Fire") &&
+                           (StyxWoW.Me.CurrentTarget.IsBoss() || (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 50)) &&
+                           !StyxWoW.Me.CurrentTarget.HasAura("Faerie Fire") &&
+                           !StyxWoW.Me.CurrentTarget.HasAura("Faerie Fire (Feral)")),
 
                 new Decorator(
-                    ret => Unit.UnfriendlyUnitsNearTarget(10f).Count() >= 3,
+                    ret => GetEngagedUnits().Count() >= 3,
                     new PrioritySelector(
                         // WotLK QC: Removed Eclipse gates from AoE cooldowns (same root cause as single-target)
                         Spell.CastOnGround("Force of Nature",
-                            ret => StyxWoW.Me.CurrentTarget.Location),
+                            ret => BestAoeTarget != null ? BestAoeTarget.Location : (StyxWoW.Me.CurrentTarget != null ? StyxWoW.Me.CurrentTarget.Location : WoWPoint.Zero)),
                         Spell.Cast("Starfall",
                             ret => StyxWoW.Me,
-                            ret => SingularSettings.Instance.Druid.UseStarfall),
-
+                            ret => SingularSettings.Instance.Druid.UseStarfall && IsStarfallSafe()),
+                        Spell.CastOnGround("Hurricane",
+                            ret => BestAoeTarget != null ? BestAoeTarget.Location : WoWPoint.Zero,
+                            ret => !StyxWoW.Me.IsMoving &&
+                                   StyxWoW.Me.ManaPercent > 30 &&
+                                   GetEngagedUnits().Count(u => u.HealthPercent > 30) >= 3 &&
+                                   BestAoeTarget != null &&
+                                   Clusters.GetClusterCount(BestAoeTarget, GetEngagedUnits(), ClusterType.Radius, 10f) >= 3),
                         Spell.Cast("Moonfire",
-                            ret => Unit.NearbyUnfriendlyUnits.FirstOrDefault(u => 
-                                        u.Combat && !u.IsCrowdControlled() && !u.HasMyAura("Moonfire"))),
+                            ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 30 && !u.HasMyAura("Moonfire") && u.InLineOfSpellSight),
+                            ret => GetEngagedUnits().Count(u => u.HasMyAura("Moonfire")) < 3),
                         Spell.Cast("Insect Swarm",
-                            ret => Unit.NearbyUnfriendlyUnits.FirstOrDefault(u => 
-                                        u.Combat && !u.IsCrowdControlled() &&!u.HasMyAura("Insect Swarm")))
+                            ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 30 && !u.HasMyAura("Insect Swarm") && u.InLineOfSpellSight),
+                            ret => GetEngagedUnits().Count(u => u.HasMyAura("Insect Swarm")) < 3)
                         )),
 
                 // Refresh MF
-                Spell.Cast("Moonfire",
-                    ret => StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Moonfire", true).TotalSeconds < 3 ||
-                            StyxWoW.Me.IsMoving),
+                new Throttle(1, Spell.Cast("Moonfire",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           (((StyxWoW.Me.CurrentTarget.IsBoss() || StyxWoW.Me.CurrentTarget.HealthPercent > 25) &&
+                             StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Moonfire", true).TotalSeconds < 2) ||
+                            StyxWoW.Me.IsMoving))),
 
-                // Make sure we keep IS up. Clip the last tick. (~3s)
-                Spell.Cast("Insect Swarm", ret => StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Insect Swarm", true).TotalSeconds < 3),
+                // Make sure we keep IS up. Clip the last tick. (~2s)
+                new Throttle(1, Spell.Cast("Insect Swarm",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           (StyxWoW.Me.CurrentTarget.IsBoss() || StyxWoW.Me.CurrentTarget.HealthPercent > 25) &&
+                           StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Insect Swarm", true).TotalSeconds < 2)),
 
                 // And then just spam Wrath/Starfire
                 Spell.Cast("Wrath", ret => BoomkinDpsSpell == "Wrath"),
                 Spell.Cast("Starfire", ret => BoomkinDpsSpell == "Starfire"))),
-                Movement.CreateMoveToTargetBehavior(true, 32f)
+                Movement.CreateMoveToTargetBehavior(true, 27f)
                 );
         }
 

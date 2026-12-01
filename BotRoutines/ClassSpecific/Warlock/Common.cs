@@ -1,4 +1,4 @@
-﻿using System.Linq;
+using System.Linq;
 using System.Threading;
 using Singular.Dynamics;
 using Singular.Helpers;
@@ -18,13 +18,23 @@ namespace Singular.ClassSpecific.Warlock
     {
         // All WotLK healthstone item entry IDs (Minor/Lesser/Healthstone/Greater/Major/Fel/Demonic ranks)
         private static readonly uint[] HealthstoneEntries = { 5512, 5511, 5509, 5510, 9421, 22103, 36892, 36893, 36894, 36895 };
+        internal const uint SoulShardEntry = 6265;
+
+        internal static int SoulShardCount
+        {
+            get
+            {
+                return (int)StyxWoW.Me.BagItems.Sum(i => i != null && i.IsValid && i.Entry == SoulShardEntry ? i.StackCount : 0);
+            }
+        }
+
         private static bool NeedToCreateHealthStone
         {
             get
             {
                 // ActualSpell is null for item-use spells not in the player's spellbook;
                 // check by item entry ID instead.
-                return !StyxWoW.Me.CarriedItems.Any(i => HealthstoneEntries.Contains(i.Entry));
+                return SoulShardCount >= 2 && !StyxWoW.Me.CarriedItems.Any(i => HealthstoneEntries.Contains(i.Entry));
             }
         }
 
@@ -32,7 +42,7 @@ namespace Singular.ClassSpecific.Warlock
         {
             get
             {
-                return !StyxWoW.Me.CarriedItems.Any(i => i.ItemSpells.Any(s => s.ActualSpell != null && s.ActualSpell.Name == "Soulstone Resurrection"));
+                return SoulShardCount >= 2 && !StyxWoW.Me.CarriedItems.Any(i => i.ItemSpells.Any(s => s.ActualSpell != null && s.ActualSpell.Name == "Soulstone Resurrection"));
             }
         }
 
@@ -46,7 +56,7 @@ namespace Singular.ClassSpecific.Warlock
         public static Composite CreateWarlockPreCombatBuffs()
         {
             return new PrioritySelector(
-                Spell.WaitForCast(true),
+                Spell.WaitForCastOrChannel(),
                 Spell.BuffSelf("Create Healthstone", ret => NeedToCreateHealthStone),
                 Spell.BuffSelf("Create Soulstone", ret => NeedToCreateSoulStone),
                 new Decorator(
@@ -82,6 +92,7 @@ namespace Singular.ClassSpecific.Warlock
             return new PrioritySelector(
                 // Tap earlier and only when health allows, so we never run dry mid-fight.
                 Spell.BuffSelf("Life Tap", ret => StyxWoW.Me.ManaPercent < 35 && StyxWoW.Me.HealthPercent > 50),
+                Spell.BuffSelf("Life Tap", ret => StyxWoW.Me.IsMoving && StyxWoW.Me.ManaPercent < 65 && StyxWoW.Me.HealthPercent > 75),
                 Item.CreateUsePotionAndHealthstone(50, 10)
                 );
         }

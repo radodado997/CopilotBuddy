@@ -74,7 +74,8 @@ namespace Singular.ClassSpecific.Paladin
                     new Decorator(
                         ret => TalentManager.CurrentSpec != TalentSpec.HolyPaladin,
                         new PrioritySelector(
-                            Spell.BuffSelf("Righteous Fury", ret => TalentManager.CurrentSpec == TalentSpec.ProtectionPaladin && StyxWoW.Me.IsInParty),
+                            Spell.BuffSelf("Righteous Fury", ret => TalentManager.CurrentSpec == TalentSpec.ProtectionPaladin),
+                            Spell.BuffSelf("Sacred Shield", ret => TalentManager.CurrentSpec == TalentSpec.ProtectionPaladin && SpellManager.HasSpell("Sacred Shield")),
                             new Decorator(
                                 ret => !Styx.PartyGrind.SquadContext.IsActive || !(Styx.PartyGrind.SquadContext.ActiveSettings?.EnableCrossPartyBuffs ?? true) ||
                                        CopilotBuddy.Bots.PartyGrind.Logic.SquadPartyBuffService.IsNonHolyPaladinAuraOwner(StyxWoW.Me, Styx.PartyGrind.SquadContext.GetLeaderStateSnapshot()),

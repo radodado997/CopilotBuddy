@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using CommonBehaviors.Actions;
 using Singular.Dynamics;
@@ -24,6 +25,14 @@ namespace Singular.ClassSpecific.Mage
         private static bool HasFrostfireBolt { get { return SpellManager.HasSpell("Frostfire Bolt"); } }
         private static bool HasMirrorImage { get { return SpellManager.HasSpell("Mirror Image"); } }
 
+        private static IEnumerable<WoWUnit> GetEngagedInstanceUnits()
+        {
+            return Unit.NearbyUnfriendlyUnits.Where(u =>
+                u.Combat &&
+                !u.IsCrowdControlled() &&
+                (u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember));
+        }
+
         #region Normal Rotation
 
         [Class(WoWClass.Mage)]
@@ -37,8 +46,8 @@ namespace Singular.ClassSpecific.Mage
                 Common.CreateStayAwayFromFrozenTargetsBehavior(),
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
-                Helpers.Common.CreateAutoAttack(true),
-                Spell.WaitForCast(true),
+                Spell.WaitForCastOrChannel(),
+                Helpers.Common.CreatePetAttack(),
                 new Decorator(ctx => SingularSettings.Instance.DisablePetUsage && StyxWoW.Me.GotAlivePet,
                     new Action(ctx => Lua.DoString("PetDismiss()"))),
                 // We want our pet alive !
@@ -51,7 +60,7 @@ namespace Singular.ClassSpecific.Mage
                 // WotLK Level 60: no Frostfire Bolt (75) — Fireball is the frost-immune fallback.
                 Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt),
                 Spell.Cast("Fireball"),
-                Movement.CreateMoveToTargetBehavior(true, 32f)
+                Movement.CreateMoveToTargetBehavior(true, 27f)
                 );
         }
 
@@ -66,9 +75,8 @@ namespace Singular.ClassSpecific.Mage
                 Common.CreateStayAwayFromFrozenTargetsBehavior(),
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
-                Helpers.Common.CreateAutoAttack(true),
-                Spell.WaitForCast(true),
                 Spell.WaitForCastOrChannel(),
+                Helpers.Common.CreatePetAttack(),
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),
                     new PrioritySelector(
@@ -114,30 +122,32 @@ namespace Singular.ClassSpecific.Mage
                 Common.CreateMagePolymorphOnAddBehavior(),
                 // Rotation
                 Spell.Cast("Deep Freeze", 
-                    ret => StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
-                           StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
-                           StyxWoW.Me.CurrentTarget.HasAura("Frost Nova")),
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           (StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova"))),
                 new Decorator(
-                    ret => HasFrostfireBolt && StyxWoW.Me.ActiveAuras.ContainsKey("Brain Freeze"),
+                    ret => StyxWoW.Me.HasAnyAura("Fireball!", "Brain Freeze") && StyxWoW.Me.CurrentTarget != null,
                     new PrioritySelector(
-                        Spell.Cast("Frostfire Bolt"),
-                        Spell.Cast("Fireball")
+                        Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire) && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
+                        Spell.Cast("Fireball", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire))
                         )),
                 // WotLK Level 60: Ice Lance is level 66 — inert until trained.
                 Spell.Cast("Ice Lance",
                     ret => HasIceLance &&
+                           StyxWoW.Me.CurrentTarget != null &&
                            (StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
                             StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
                             StyxWoW.Me.CurrentTarget.HasAura("Frost Nova") ||
                             StyxWoW.Me.IsMoving)),
                 // Level 60 movement filler: instant Fire Blast instead of Ice Lance.
                 Spell.Cast("Fire Blast",
-                    ret => StyxWoW.Me.IsMoving && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
-                Spell.Cast("Frostbolt", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
+                    ret => StyxWoW.Me.IsMoving && StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
+                Spell.Cast("Frostbolt", ret => StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
                 // Frost-immune targets.
-                Spell.Cast("Fireball", ret => StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
-                Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt))),
-                Movement.CreateMoveToTargetBehavior(true, 32f)
+                Spell.Cast("Fireball", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
+                Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)))),
+                Movement.CreateMoveToTargetBehavior(true, 27f)
                 );
         }
 
@@ -157,9 +167,8 @@ namespace Singular.ClassSpecific.Mage
                 Common.CreateStayAwayFromFrozenTargetsBehavior(),
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
-                Helpers.Common.CreateAutoAttack(true),
-                Spell.WaitForCast(true),
                 Spell.WaitForCastOrChannel(),
+                Helpers.Common.CreatePetAttack(),
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),
                     new PrioritySelector(
@@ -195,10 +204,10 @@ namespace Singular.ClassSpecific.Mage
                            StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova")),
                 new Decorator(
-                    ret => HasFrostfireBolt && StyxWoW.Me.ActiveAuras.ContainsKey("Brain Freeze"),
+                    ret => StyxWoW.Me.HasAnyAura("Fireball!", "Brain Freeze") && StyxWoW.Me.CurrentTarget != null,
                     new PrioritySelector(
-                        Spell.Cast("Frostfire Bolt"),
-                        Spell.Cast("Fireball")
+                        Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire) && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
+                        Spell.Cast("Fireball", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire))
                         )),
                 // WotLK Level 60: Ice Lance is level 66 — inert until trained.
                 Spell.Cast("Ice Lance",
@@ -212,7 +221,7 @@ namespace Singular.ClassSpecific.Mage
                     ret => StyxWoW.Me.IsMoving && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
                 Spell.Cast("Frostbolt"))),
 
-                Movement.CreateMoveToTargetBehavior(true, 32f)
+                Movement.CreateMoveToTargetBehavior(true, 27f)
                 );
         }
 
@@ -231,16 +240,17 @@ namespace Singular.ClassSpecific.Mage
                 Safers.EnsureTarget(),
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
-                Helpers.Common.CreateAutoAttack(true),
-                Spell.WaitForCast(true),
                 Spell.WaitForCastOrChannel(),
+                Helpers.Common.CreatePetAttack(),
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),
                     new PrioritySelector(
 
+                new Decorator(ctx => SingularSettings.Instance.DisablePetUsage && StyxWoW.Me.GotAlivePet,
+                    new Action(ctx => Lua.DoString("PetDismiss()"))),
                 // We want our pet alive !
                 new Decorator(
-                    ret => !StyxWoW.Me.GotAlivePet && PetManager.PetTimer.IsFinished && SpellManager.CanCast("Summon Water Elemental"),
+                    ret => !SingularSettings.Instance.DisablePetUsage && !StyxWoW.Me.GotAlivePet && PetManager.PetTimer.IsFinished && SpellManager.CanCast("Summon Water Elemental"),
                     new Sequence(
                         new Action(ret => PetManager.CallPet("Summon Water Elemental")),
                         Helpers.Common.CreateWaitForLagDuration())),
@@ -250,66 +260,122 @@ namespace Singular.ClassSpecific.Mage
                     ret => StyxWoW.Me.ActiveAuras.ContainsKey("Ice Block"),
                     new ActionIdle()),
                 Spell.BuffSelf("Ice Block", ret => StyxWoW.Me.HealthPercent < 20 && !StyxWoW.Me.ActiveAuras.ContainsKey("Hypothermia")),
+                Spell.BuffSelf("Ice Barrier", ret => StyxWoW.Me.HealthPercent <= 80 || Unit.NearbyUnfriendlyUnits.Any(u => u.Combat && u.CurrentTargetGuid == StyxWoW.Me.Guid)),
+
+                Common.CreateMageRemoveCurseBehavior(),
+                Common.CreateUseManaGemBehavior(ret => StyxWoW.Me.ManaPercent < 75),
 
                 // Cooldowns
-                Spell.BuffSelf("Evocation", ret => StyxWoW.Me.ManaPercent < 30),
+                Spell.BuffSelf("Evocation",
+                    ret => !StyxWoW.Me.IsMoving &&
+                           (StyxWoW.Me.ManaPercent < 25 || (TalentManager.HasGlyph("Evocation") && StyxWoW.Me.HealthPercent < 40))),
                 // WotLK Level 60: Mirror Image is level 80.
-                Spell.BuffSelf("Mirror Image", ret => HasMirrorImage),
-                Spell.BuffSelf("Fire Ward", ret => StyxWoW.Me.HealthPercent <= 75),
-                Spell.BuffSelf("Icy Veins"),
+                Spell.BuffSelf("Mirror Image",
+                    ret => HasMirrorImage &&
+                           StyxWoW.Me.CurrentTarget != null &&
+                           (StyxWoW.Me.CurrentTarget.IsBoss() || GetEngagedInstanceUnits().Count() >= 3)),
+                Spell.BuffSelf("Icy Veins",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           (StyxWoW.Me.CurrentTarget.IsBoss() ||
+                            (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 50) ||
+                            GetEngagedInstanceUnits().Count() >= 3)),
+                Spell.BuffSelf("Cold Snap",
+                    ret => SpellManager.HasSpell("Cold Snap") &&
+                           StyxWoW.Me.CurrentTarget != null &&
+                           StyxWoW.Me.CurrentTarget.IsBoss() &&
+                           StyxWoW.Me.CurrentTarget.HealthPercent > 20 &&
+                           !StyxWoW.Me.HasAura("Icy Veins") &&
+                           SpellManager.HasSpell("Icy Veins") &&
+                           SpellManager.Spells["Icy Veins"].Cooldown),
 
-                Common.CreateUseManaGemBehavior(ret => StyxWoW.Me.ManaPercent < 80),
+                Pet.CreateCastPetActionOnLocation(
+                    "Freeze",
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           !StyxWoW.Me.Mounted &&
+                           !StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") &&
+                           !StyxWoW.Me.CurrentTarget.HasAura("Freeze") &&
+                           !StyxWoW.Me.CurrentTarget.HasAura("Frost Nova") &&
+                           StyxWoW.Me.GotAlivePet &&
+                           StyxWoW.Me.Pet.ManaPercent >= 12),
+
                 // AoE comes first
                 new Decorator(
-                    ret => Unit.UnfriendlyUnitsNearTarget(10f).Count() >= 3,
+                    ret => GetEngagedInstanceUnits().Count() >= 3,
                     new PrioritySelector(
                         Spell.CastOnGround("Flamestrike", 
-                            ret => Clusters.GetBestUnitForCluster(Unit.NearbyUnitsInCombatWithMe, ClusterType.Radius, 8f).Location,
-                            ret => !ObjectManager.GetObjectsOfType<WoWDynamicObject>().Any(o => 
-                                        o.CasterGuid == StyxWoW.Me.Guid && o.Spell.Name == "Flamestrike" &&
-                                        o.Location.Distance(
-                                            Clusters.GetBestUnitForCluster(Unit.NearbyUnitsInCombatWithMe, ClusterType.Radius, 8f).Location) < o.Radius)),
+                            ret =>
+                            {
+                                var cluster = Clusters.GetBestUnitForCluster(GetEngagedInstanceUnits(), ClusterType.Radius, 8f);
+                                return cluster != null ? cluster.Location : WoWPoint.Zero;
+                            },
+                            ret => !StyxWoW.Me.IsMoving &&
+                                   StyxWoW.Me.ManaPercent > 35 &&
+                                   GetEngagedInstanceUnits().Count(u => u.HealthPercent > 35) >= 4 &&
+                                   !ObjectManager.GetObjectsOfType<WoWDynamicObject>().Any(o => 
+                                   {
+                                       var cluster = Clusters.GetBestUnitForCluster(GetEngagedInstanceUnits(), ClusterType.Radius, 8f);
+                                       return o.CasterGuid == StyxWoW.Me.Guid &&
+                                              o.Spell.Name == "Flamestrike" &&
+                                              cluster != null &&
+                                              o.Location.Distance(cluster.Location) < o.Radius;
+                                   })),
                         Spell.Cast("Cone of Cold", 
-                            ret => Clusters.GetClusterCount(StyxWoW.Me.CurrentTarget, 
-                                                            Unit.NearbyUnfriendlyUnits,
-                                                            ClusterType.Cone, 15f) >= 3),
+                            ret => Clusters.GetClusterCount(StyxWoW.Me, 
+                                                            GetEngagedInstanceUnits(),
+                                                            ClusterType.Cone, 10f) >= 3),
                         Spell.CastOnGround("Blizzard",
-                            ret => StyxWoW.Me.CurrentTarget.Location),
+                            ret =>
+                            {
+                                var cluster = Clusters.GetBestUnitForCluster(GetEngagedInstanceUnits(), ClusterType.Radius, 8f);
+                                return cluster != null ? cluster.Location : WoWPoint.Zero;
+                            },
+                            ret =>
+                            {
+                                if (StyxWoW.Me.IsMoving || StyxWoW.Me.ManaPercent <= 25)
+                                    return false;
+                                var engaged = GetEngagedInstanceUnits().ToList();
+                                if (engaged.Count(u => u.HealthPercent > 25) < 3)
+                                    return false;
+                                var cluster = Clusters.GetBestUnitForCluster(engaged, ClusterType.Radius, 8f);
+                                return cluster != null && Clusters.GetClusterCount(cluster, engaged, ClusterType.Radius, 8f) >= 3;
+                            }),
                         Spell.Cast("Arcane Explosion",
-                            ret => Clusters.GetClusterCount(StyxWoW.Me,
-                                                            Unit.NearbyUnfriendlyUnits,
+                            ret => StyxWoW.Me.ManaPercent > 30 &&
+                                   Clusters.GetClusterCount(StyxWoW.Me,
+                                                            GetEngagedInstanceUnits(),
                                                             ClusterType.Radius,
-                                                            10f) >= 3),
-                        Movement.CreateMoveToTargetBehavior(true, 32f)
+                                                            10f) >= 3)
                         )),
 
                 // Rotation
                 Spell.Cast("Deep Freeze",
-                    ret => StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
-                           StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
-                           StyxWoW.Me.CurrentTarget.HasAura("Frost Nova")),
-                Pet.CreateCastPetActionOnLocation("Freeze"),
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           (StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
+                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova"))),
                 new Decorator(
-                    ret => HasFrostfireBolt && StyxWoW.Me.ActiveAuras.ContainsKey("Brain Freeze"),
+                    ret => StyxWoW.Me.HasAnyAura("Fireball!", "Brain Freeze") && StyxWoW.Me.CurrentTarget != null,
                     new PrioritySelector(
-                        Spell.Cast("Frostfire Bolt"),
-                        Spell.Cast("Fireball")
+                        Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire) && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
+                        Spell.Cast("Fireball", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire))
                         )),
                 // WotLK Level 60: Ice Lance is level 66 — inert until trained.
                 Spell.Cast("Ice Lance",
                     ret => HasIceLance &&
+                           StyxWoW.Me.CurrentTarget != null &&
                            (StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") ||
                             StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
                             StyxWoW.Me.CurrentTarget.HasAura("Frost Nova") ||
                             StyxWoW.Me.IsMoving)),
                 // Level 60 movement filler: instant Fire Blast instead of Ice Lance.
                 Spell.Cast("Fire Blast",
-                    ret => StyxWoW.Me.IsMoving && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
-                Spell.Cast("Frostbolt", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
+                    ret => StyxWoW.Me.IsMoving && StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
+                Spell.Cast("Frostbolt", ret => StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
                 // Frost-immune targets.
-                Spell.Cast("Fireball", ret => StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
-                Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt))),
-                Movement.CreateMoveToTargetBehavior(true, 32f)
+                Spell.Cast("Fireball", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
+                Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
+                Helpers.Common.CreateUseWand(ret => StyxWoW.Me.ManaPercent < 10))),
+                Movement.CreateMoveToTargetBehavior(true, 27f)
                 );
         }
 

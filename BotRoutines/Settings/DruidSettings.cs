@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 
 using Styx.Helpers;
@@ -181,7 +181,7 @@ namespace Singular.Settings
         #region Balance
 
         [Setting]
-        [DefaultValue(false)]
+        [DefaultValue(true)]
         [Category("Balance")]
         [DisplayName("Starfall")]
         [Description("Use Starfall.")]

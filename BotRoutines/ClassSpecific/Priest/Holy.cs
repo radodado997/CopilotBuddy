@@ -17,6 +17,33 @@ namespace Singular.ClassSpecific.Priest
 {
     public class Holy
     {
+        private static WoWUnit GetShadowfiendTarget()
+        {
+            return Unit.NearbyUnfriendlyUnits
+                .Where(u => u.Combat &&
+                            u.InLineOfSpellSight &&
+                            u.DistanceSqr <= 30 * 30 &&
+                            (u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember || u.IsTargetingMeOrPet))
+                .OrderByDescending(u => u.CurrentHealth)
+                .FirstOrDefault();
+        }
+
+        private static WoWPlayer GetDispelTarget(DispelCapabilities dispelType)
+        {
+            return Unit.NearbyFriendlyPlayers
+                .Where(p => p.IsInMyPartyOrRaid &&
+                            p.IsAlive &&
+                            !p.Dead &&
+                            !p.IsGhost &&
+                            p.DistanceSqr <= 30 * 30 &&
+                            p.InLineOfSpellSight &&
+                            (dispelType != DispelCapabilities.Disease || !p.HasAura("Abolish Disease")) &&
+                            (Dispelling.GetDispellableTypesOnUnit(p) & dispelType) != 0)
+                .OrderByDescending(p => Group.Tanks.Contains(p))
+                .ThenBy(p => p.HealthPercent)
+                .FirstOrDefault();
+        }
+
         [Class(WoWClass.Priest)]
         [Spec(TalentSpec.HolyPriest)]
         [Behavior(BehaviorType.Rest)]
@@ -24,7 +51,7 @@ namespace Singular.ClassSpecific.Priest
         public static Composite CreateHolyHealRest()
         {
             return new PrioritySelector(
-                Spell.WaitForCast(),
+                Spell.WaitForCastOrChannel(),
                 // Heal self before resting, unless already eating/drinking.
                 new Decorator(
                     ret => !StyxWoW.Me.HasAura("Drink") && !StyxWoW.Me.HasAura("Food") && !StyxWoW.Me.HasAura("Refreshment"),
@@ -59,70 +86,37 @@ namespace Singular.ClassSpecific.Priest
                     new Decorator(
                         ret => ret != null && (moveInRange || ((WoWUnit)ret).InLineOfSpellSight && ((WoWUnit)ret).DistanceSqr < 40 * 40),
                         new PrioritySelector(
-                        Spell.WaitForCast(),
+                        Spell.WaitForCastOrChannel(),
                         new Decorator(
                             ret => moveInRange,
                             Movement.CreateMoveToLosBehavior(ret => (WoWUnit)ret)),
                         // use fade to drop aggro.
-                        Spell.Cast("Fade", ret => (StyxWoW.Me.IsInParty || StyxWoW.Me.IsInRaid) && StyxWoW.Me.CurrentMap.IsInstance && Targeting.GetAggroOnMeWithin(StyxWoW.Me.Location, 30) > 0),
-    
-                        // WotLK Level 60: Shadowfiend requires level 66; save it for a real mana shortage.
-                        Spell.Cast("Shadowfiend", ret => SpellManager.HasSpell("Shadowfiend") &&
-                                                          StyxWoW.Me.ManaPercent <= 45 && StyxWoW.Me.GotTarget),
+                        Spell.Cast("Fade", ret => (StyxWoW.Me.IsInParty || StyxWoW.Me.IsInRaid) && StyxWoW.Me.Combat && StyxWoW.Me.CurrentMap.IsInstance && Targeting.GetAggroOnMeWithin(StyxWoW.Me.Location, 30) > 0),
 
                         Spell.BuffSelf("Desperate Prayer", ret => StyxWoW.Me.HealthPercent <= 50),
+                        Spell.Buff("Guardian Spirit",
+                            ret => (WoWUnit)ret,
+                            ret => ((WoWUnit)ret).HealthPercent <= 25),
+
+                        Spell.Cast("Shadowfiend",
+                            ret => GetShadowfiendTarget(),
+                            ret => SpellManager.HasSpell("Shadowfiend") &&
+                                   StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.ShadowfiendMana),
+
                         // WotLK Level 60: Hymn of Hope and Divine Hymn are level 80.
                         Spell.BuffSelf("Hymn of Hope", ret => SpellManager.HasSpell("Hymn of Hope") &&
                                                                StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.HymnofHopeMana &&
                                                                (!SpellManager.HasSpell("Shadowfiend") || SpellManager.Spells["Shadowfiend"].Cooldown)),
                         Spell.BuffSelf("Divine Hymn", ret => SpellManager.HasSpell("Divine Hymn") &&
-                                                             Unit.NearbyFriendlyPlayers.Count(p => p.HealthPercent <= SingularSettings.Instance.Priest.DivineHymnHealth) >= SingularSettings.Instance.Priest.DivineHymnCount),
+                                                             Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid && p.IsAlive && p.HealthPercent <= SingularSettings.Instance.Priest.DivineHymnHealth) >= SingularSettings.Instance.Priest.DivineHymnCount),
 
-                        // Mana management at 60: Inner Focus makes the next heal free.
                         new Decorator(
                             ret => SpellManager.HasSpell("Inner Focus") && !StyxWoW.Me.HasAura("Inner Focus") &&
-                                   StyxWoW.Me.ManaPercent <= 35 && ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyGreaterHeal,
+                                   StyxWoW.Me.ManaPercent <= 45 &&
+                                   (((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyGreaterHeal ||
+                                    Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid && p.IsAlive && p.HealthPercent <= 80 && p.DistanceSqr <= 30 * 30) >= 3),
                             Spell.BuffSelf("Inner Focus")),
 
-                        Spell.Buff(
-                            "Power Word: Shield",
-                            ret => (WoWUnit)ret,
-                            ret => !((WoWUnit)ret).HasAura("Weakened Soul") && ((WoWUnit)ret).Combat &&
-                                   ((ret is WoWPlayer && Group.Tanks.Contains((WoWPlayer)ret) && ((WoWUnit)ret).HealthPercent < 80) ||
-                                    ((WoWUnit)ret).HealthPercent < 45)),
-                        // WotLK Level 60: Prayer of Mending requires level 68.
-                        Spell.Cast(
-                            "Prayer of Mending",
-                            ret => (WoWUnit)ret,
-                            ret => SpellManager.HasSpell("Prayer of Mending") &&
-                                   ret is WoWPlayer && ((WoWUnit)ret).Combat && Group.Tanks.Contains((WoWPlayer)ret) && !((WoWUnit)ret).HasMyAura("Prayer of Mending", 3) && 
-                                   Group.Tanks.Where(t => t != (WoWPlayer)ret).All(p => !p.HasMyAura("Prayer of Mending"))),
-                        Spell.Heal(
-                            "Renew",
-                            ret => (WoWUnit)ret,
-                            ret => ret is WoWPlayer && ((WoWUnit)ret).Combat && ((WoWUnit)ret).HealthPercent < 92 &&
-                                   Group.Tanks.Contains((WoWPlayer)ret) && !((WoWUnit)ret).HasMyAura("Renew")),
-                        Spell.Heal("Prayer of Healing",
-                            ret => (WoWUnit)ret,
-                            ret => StyxWoW.Me.HasAura("Serendipity", 2) && Unit.NearbyFriendlyPlayers.Count(p => p.HealthPercent <= SingularSettings.Instance.Priest.PrayerOfHealingSerendipityHealth) >= SingularSettings.Instance.Priest.PrayerOfHealingSerendipityCount),
-                        Spell.Heal("Circle of Healing",
-                            ret => (WoWUnit)ret,
-                            ret => Unit.NearbyFriendlyPlayers.Count(p => p.HealthPercent <= SingularSettings.Instance.Priest.CircleOfHealingHealth) >= SingularSettings.Instance.Priest.CircleOfHealingCount),
-                        // Guardian Spirit at 25% so the heal still lands — emergency protection before any group heal.
-                        Spell.Buff("Guardian Spirit",
-                            ret => (WoWUnit)ret,
-                            ret => ((WoWUnit)ret).HealthPercent <= 25),
-                        // Group response: Prayer of Healing on three hurt members when mana allows.
-                        // Prayer of Healing only reaches the target's group within 30 yds, so count exactly those.
-                        Spell.Heal("Prayer of Healing",
-                            ret => (WoWUnit)ret,
-                            ret => !StyxWoW.Me.HasAura("Serendipity", 2) &&
-                                   StyxWoW.Me.ManaPercent > 40 &&
-                                   Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid &&
-                                                                         p.HealthPercent <= 75 &&
-                                                                         p.Location.Distance(((WoWUnit)ret).Location) <= 30) >= 3),
-
-                        Spell.Cast("Lightwell"), // WotLK: Lightwell is not ground-targeted, it's placed at caster's feet
                         Spell.Heal(
                             "Flash Heal",
                             ret => (WoWUnit)ret,
@@ -131,10 +125,53 @@ namespace Singular.ClassSpecific.Priest
                             "Flash Heal",
                             ret => (WoWUnit)ret,
                             ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyFlashHeal),
+                        Spell.Buff(
+                            "Power Word: Shield",
+                            ret => (WoWUnit)ret,
+                            ret => !((WoWUnit)ret).HasAura("Weakened Soul") && ((WoWUnit)ret).Combat &&
+                                   ((ret is WoWPlayer && Group.Tanks.Contains((WoWPlayer)ret) && ((WoWUnit)ret).HealthPercent < 80) ||
+                                    ((WoWUnit)ret).HealthPercent < 45)),
+                        Spell.Cast(
+                            "Prayer of Mending",
+                            ret => (WoWUnit)ret,
+                            ret => SpellManager.HasSpell("Prayer of Mending") &&
+                                   ret is WoWPlayer && ((WoWUnit)ret).Combat && Group.Tanks.Contains((WoWPlayer)ret) && !((WoWUnit)ret).HasMyAura("Prayer of Mending") &&
+                                   Group.Tanks.Where(t => t != (WoWPlayer)ret).All(p => !p.HasMyAura("Prayer of Mending"))),
+                        Spell.Heal("Circle of Healing",
+                            ret => (WoWUnit)ret,
+                            ret => Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid && p.IsAlive && p.HealthPercent <= SingularSettings.Instance.Priest.CircleOfHealingHealth && p.Location.DistanceSqr(((WoWUnit)ret).Location) <= 15 * 15) >= SingularSettings.Instance.Priest.CircleOfHealingCount),
+                        Spell.Heal("Prayer of Healing",
+                            ret => (WoWUnit)ret,
+                            ret => StyxWoW.Me.HasAura("Serendipity", 2) &&
+                                   Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid && p.IsAlive && p.HealthPercent <= SingularSettings.Instance.Priest.PrayerOfHealingSerendipityHealth && p.Location.Distance(((WoWUnit)ret).Location) <= 30) >= SingularSettings.Instance.Priest.PrayerOfHealingSerendipityCount),
+                        Spell.Heal("Prayer of Healing",
+                            ret => (WoWUnit)ret,
+                            ret => !StyxWoW.Me.HasAura("Serendipity", 2) &&
+                                   StyxWoW.Me.ManaPercent > 40 &&
+                                   Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid &&
+                                                                         p.IsAlive &&
+                                                                         p.HealthPercent <= 75 &&
+                                                                         p.Location.Distance(((WoWUnit)ret).Location) <= 30) >= 3),
+                        Spell.Heal(
+                            "Binding Heal",
+                            ret => (WoWUnit)ret,
+                            ret => !selfOnly &&
+                                   SpellManager.HasSpell("Binding Heal") &&
+                                   !((WoWUnit)ret).IsMe &&
+                                   StyxWoW.Me.HealthPercent <= 75 &&
+                                   ((WoWUnit)ret).HealthPercent <= 80),
+                        Spell.Heal(
+                            "Renew",
+                            ret => (WoWUnit)ret,
+                            ret => ret is WoWPlayer && ((WoWUnit)ret).Combat && ((WoWUnit)ret).HealthPercent < 92 &&
+                                   Group.Tanks.Contains((WoWPlayer)ret) && !((WoWUnit)ret).HasMyAura("Renew")),
+
+                        Spell.Cast("Lightwell", ret => !Styx.PartyGrind.SquadContext.IsActive), // WotLK: Lightwell is not ground-targeted, it's placed at caster's feet
                         Spell.Heal(
                             "Greater Heal",
                             ret => (WoWUnit)ret,
-                            ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyGreaterHeal),
+                            ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyGreaterHeal ||
+                                   (StyxWoW.Me.HasAura("Serendipity", 2) && ((WoWUnit)ret).HealthPercent < 82)),
                         Spell.Heal(
                             "Greater Heal",
                             ret => (WoWUnit)ret,
@@ -156,7 +193,15 @@ namespace Singular.ClassSpecific.Priest
                             ret => !((WoWUnit)ret).HasMyAura("Renew") &&
                                    ((WoWUnit)ret).HealthPercent < (((WoWUnit)ret).Combat || StyxWoW.Me.Combat ? 88 : 78)),
                         new Decorator(
-                            ret => StyxWoW.Me.Combat && StyxWoW.Me.GotTarget && Unit.NearbyFriendlyPlayers.Count(u => u.IsInMyPartyOrRaid) == 0,
+                            ret => !selfOnly &&
+                                   StyxWoW.Me.ManaPercent > 25 &&
+                                   !HealerManager.Instance.HealList.Any(p => p.HealthPercent < 55),
+                            new PrioritySelector(
+                                new Throttle(2, Spell.Cast("Dispel Magic", ret => GetDispelTarget(DispelCapabilities.Magic))),
+                                new Throttle(2, Spell.Cast("Abolish Disease", ret => GetDispelTarget(DispelCapabilities.Disease), ret => SpellManager.HasSpell("Abolish Disease"))),
+                                new Throttle(2, Spell.Cast("Cure Disease", ret => GetDispelTarget(DispelCapabilities.Disease), ret => !SpellManager.HasSpell("Abolish Disease"))))),
+                        new Decorator(
+                            ret => StyxWoW.Me.Combat && StyxWoW.Me.GotTarget && Unit.NearbyFriendlyPlayers.Count(u => u.IsInMyPartyOrRaid && !u.IsMe) == 0,
                             new PrioritySelector(
                                 Movement.CreateMoveToLosBehavior(),
                                 Movement.CreateFaceTargetBehavior(),

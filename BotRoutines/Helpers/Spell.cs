@@ -906,8 +906,9 @@ namespace Singular.Helpers
                     if (!SpellManager.Spells.TryGetValue(spell, out var sp))
                         return false;
                     cachedLoc = onLocation(ret);
+                    float safeRange = sp.MaxRange > 5f ? sp.MaxRange - 1.5f : sp.MaxRange;
                     return cachedLoc != WoWPoint.Zero &&
-                           (StyxWoW.Me.Location.Distance(cachedLoc) <= sp.MaxRange || sp.MaxRange == 0);
+                           (StyxWoW.Me.Location.Distance(cachedLoc) <= safeRange || sp.MaxRange == 0);
                 },
                 new Sequence(
                     new Action(ret => Logger.Write("Casting {0} at location {1}", spell, cachedLoc)),
