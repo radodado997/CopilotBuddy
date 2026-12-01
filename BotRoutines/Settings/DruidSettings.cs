@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 
 using Styx.Helpers;
@@ -126,7 +126,7 @@ namespace Singular.Settings
         #region Common
 
         [Setting]
-        [DefaultValue(40)]
+        [DefaultValue(35)]
         [Category("Common")]
         [DisplayName("Innervate Mana")]
         [Description("Innervate will be used when your mana drops below this value")]
@@ -181,7 +181,7 @@ namespace Singular.Settings
         #region Balance
 
         [Setting]
-        [DefaultValue(false)]
+        [DefaultValue(true)]
         [Category("Balance")]
         [DisplayName("Starfall")]
         [Description("Use Starfall.")]

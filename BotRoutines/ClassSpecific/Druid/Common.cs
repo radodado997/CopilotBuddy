@@ -102,14 +102,12 @@ namespace Singular.ClassSpecific.Druid
         [Context(WoWContext.Instances)]
         public static Composite CreateDruidInstanceCombatBuffs()
         {
-            const uint mapleSeedId = 17034;
-
             return new PrioritySelector(
                 ctx =>
                 Group.Tanks.FirstOrDefault(t => !t.IsMe && t.Dead) ??
                 Group.Healers.FirstOrDefault(h => !h.IsMe && h.Dead),
                 new Decorator(
-                    ret => ret != null && Item.HasItem(mapleSeedId),
+                    ret => ret != null,
                     new PrioritySelector(
                         Spell.WaitForCast(true),
                         Movement.CreateMoveToLosBehavior(ret => (WoWPlayer)ret),

@@ -42,20 +42,20 @@
     "semantic_hash": "97aaeb6603fc2c0af77a6d3e6710ebfe"
   },
   "BotRoutines/ClassSpecific/Druid/Balance.cs": {
-    "mtime": 1785955452.616639,
-    "seen": 1795783548.95435,
-    "ast_hash": "f4d48bd7c0b3866c24b7b8016f5e6bd6",
-    "semantic_hash": "f4d48bd7c0b3866c24b7b8016f5e6bd6"
+    "mtime": 1796157015.6194494,
+    "seen": 1796157166.3542356,
+    "ast_hash": "d12be6676e6b34b6cf2001988e0489f2",
+    "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Druid/Common.cs": {
-    "mtime": 1796053369.8567917,
-    "seen": 1796126881.9408374,
-    "ast_hash": "fb7866fae5f0f3625d8457d21e13a2e5",
+    "mtime": 1796152084.9331887,
+    "seen": 1796154657.105342,
+    "ast_hash": "a4fb5385f94396fd8aec2b5310937eb1",
     "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Druid/Feral.cs": {
-    "mtime": 1796053369.8597906,
-    "seen": 1796126881.9408374,
+    "mtime": 1796150695.2806807,
+    "seen": 1796151711.6318665,
     "ast_hash": "386db6de2624c20802ee4966e2eeb33b",
     "semantic_hash": ""
   },
@@ -66,8 +66,8 @@
     "semantic_hash": "5a3265cece4cd69504cea640bc54afad"
   },
   "BotRoutines/ClassSpecific/Druid/Resto.cs": {
-    "mtime": 1795614128.6249785,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.2816832,
+    "seen": 1796151711.6318665,
     "ast_hash": "5124c14cc8f288b2353d0a5cd4ce926d",
     "semantic_hash": "5124c14cc8f288b2353d0a5cd4ce926d"
   },
@@ -114,10 +114,10 @@
     "semantic_hash": "4a5016703a530625804aa13dfa27fa4f"
   },
   "BotRoutines/ClassSpecific/Mage/Common.cs": {
-    "mtime": 1795515059.1854725,
-    "seen": 1795783548.95435,
-    "ast_hash": "01d4949e1cf81d3413156f4153259455",
-    "semantic_hash": "01d4949e1cf81d3413156f4153259455"
+    "mtime": 1796151608.978409,
+    "seen": 1796151711.6318665,
+    "ast_hash": "f2963e8f7b3d11e066e1aee0b1e314e1",
+    "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Mage/Fire.cs": {
     "mtime": 1785955229.635633,
@@ -126,9 +126,9 @@
     "semantic_hash": "75f449e246b94bf7bb703af110da3511"
   },
   "BotRoutines/ClassSpecific/Mage/Frost.cs": {
-    "mtime": 1796053369.8617985,
-    "seen": 1796126881.9408374,
-    "ast_hash": "ae20659ce8222aa7cadee6d01803baa0",
+    "mtime": 1796154816.2871096,
+    "seen": 1796154964.861397,
+    "ast_hash": "211702dc4fd2e4aa33cb894022bde2af",
     "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Mage/Lowbie.cs": {
@@ -138,51 +138,51 @@
     "semantic_hash": "054c4f68f84edcec5f974685fd105d44"
   },
   "BotRoutines/ClassSpecific/Paladin/Common.cs": {
-    "mtime": 1796053369.8637936,
-    "seen": 1796126881.9408374,
-    "ast_hash": "2bed0a15e3ab010992f994cb86ab278c",
+    "mtime": 1796152085.5430155,
+    "seen": 1796154657.105342,
+    "ast_hash": "39fc92d7670842395e18e59b6b0221df",
     "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Paladin/Holy.cs": {
-    "mtime": 1795614128.6279795,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.2896838,
+    "seen": 1796151711.6318665,
     "ast_hash": "d7514a17190e94618bcdec01bea7c533",
     "semantic_hash": "d7514a17190e94618bcdec01bea7c533"
   },
   "BotRoutines/ClassSpecific/Paladin/Lowbie.cs": {
-    "mtime": 1795178519.9930582,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.290684,
+    "seen": 1796151711.6318665,
     "ast_hash": "e61700e1f2f6144bf5a0215211274506",
     "semantic_hash": "e61700e1f2f6144bf5a0215211274506"
   },
   "BotRoutines/ClassSpecific/Paladin/Protection.cs": {
-    "mtime": 1796053369.8657928,
-    "seen": 1796126881.9408374,
-    "ast_hash": "5579571077e345bc7217033a2d0c4e16",
+    "mtime": 1796152085.7730365,
+    "seen": 1796154657.105342,
+    "ast_hash": "006a5a6dccaa0288aa4f98f26f4f24af",
     "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Paladin/Retribution.cs": {
-    "mtime": 1795614128.6299827,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.293309,
+    "seen": 1796151711.6318665,
     "ast_hash": "34b080857e63ed5919839f14c40168ca",
     "semantic_hash": "34b080857e63ed5919839f14c40168ca"
   },
   "BotRoutines/ClassSpecific/Priest/Common.cs": {
-    "mtime": 1795515059.189474,
-    "seen": 1795783548.95435,
-    "ast_hash": "e62613f08e22c693d3d93c06991da04f",
-    "semantic_hash": "e62613f08e22c693d3d93c06991da04f"
+    "mtime": 1796151527.7923312,
+    "seen": 1796151711.6318665,
+    "ast_hash": "0abad5e0184a29250969a7469ac96a35",
+    "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Priest/Discipline.cs": {
-    "mtime": 1795614128.6309793,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.295292,
+    "seen": 1796151711.6318665,
     "ast_hash": "5818f562acf09b56b44fe3ec02600603",
     "semantic_hash": "5818f562acf09b56b44fe3ec02600603"
   },
   "BotRoutines/ClassSpecific/Priest/Holy.cs": {
-    "mtime": 1796053369.86879,
-    "seen": 1796126881.9408374,
-    "ast_hash": "f6814c66e905c7cba6a2194960e408b3",
+    "mtime": 1796152086.0940683,
+    "seen": 1796154657.105342,
+    "ast_hash": "3d554c5d994e37061bccec33c4a1eb7a",
     "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Priest/Lowbie.cs": {
@@ -234,14 +234,14 @@
     "semantic_hash": "5b79930311693b1b4fe8bc28e5c606be"
   },
   "BotRoutines/ClassSpecific/Shaman/Elemental.cs": {
-    "mtime": 1794427032.570507,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.2972925,
+    "seen": 1796151711.6318665,
     "ast_hash": "c9c3bdbc60064409da650ddba7567a5d",
     "semantic_hash": "c9c3bdbc60064409da650ddba7567a5d"
   },
   "BotRoutines/ClassSpecific/Shaman/Enhancement.cs": {
-    "mtime": 1794675470.9903631,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.2982898,
+    "seen": 1796151711.6318665,
     "ast_hash": "4934ba9fd680f4011208362602df0466",
     "semantic_hash": "4934ba9fd680f4011208362602df0466"
   },
@@ -252,8 +252,8 @@
     "semantic_hash": "254d2219b813949641e17ca54d61f390"
   },
   "BotRoutines/ClassSpecific/Shaman/Restoration.cs": {
-    "mtime": 1795614128.632979,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.29929,
+    "seen": 1796151711.6318665,
     "ast_hash": "cdeacbaf8ea00402f6a938e01aebb230",
     "semantic_hash": "cdeacbaf8ea00402f6a938e01aebb230"
   },
@@ -264,32 +264,32 @@
     "semantic_hash": "d446f71a5b82635d5d27b187a7d65e08"
   },
   "BotRoutines/ClassSpecific/Warlock/Affliction.cs": {
-    "mtime": 1795778732.36977,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.3012931,
+    "seen": 1796151711.6318665,
     "ast_hash": "53eb07680bac4c65d4eddd84f62f1389",
     "semantic_hash": "53eb07680bac4c65d4eddd84f62f1389"
   },
   "BotRoutines/ClassSpecific/Warlock/Common.cs": {
-    "mtime": 1796053369.8707898,
-    "seen": 1796126881.9418368,
-    "ast_hash": "ee5c2c2dbffcb6557dfb5d59216a86ab",
+    "mtime": 1796152086.4011047,
+    "seen": 1796154657.105342,
+    "ast_hash": "812d5a2cef60ca9e17cff0d6184fe902",
     "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Warlock/Demonology.cs": {
-    "mtime": 1795778732.37177,
-    "seen": 1795783548.95435,
-    "ast_hash": "1009702227804ff0431dba3d22cdd958",
-    "semantic_hash": "1009702227804ff0431dba3d22cdd958"
+    "mtime": 1796154816.469116,
+    "seen": 1796154964.861397,
+    "ast_hash": "0d692a5704bd3ce734b788b96f1139e6",
+    "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Warlock/Destruction.cs": {
-    "mtime": 1796053369.8727899,
-    "seen": 1796126881.9418368,
+    "mtime": 1796150695.305295,
+    "seen": 1796151711.6318665,
     "ast_hash": "955ee4947695fe4bc348b486fc7f4c37",
     "semantic_hash": ""
   },
   "BotRoutines/ClassSpecific/Warlock/Lowbie.cs": {
-    "mtime": 1795778732.3747754,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.306294,
+    "seen": 1796151711.6318665,
     "ast_hash": "f5a5bbf6215587aeb96b4b1509c2d267",
     "semantic_hash": "f5a5bbf6215587aeb96b4b1509c2d267"
   },
@@ -360,10 +360,10 @@
     "semantic_hash": "671fb4ba328eb50274f7f8017f08c88d"
   },
   "BotRoutines/Helpers/Common.cs": {
-    "mtime": 1795778732.3767729,
-    "seen": 1795783548.95435,
-    "ast_hash": "533fa19d63354228390b9307f72e63ed",
-    "semantic_hash": "533fa19d63354228390b9307f72e63ed"
+    "mtime": 1796154816.654129,
+    "seen": 1796154964.861397,
+    "ast_hash": "9f3765d5e3a674102d771b1aedc0ecfd",
+    "semantic_hash": ""
   },
   "BotRoutines/Helpers/Dispelling.cs": {
     "mtime": 1770578119.8136199,
@@ -384,8 +384,8 @@
     "semantic_hash": "7a3ed492a0f452f68f1d7965be6032d7"
   },
   "BotRoutines/Helpers/Movement.cs": {
-    "mtime": 1795641116.2371373,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.3092928,
+    "seen": 1796151711.6318665,
     "ast_hash": "f8a4e5333009dc4f0a6eab028063aab3",
     "semantic_hash": "f8a4e5333009dc4f0a6eab028063aab3"
   },
@@ -420,10 +420,10 @@
     "semantic_hash": "dcacd7f9caf071347c2930b721289b53"
   },
   "BotRoutines/Helpers/Spell.cs": {
-    "mtime": 1795713219.882383,
-    "seen": 1795783548.95435,
-    "ast_hash": "bd9c203ed50b235e624c9353e6b1029e",
-    "semantic_hash": "bd9c203ed50b235e624c9353e6b1029e"
+    "mtime": 1796154594.686693,
+    "seen": 1796154657.105342,
+    "ast_hash": "ed9c2d1ae1768f2cfe62f3da14b7a7c6",
+    "semantic_hash": ""
   },
   "BotRoutines/Helpers/Throttle.cs": {
     "mtime": 1778892122.451491,
@@ -474,8 +474,8 @@
     "semantic_hash": "0e7461369459464259afc2bd973cdcb1"
   },
   "BotRoutines/Managers/TalentManager.cs": {
-    "mtime": 1795607359.394734,
-    "seen": 1795783548.95435,
+    "mtime": 1796150695.3112912,
+    "seen": 1796151711.6318665,
     "ast_hash": "b154cf6accbf1ba05c562b0536cb2939",
     "semantic_hash": "b154cf6accbf1ba05c562b0536cb2939"
   },
@@ -498,10 +498,10 @@
     "semantic_hash": "80e9458b25fa8e6b5642a248c4130ed8"
   },
   "BotRoutines/Settings/DruidSettings.cs": {
-    "mtime": 1782924911.3768249,
-    "seen": 1795783548.95435,
-    "ast_hash": "ad341cb1fe24ee3d0a2113d32659dfdd",
-    "semantic_hash": "ad341cb1fe24ee3d0a2113d32659dfdd"
+    "mtime": 1796157016.8711739,
+    "seen": 1796157166.3542356,
+    "ast_hash": "a76ac3156e6cbd0692db5bf59c8c985a",
+    "semantic_hash": ""
   },
   "BotRoutines/Settings/HunterSettings.cs": {
     "mtime": 1789127466.3423069,
@@ -516,16 +516,16 @@
     "semantic_hash": "7f95833863c1532d154e68d24c0815b6"
   },
   "BotRoutines/Settings/PaladinSettings.cs": {
-    "mtime": 1795614128.6359804,
-    "seen": 1795783548.95435,
-    "ast_hash": "2a9dc6fab92b3167a66b997261e90ef1",
-    "semantic_hash": "2a9dc6fab92b3167a66b997261e90ef1"
+    "mtime": 1796152087.4806428,
+    "seen": 1796154657.105342,
+    "ast_hash": "4f6f814ae46393ec6013a8cb2e646c93",
+    "semantic_hash": ""
   },
   "BotRoutines/Settings/PriestSettings.cs": {
-    "mtime": 1795614128.6369815,
-    "seen": 1795783548.95435,
-    "ast_hash": "12ecf53a714027f4ce6036d17b69ea6a",
-    "semantic_hash": "12ecf53a714027f4ce6036d17b69ea6a"
+    "mtime": 1796152077.2964826,
+    "seen": 1796154657.105342,
+    "ast_hash": "f32b7f730fc49e37784124067e2c8a1f",
+    "semantic_hash": ""
   },
   "BotRoutines/Settings/RogueSettings.cs": {
     "mtime": 1776707203.038685,
@@ -1272,8 +1272,8 @@
     "semantic_hash": ""
   },
   "Bots/PartyGrind/Logic/SquadDungeonService.cs": {
-    "mtime": 1796126810.5642803,
-    "seen": 1796126881.9418368,
+    "mtime": 1796150263.1928515,
+    "seen": 1796151711.6328626,
     "ast_hash": "888f28c890461ed622d66809796d7763",
     "semantic_hash": ""
   },
@@ -1320,8 +1320,8 @@
     "semantic_hash": "d3eac6624386ec287078c119e2045a40"
   },
   "Bots/PartyGrind/PartyGrindBot.cs": {
-    "mtime": 1796126810.5672793,
-    "seen": 1796126881.9418368,
+    "mtime": 1796150263.1958525,
+    "seen": 1796151711.6328626,
     "ast_hash": "30c45a93602d7a398d3678c95f3ef788",
     "semantic_hash": ""
   },
@@ -1836,9 +1836,9 @@
     "semantic_hash": "969c943b172eb4ce7faaad7d0524e9ba"
   },
   "CopilotBuddy.csproj": {
-    "mtime": 1796053373.5965734,
-    "seen": 1796126881.942837,
-    "ast_hash": "037ba3bd15130b0545fbe2fe41e5594d",
+    "mtime": 1796154899.597358,
+    "seen": 1796154964.8623965,
+    "ast_hash": "23764175afa6cb294e420278ad964285",
     "semantic_hash": ""
   },
   "CopilotBuddy.slnx": {
@@ -5610,8 +5610,8 @@
     "semantic_hash": "4d92ca1b5b3e5a6265e94218b914667d"
   },
   "Tools/CopilotBuddy.PartyGrind.Tests/SquadDungeonModeTests.cs": {
-    "mtime": 1796053373.6065736,
-    "seen": 1796126881.9448395,
+    "mtime": 1796150263.198851,
+    "seen": 1796151711.6348605,
     "ast_hash": "57f8a67b02ad0cd97969365970b3115e",
     "semantic_hash": ""
   },
@@ -5898,8 +5898,8 @@
     "semantic_hash": "64dfb9374c692dd34a5363f8a0c9b515"
   },
   "Tripper/Navigation/Navigator.cs": {
-    "mtime": 1794846238.4480217,
-    "seen": 1795783548.957349,
+    "mtime": 1796150263.2018511,
+    "seen": 1796151711.6348605,
     "ast_hash": "8d14aff60fbeebc7aa80c912f7d4ebb7",
     "semantic_hash": "8d14aff60fbeebc7aa80c912f7d4ebb7"
   },
@@ -6138,8 +6138,8 @@
     "semantic_hash": "bff1451492fe8c2d8b8c418e72e57da8"
   },
   "AGENTS.md": {
-    "mtime": 1795191942.9671702,
-    "seen": 1795783548.957349,
+    "mtime": 1796150263.1888502,
+    "seen": 1796151711.6358614,
     "ast_hash": "a22aec969c002b3076b885c77b6f0032",
     "semantic_hash": "a22aec969c002b3076b885c77b6f0032"
   },
@@ -6231,6 +6231,582 @@
     "mtime": 1796053369.8907914,
     "seen": 1796126881.9458425,
     "ast_hash": "227178d69e86d8b6194c60bf74da5c8b",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/DeathKnight/Blood.cs": {
+    "mtime": 1770574372.506574,
+    "seen": 1796151711.6328626,
+    "ast_hash": "892083b35a7b0d7b6621e563ad793722",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/DeathKnight/Common.cs": {
+    "mtime": 1770585658.9901555,
+    "seen": 1796151711.6328626,
+    "ast_hash": "beb15d809076b20e747d5ed029cea8f8",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/DeathKnight/Frost.cs": {
+    "mtime": 1770577903.1648076,
+    "seen": 1796151711.6328626,
+    "ast_hash": "198e7eec36144cfb38fe0ed27c14ecc9",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/DeathKnight/Lowbie.cs": {
+    "mtime": 1771094039.1464086,
+    "seen": 1796151711.6328626,
+    "ast_hash": "96d3663a14e7db99679cdbd3c3fa5ebb",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/DeathKnight/Unholy.cs": {
+    "mtime": 1770604206.4318006,
+    "seen": 1796151711.6328626,
+    "ast_hash": "97aaeb6603fc2c0af77a6d3e6710ebfe",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Druid/Balance.cs": {
+    "mtime": 1785955452.616639,
+    "seen": 1796151711.6328626,
+    "ast_hash": "f4d48bd7c0b3866c24b7b8016f5e6bd6",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Druid/Common.cs": {
+    "mtime": 1791509858.5979621,
+    "seen": 1796151711.6328626,
+    "ast_hash": "d88cf40b3a567a377952617c18ff247b",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Druid/Feral.cs": {
+    "mtime": 1785963916.0608382,
+    "seen": 1796151711.6328626,
+    "ast_hash": "2d335a3ec5b55801d73f00acc8e64b7c",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Druid/Lowbie.cs": {
+    "mtime": 1785955568.0002103,
+    "seen": 1796151711.6328626,
+    "ast_hash": "5a3265cece4cd69504cea640bc54afad",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Druid/Resto.cs": {
+    "mtime": 1778686410.034512,
+    "seen": 1796151711.6328626,
+    "ast_hash": "d3f91f3f76a1b30142235297b0fb7ff4",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Generic.cs": {
+    "mtime": 1786016401.9028041,
+    "seen": 1796151711.6328626,
+    "ast_hash": "3276ff395e4dc43aed28ab56db57a8a5",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Hunter/BeastMaster.cs": {
+    "mtime": 1785964090.4429753,
+    "seen": 1796151711.6328626,
+    "ast_hash": "32cb7d8e234366b76a04f3565068e213",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Hunter/Common.cs": {
+    "mtime": 1789421005.7867036,
+    "seen": 1796151711.6328626,
+    "ast_hash": "0573f68119ca8cdec7256ac281383b45",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Hunter/Lowbie.cs": {
+    "mtime": 1778967489.717869,
+    "seen": 1796151711.6328626,
+    "ast_hash": "36d6223c1541aa95e79a4d9a3b7d64b3",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Hunter/Marksman.cs": {
+    "mtime": 1785956005.814382,
+    "seen": 1796151711.6328626,
+    "ast_hash": "2a90c2a4d92faa0c69094457aaa8414d",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Hunter/Survival.cs": {
+    "mtime": 1785964083.098297,
+    "seen": 1796151711.6328626,
+    "ast_hash": "0fd17b7cca6d37bbf61abc40d8bb18b9",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Mage/Arcane.cs": {
+    "mtime": 1785955129.2338853,
+    "seen": 1796151711.6328626,
+    "ast_hash": "4a5016703a530625804aa13dfa27fa4f",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Mage/Common.cs": {
+    "mtime": 1780155593.4474137,
+    "seen": 1796151711.6328626,
+    "ast_hash": "0e559bad3d650345db852fd3ff96ec54",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Mage/Fire.cs": {
+    "mtime": 1785955229.635633,
+    "seen": 1796151711.6328626,
+    "ast_hash": "75f449e246b94bf7bb703af110da3511",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Mage/Frost.cs": {
+    "mtime": 1785955321.5187542,
+    "seen": 1796151711.6328626,
+    "ast_hash": "4f31eb400af9d6457e21feff126f0503",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Mage/Lowbie.cs": {
+    "mtime": 1785955349.96796,
+    "seen": 1796151711.6328626,
+    "ast_hash": "054c4f68f84edcec5f974685fd105d44",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Paladin/Common.cs": {
+    "mtime": 1791122023.7857587,
+    "seen": 1796151711.6328626,
+    "ast_hash": "ea4321d602cd9172843e63b06779153f",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Paladin/Holy.cs": {
+    "mtime": 1770597580.751128,
+    "seen": 1796151711.6328626,
+    "ast_hash": "7ae19eac12a2bd96e9c38461822c2193",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Paladin/Lowbie.cs": {
+    "mtime": 1778967489.717869,
+    "seen": 1796151711.6328626,
+    "ast_hash": "11478dd91fa0aa2406329784b71021cc",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Paladin/Protection.cs": {
+    "mtime": 1789658240.5331483,
+    "seen": 1796151711.6328626,
+    "ast_hash": "6e59e3817203e34349fb88a1236273cb",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Paladin/Retribution.cs": {
+    "mtime": 1783883738.6044717,
+    "seen": 1796151711.6328626,
+    "ast_hash": "2a9055f57618dfe6d99830f7e0d71111",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Priest/Common.cs": {
+    "mtime": 1770575195.9123557,
+    "seen": 1796151711.6328626,
+    "ast_hash": "f374c76f70d6b179a19fc052f1cffb22",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Priest/Discipline.cs": {
+    "mtime": 1778686410.0970092,
+    "seen": 1796151711.6328626,
+    "ast_hash": "2f6a482ce9b8824d3a2529f603c05e12",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Priest/Holy.cs": {
+    "mtime": 1778686410.102512,
+    "seen": 1796151711.6328626,
+    "ast_hash": "8a050ecfeb4ae71c8c91f2077a04d385",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Priest/Lowbie.cs": {
+    "mtime": 1779111456.7138946,
+    "seen": 1796151711.6328626,
+    "ast_hash": "416aa155898fb2f5396f1ce452e241f9",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Priest/Shadow.cs": {
+    "mtime": 1780224330.1599464,
+    "seen": 1796151711.6328626,
+    "ast_hash": "fc1e92d9dbf092c01687681b5f604267",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Rogue/Assassination.cs": {
+    "mtime": 1785955869.54769,
+    "seen": 1796151711.6328626,
+    "ast_hash": "6b5cb19149514ba7f828af30c08bf97b",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Rogue/Combat.cs": {
+    "mtime": 1780516051.1236527,
+    "seen": 1796151711.6328626,
+    "ast_hash": "7b0bb6fba899621db2944407db90e7b0",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Rogue/Common.cs": {
+    "mtime": 1776707489.0222292,
+    "seen": 1796151711.6328626,
+    "ast_hash": "ed68819297b13b5f6fa07367cfbb2e85",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Rogue/Lowbie.cs": {
+    "mtime": 1778967489.79148,
+    "seen": 1796151711.6328626,
+    "ast_hash": "bde4d1ae4bfe6e11ac809cb8089ca728",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Rogue/Poisons.cs": {
+    "mtime": 1345724550.0,
+    "seen": 1796151711.6328626,
+    "ast_hash": "ee48040fca0882c31b645c6863cf3924",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Rogue/Subtlety.cs": {
+    "mtime": 1785964068.4752567,
+    "seen": 1796151711.6328626,
+    "ast_hash": "5b79930311693b1b4fe8bc28e5c606be",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Shaman/Elemental.cs": {
+    "mtime": 1785969130.7451098,
+    "seen": 1796151711.6328626,
+    "ast_hash": "386a0f5b7665a186342c626013fc7629",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Shaman/Enhancement.cs": {
+    "mtime": 1785968978.8598597,
+    "seen": 1796151711.6328626,
+    "ast_hash": "b47633438c028b57a97f9426c23fe1ff",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Shaman/Lowbie.cs": {
+    "mtime": 1785969175.1510155,
+    "seen": 1796151711.6328626,
+    "ast_hash": "254d2219b813949641e17ca54d61f390",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Shaman/Restoration.cs": {
+    "mtime": 1778686410.1430075,
+    "seen": 1796151711.6328626,
+    "ast_hash": "ef4d92811218492b627007490a373f09",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Shaman/Totems.cs": {
+    "mtime": 1785967900.5963206,
+    "seen": 1796151711.6328626,
+    "ast_hash": "d446f71a5b82635d5d27b187a7d65e08",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warlock/Affliction.cs": {
+    "mtime": 1783544225.7539945,
+    "seen": 1796151711.6328626,
+    "ast_hash": "85a241470d40f9b5d8dd544c7a93e703",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warlock/Common.cs": {
+    "mtime": 1780224330.0949454,
+    "seen": 1796151711.6328626,
+    "ast_hash": "3081d7920c09fc40989b81c7d7c062ec",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warlock/Demonology.cs": {
+    "mtime": 1780224330.0954463,
+    "seen": 1796151711.6328626,
+    "ast_hash": "41c27023a96f576c21aadd5c28b2ca53",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warlock/Destruction.cs": {
+    "mtime": 1778686410.1630075,
+    "seen": 1796151711.6328626,
+    "ast_hash": "3f1229ba7075777116163da0e286759b",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warlock/Lowbie.cs": {
+    "mtime": 1778967489.79148,
+    "seen": 1796151711.6328626,
+    "ast_hash": "8b5a8b32a3dad2821c643b048f2f1faf",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warrior/Arms.cs": {
+    "mtime": 1792367005.058542,
+    "seen": 1796151711.6328626,
+    "ast_hash": "17ce3f02e99adb5cb156fa00bcb010c8",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warrior/Common.cs": {
+    "mtime": 1787084593.9402606,
+    "seen": 1796151711.6328626,
+    "ast_hash": "8472601231cf19120e4b5dbf7edbfba3",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warrior/Fury.cs": {
+    "mtime": 1792367019.687331,
+    "seen": 1796151711.6328626,
+    "ast_hash": "705e742eda354e7d81bdfd9e65230a96",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warrior/Lowbie.cs": {
+    "mtime": 1792367019.8563976,
+    "seen": 1796151711.6328626,
+    "ast_hash": "f5215d8187698dbde21a3a9685fc8b76",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/ClassSpecific/Warrior/Protection.cs": {
+    "mtime": 1789674654.195972,
+    "seen": 1796151711.6328626,
+    "ast_hash": "b45adbf787225a7e8d20644086674dbb",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Dynamics/Attributes.cs": {
+    "mtime": 1770578119.890576,
+    "seen": 1796151711.6328626,
+    "ast_hash": "cacecd09ddf088c62558bcc2ee097b50",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Dynamics/CompositeBuilder.cs": {
+    "mtime": 1778966117.3120456,
+    "seen": 1796151711.6328626,
+    "ast_hash": "5a81ef2e4e455a7e93166fdf0f3c0136",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Dynamics/SessionState.cs": {
+    "mtime": 1324591504.0,
+    "seen": 1796151711.6328626,
+    "ast_hash": "770cc7b56b71bc4f2e340dc7fb024a8b",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Extensions.cs": {
+    "mtime": 1770581039.6535063,
+    "seen": 1796151711.6328626,
+    "ast_hash": "329dd957df59de9db5072b7b51e7d562",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/GUI/ConfigurationWindow.cs": {
+    "mtime": 1785964724.5148895,
+    "seen": 1796151711.6328626,
+    "ast_hash": "588654667af2b91261f6d6f3288c3cfd",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Clusters.cs": {
+    "mtime": 1341003546.0,
+    "seen": 1796151711.6328626,
+    "ast_hash": "671fb4ba328eb50274f7f8017f08c88d",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Common.cs": {
+    "mtime": 1770597580.7381382,
+    "seen": 1796151711.6328626,
+    "ast_hash": "caea6d168aa5142e7104ca5d2d599193",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Dispelling.cs": {
+    "mtime": 1770578119.8136199,
+    "seen": 1796151711.6328626,
+    "ast_hash": "b32ece81a22c8e73f869fe08e5a2a44a",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Group.cs": {
+    "mtime": 1786797904.734653,
+    "seen": 1796151711.6328626,
+    "ast_hash": "3dc896ad34dbdc3de18f7c0342ed14ed",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Item.cs": {
+    "mtime": 1770597580.7491279,
+    "seen": 1796151711.6328626,
+    "ast_hash": "7a3ed492a0f452f68f1d7965be6032d7",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Movement.cs": {
+    "mtime": 1782924924.029341,
+    "seen": 1796151711.6328626,
+    "ast_hash": "25e1ede4adc8c29f57bb8ba1b9c7eb92",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/PVP.cs": {
+    "mtime": 1324591504.0,
+    "seen": 1796151711.6328626,
+    "ast_hash": "5500e1b74705f0a3f408ce25f6e9aaf8",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Party.cs": {
+    "mtime": 1324591504.0,
+    "seen": 1796151711.6328626,
+    "ast_hash": "ad818b3df4dadb133f0403df91325c24",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Pet.cs": {
+    "mtime": 1773007714.2630386,
+    "seen": 1796151711.6328626,
+    "ast_hash": "2031afcb6cf3d665aba809887e35e75e",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Rest.cs": {
+    "mtime": 1772744999.7442195,
+    "seen": 1796151711.6328626,
+    "ast_hash": "a207f6d53bcc7b854c1ce15118ef1c2e",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Safers.cs": {
+    "mtime": 1778190483.6484027,
+    "seen": 1796151711.6328626,
+    "ast_hash": "dcacd7f9caf071347c2930b721289b53",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Spell.cs": {
+    "mtime": 1792367049.405375,
+    "seen": 1796151711.6328626,
+    "ast_hash": "956cab1958283fec646a768aec6dc0b8",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Throttle.cs": {
+    "mtime": 1778892122.451491,
+    "seen": 1796151711.6328626,
+    "ast_hash": "da245d0deb83b3b532b8127df93ce639",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Helpers/Unit.cs": {
+    "mtime": 1778344580.6475594,
+    "seen": 1796151711.6328626,
+    "ast_hash": "2346a1b6f985e9b565cda1cd7ba5d6dc",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Lists/BossList.cs": {
+    "mtime": 1770581039.6535063,
+    "seen": 1796151711.6328626,
+    "ast_hash": "7ac4c804cf6deb8b492527492cde14a5",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Lists/CataHeroicDpsList.cs": {
+    "mtime": 1770565053.7967212,
+    "seen": 1796151711.6328626,
+    "ast_hash": "1cfc84e119344d29069d9c111a7c1f66",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Managers/HealerManager.cs": {
+    "mtime": 1783628424.7066638,
+    "seen": 1796151711.6328626,
+    "ast_hash": "58f5325c2197d01e0a7a1c6ef4c30111",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Managers/MountManager.cs": {
+    "mtime": 1769114892.0509975,
+    "seen": 1796151711.6328626,
+    "ast_hash": "5061ee0bb00b4e4708c26bc61bca10cc",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Managers/PetManager.cs": {
+    "mtime": 1774660997.515394,
+    "seen": 1796151711.6328626,
+    "ast_hash": "f7a2dec804075aff768ec53568da4cfc",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Managers/SpellImmunityManager.cs": {
+    "mtime": 1341003546.0,
+    "seen": 1796151711.6328626,
+    "ast_hash": "0e7461369459464259afc2bd973cdcb1",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Managers/TalentManager.cs": {
+    "mtime": 1774824265.4525034,
+    "seen": 1796151711.6328626,
+    "ast_hash": "4dd8cd1df7ce1435b68fa253448aa013",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Managers/TankManager.cs": {
+    "mtime": 1770578119.8865788,
+    "seen": 1796151711.6328626,
+    "ast_hash": "0e40dc1f670bfda1226401895cca1229",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Properties/AssemblyInfo.cs": {
+    "mtime": 1770578119.8765838,
+    "seen": 1796151711.6328626,
+    "ast_hash": "a6f747942a29318ed2ae79fb6dbd87fc",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/DeathKnightSettings.cs": {
+    "mtime": 1770578119.8685894,
+    "seen": 1796151711.6328626,
+    "ast_hash": "80e9458b25fa8e6b5642a248c4130ed8",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/DruidSettings.cs": {
+    "mtime": 1782924911.3768249,
+    "seen": 1796151711.6328626,
+    "ast_hash": "ad341cb1fe24ee3d0a2113d32659dfdd",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/HunterSettings.cs": {
+    "mtime": 1789127466.3423069,
+    "seen": 1796151711.6328626,
+    "ast_hash": "85351ace1ae37b810ada13e1e00f171f",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/MageSettings.cs": {
+    "mtime": 1770578119.8785825,
+    "seen": 1796151711.6328626,
+    "ast_hash": "7f95833863c1532d154e68d24c0815b6",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/PaladinSettings.cs": {
+    "mtime": 1789658174.9659884,
+    "seen": 1796151711.6328626,
+    "ast_hash": "d1ac98645a8706b2caf563d7c368868a",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/PriestSettings.cs": {
+    "mtime": 1770597580.7421322,
+    "seen": 1796151711.6328626,
+    "ast_hash": "3d648de4cba14fe7dc8e0914f1c42200",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/RogueSettings.cs": {
+    "mtime": 1776707203.038685,
+    "seen": 1796151711.6328626,
+    "ast_hash": "b8ecbba6868ae81591d4ab1196c88d9e",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/ShamanSettings.cs": {
+    "mtime": 1778940619.5400238,
+    "seen": 1796151711.6328626,
+    "ast_hash": "0301d0aee58faab11451d6bf41d670b3",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/SingularSettings.cs": {
+    "mtime": 1782939959.6635382,
+    "seen": 1796151711.6328626,
+    "ast_hash": "b22c4bb4a1c11db3b7a3e196fe189037",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/WarlockSettings.cs": {
+    "mtime": 1770578119.8815815,
+    "seen": 1796151711.6328626,
+    "ast_hash": "e4c5acc901797aab739022ce3c030bba",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Settings/WarriorSettings.cs": {
+    "mtime": 1770604206.4328,
+    "seen": 1796151711.6328626,
+    "ast_hash": "2a42ac28401ba77e51c5021fc9328b22",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/SingularRoutine.cs": {
+    "mtime": 1786016411.1379504,
+    "seen": 1796151711.6328626,
+    "ast_hash": "2b73e758e5b7cd469d09fff16ebb4276",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Utilities/CombatLog.cs": {
+    "mtime": 1770600948.531751,
+    "seen": 1796151711.6328626,
+    "ast_hash": "f9257cd60f2231ecf4d7d2c7570b7d54",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Utilities/Enumeration.cs": {
+    "mtime": 1324591504.0,
+    "seen": 1796151711.6328626,
+    "ast_hash": "9b4f98104e8c046cc42a59f1924b5f4e",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Utilities/EventHandlers.cs": {
+    "mtime": 1787084496.0445778,
+    "seen": 1796151711.6328626,
+    "ast_hash": "288d01376ac5da2adcc3d624a898bcc3",
+    "semantic_hash": ""
+  },
+  "OriginalRoutines/Utilities/Logger.cs": {
+    "mtime": 1770578119.8775854,
+    "seen": 1796151711.6328626,
+    "ast_hash": "d27da0f25fb5bf8d8e9685c1e2d310d7",
     "semantic_hash": ""
   }
 }

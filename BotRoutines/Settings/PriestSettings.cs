@@ -263,28 +263,28 @@ namespace Singular.Settings
         public int HolyHeal { get; set; }
 
         [Setting]
-        [DefaultValue(50)]
+        [DefaultValue(70)]
         [Category("Holy")]
         [DisplayName("Greater Heal Health")]
         [Description("Greater Heal will be used at this value")]
         public int HolyGreaterHeal { get; set; }
 
         [Setting]
-        [DefaultValue(60)]
+        [DefaultValue(45)]
         [Category("Holy")]
         [DisplayName("Flash Heal Health")]
         [Description("Flash Heal will be used at this value")]
         public int HolyFlashHeal { get; set; }
 
         [Setting]
-        [DefaultValue(40)]
+        [DefaultValue(50)]
         [Category("Holy")]
         [DisplayName("Divine Hymn Health")]
         [Description("Divine Hymn will be used at this value")]
         public int DivineHymnHealth { get; set; }
 
         [Setting]
-        [DefaultValue(6)]
+        [DefaultValue(3)]
         [Category("Holy")]
         [DisplayName("Divine Hymn Count")]
         [Description("Divine Hymn will be used when this many heal targets below the Divine Hymn Health percent")]
@@ -298,21 +298,21 @@ namespace Singular.Settings
         public int PrayerOfHealingSerendipityHealth { get; set; }
 
         [Setting]
-        [DefaultValue(4)]
+        [DefaultValue(3)]
         [Category("Holy")]
         [DisplayName("Prayer of Healing with Serendipity Count")]
         [Description("Prayer of Healing with Serendipity will be used when this many heal targets below the Prayer of Healing with Serendipity Health percent")]
         public int PrayerOfHealingSerendipityCount { get; set; }
 
         [Setting]
-        [DefaultValue(95)]
+        [DefaultValue(85)]
         [Category("Holy")]
         [DisplayName("Circle of Healing Health")]
         [Description("Circle of Healing will be used at this value")]
         public int CircleOfHealingHealth { get; set; }
 
         [Setting]
-        [DefaultValue(5)]
+        [DefaultValue(3)]
         [Category("Holy")]
         [DisplayName("Circle of Healing Count")]
         [Description("Circle of Healing will be used when this many heal targets below the Circle of Healing Health percent")]

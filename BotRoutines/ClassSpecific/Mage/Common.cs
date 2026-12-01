@@ -281,5 +281,22 @@ namespace Singular.ClassSpecific.Mage
 
             return true;
         }
+
+        public static Composite CreateMageRemoveCurseBehavior()
+        {
+            return new PrioritySelector(
+                ctx => Unit.NearbyFriendlyPlayers
+                    .Where(p => p.IsInMyPartyOrRaid &&
+                                p.IsAlive &&
+                                !p.Dead &&
+                                !p.IsGhost &&
+                                p.DistanceSqr <= 40 * 40 &&
+                                p.InLineOfSpellSight &&
+                                (Dispelling.GetDispellableTypesOnUnit(p) & DispelCapabilities.Curse) != 0)
+                    .OrderByDescending(p => Group.Tanks.Contains(p) || Group.Healers.Contains(p))
+                    .ThenBy(p => p.HealthPercent)
+                    .FirstOrDefault(),
+                new Throttle(2, Spell.Cast("Remove Curse", ret => (WoWUnit)ret, ret => StyxWoW.Me.ManaPercent > 25)));
+        }
     }
 }

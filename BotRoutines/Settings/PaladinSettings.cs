@@ -89,7 +89,7 @@ namespace Singular.Settings
         #region Protection
 
         [Setting]
-        [DefaultValue(80)]
+        [DefaultValue(45)]
         [Category("Protection")]
         [DisplayName("Divine Protection Health")]
         [Description("Divine Protection will be used at this value")]
@@ -103,7 +103,7 @@ namespace Singular.Settings
         public bool AvengersPullOnly { get; set; }
 
         [Setting]
-        [DefaultValue(3)]
+        [DefaultValue(2)]
         [Category("Protection")]
         [DisplayName("Consecration Count")]
         [Description("Consecration will be used when you have more then that many mobs attacking you")]
