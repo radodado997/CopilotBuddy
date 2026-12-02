@@ -289,6 +289,8 @@ namespace Bots.DungeonBuddy
             if (boss != null && !boss.IsDead)
             {
                 boss.IsDead = true;
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] boss marked dead: entry={0} name='{1}' map={2} source=MarkBossDead",
+                    entryId, boss.Name, StyxWoW.Me?.MapId ?? 0U));
                 BossTimer.Reset();
                 OnBossKill?.Invoke(boss);
             }
@@ -317,6 +319,8 @@ namespace Bots.DungeonBuddy
                         var bossUnit = ctx as WoWUnit;
                         if (bossUnit != null)
                         {
+                            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] dead boss observed: entry={0} guid={1} name='{2}' location={3}",
+                                bossUnit.Entry, bossUnit.Guid, bossUnit.Name, bossUnit.Location));
                             MarkBossDead(bossUnit.Entry);
                         }
 

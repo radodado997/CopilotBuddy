@@ -757,7 +757,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 long elapsed = now - _tradeStartedUtcMs;
                 if (elapsed > Math.Max(4, settings.TradeOfferTimeoutSeconds) * 1000L)
                 {
-                    Logging.WriteDebug("[PartyGrind Provision] Trade request with {0} timed out; applying cooldown.", _activeTradeTarget);
+                    DiagnosticLog.TryWrite(() => Logging.WriteDebug("[PartyGrind Provision] Trade request timeout: target={0} elapsedMs={1} timeoutMs={2} cooldownSeconds={3} dungeonItems={4} frameVisible={5} retriesSinceMs={6}",
+                        _activeTradeTarget, elapsed, Math.Max(4, settings.TradeOfferTimeoutSeconds) * 1000L,
+                        settings.ProvisionCooldownSeconds, _activeTradeIsDungeonItemTransfer, TradeFrame.Instance.IsVisible,
+                        now - _lastTradeOfferRetryUtcMs));
                     if (TradeFrame.Instance.IsVisible)
                         TradeFrame.Instance.CancelTrade();
                     OnTradeCancelledOrTimeout(_activeTradeTarget, settings.ProvisionCooldownSeconds);

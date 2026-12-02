@@ -40,6 +40,7 @@ namespace Bots.DungeonBuddy
 
         internal static ulong LastActiveObjectGuid { get; private set; }
         internal static string? LastActiveObjectName { get; private set; }
+        internal static string? LastActiveObjectHandlerName { get; private set; }
         internal static Composite? LastActiveObjectComposite { get; private set; }
         internal static bool LastActiveObjectIsContinuousEvent { get; private set; }
 
@@ -56,6 +57,7 @@ namespace Bots.DungeonBuddy
         {
             LastActiveObjectGuid = 0UL;
             LastActiveObjectName = null;
+            LastActiveObjectHandlerName = null;
             LastActiveObjectComposite = null;
             LastActiveObjectIsContinuousEvent = false;
         }
@@ -63,12 +65,14 @@ namespace Bots.DungeonBuddy
         private sealed class ObjectTrackingDecorator : Decorator
         {
             private readonly Func<object?, WoWGameObject?> _resolveObject;
+            private readonly string _handlerName;
             private bool _continuousEventNotified;
 
-            public ObjectTrackingDecorator(Composite child, Func<object?, WoWGameObject?> resolveObject)
+            public ObjectTrackingDecorator(Composite child, Func<object?, WoWGameObject?> resolveObject, string handlerName)
                 : base(child)
             {
                 _resolveObject = resolveObject;
+                _handlerName = handlerName;
             }
 
             internal void MarkContinuousEventNotified()
@@ -135,6 +139,7 @@ namespace Bots.DungeonBuddy
                     if (status == RunStatus.Running || status == RunStatus.Success)
                     {
                         LastActiveObjectComposite = this;
+                        LastActiveObjectHandlerName = _handlerName;
                         LastActiveObjectIsContinuousEvent = notifiedDuringTick;
                         WoWGameObject? target = _resolveObject(context);
                         if (target != null && target.IsValid)
@@ -271,14 +276,14 @@ namespace Bots.DungeonBuddy
                             behaviors.Add(new PrioritySelector(
                                 new ContextChangeHandler(context => ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
                                     .Where(o => o.IsValid && o.DistanceSqr <= objectRangeSqr && !IsObjectSuppressed(o))),
-                                new ObjectTrackingDecorator(composite, _ => null)));
+                                new ObjectTrackingDecorator(composite, _ => null, method.Name)));
                         }
                         else
                         {
                             behaviors.Add(new PrioritySelector(
                                 new ContextChangeHandler(context => (object)FindNearestObject(objectAttrs)!),
                                 new Decorator(ctx => ctx != null,
-                                    new ObjectTrackingDecorator(composite, ctx => ctx as WoWGameObject))));
+                                    new ObjectTrackingDecorator(composite, ctx => ctx as WoWGameObject, method.Name))));
                         }
                     }
                 }

@@ -49,6 +49,10 @@ namespace CopilotBuddy.Bots.PartyGrind
 
         private long _lastIpcSendUtcMs;
         private long _lastIdleSnapshotUtcMs;
+        private readonly DiagnosticThrottle _dungeonTickDiagnostic = new(5000L);
+        private readonly DiagnosticThrottle _gatherDiagnostic = new(10000L);
+        private string _diagnosticBranch = "not-reached";
+        private RunStatus? _diagnosticTickResult;
         private long _lastTownRallySearchUtcMs;
         private uint _cachedTownRallyMapId;
         private WoWPoint _cachedTownRallyPoint;
@@ -195,7 +199,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _combatTicked = _combatBuffTicked = _preCombatBuffTicked = _restTicked = _healTicked = false;
                 _bot._dungeonScriptTicked = false;
                 _bot._dungeonObjectScriptTicked = false;
-                try { return base.Tick(context); }
+                _bot._diagnosticBranch = "unattributed";
+                _bot._diagnosticTickResult = null;
+                try
+                {
+                    RunStatus result = base.Tick(context);
+                    _bot._diagnosticTickResult = result;
+                    return result;
+                }
                 finally
                 {
                     if (!_combatTicked) StopRoutine(ref _activeCombatRoutine);
@@ -207,7 +218,61 @@ namespace CopilotBuddy.Bots.PartyGrind
                     if (!_restTicked) StopRoutine(ref _activeRestRoutine);
                     if (!_bot._dungeonScriptTicked) _bot._dungeon.StopActiveEncounterScriptBehavior();
                     if (!_bot._dungeonObjectScriptTicked) _bot._dungeon.StopActiveObjectBehavior();
+                    _bot.LogDungeonTickDiagnostic();
                 }
+            }
+        }
+
+        private RunStatus TraceDungeonBranch(string branch, Func<RunStatus> action)
+        {
+            RunStatus result = action();
+            if (result != RunStatus.Failure && _diagnosticBranch == "unattributed")
+                _diagnosticBranch = branch;
+            return result;
+        }
+
+        private void LogDungeonTickDiagnostic()
+        {
+            if (!SquadContext.IsDungeonModeActive || !_dungeonTickDiagnostic.TryAcquire(Environment.TickCount64))
+                return;
+            try
+            {
+                var me = StyxWoW.Me;
+                if (me == null || !SquadDungeonService.IsInDungeonMap(me))
+                    return;
+                var leader = SquadContext.GetLeaderStateSnapshot();
+                var boss = global::Bots.DungeonBuddy.BossManager.CurrentBoss;
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] tick: utcMs={0} character={1} map={2} position={3} moving={4} combat={5} casting={6} phase={7} branch={8} focus={9} boss={10}:{11} tankGuid={12} poi={13}:{14} navDestination={15} encounterTicked={16} objectTicked={17} provisioner={18} tradeTarget={19} needsRest={20} ipcConnected={21} tickResult={22}",
+                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), me.Name, me.MapId, me.Location, me.IsMoving,
+                    me.Combat, me.IsCasting || me.IsChanneling, leader?.Phase.ToString() ?? "unknown", _diagnosticBranch,
+                    leader?.FocusTargetGuid ?? 0UL, boss?.Entry ?? 0U, boss?.Name ?? "-", leader?.EffectiveTankGuid ?? 0UL,
+                    BotPoi.Current.Type, BotPoi.Current.Location, Navigator.Destination, _dungeonScriptTicked,
+                    _dungeonObjectScriptTicked, leader?.ActiveProvisionerName ?? "-", leader?.ActiveTradeTargetName ?? "-",
+                    SquadContext.GetLocalMemberStateSnapshot()?.NeedsRest ?? false, SquadContext.IsIpcConnected, _diagnosticTickResult?.ToString() ?? "exception"));
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] tick snapshot unavailable: {0}", ex.GetType().Name));
+            }
+        }
+
+        private void LogDungeonGatherDiagnostic(string reason, SquadLeaderState? leader, SquadSettings settings)
+        {
+            if (!_gatherDiagnostic.TryAcquire(Environment.TickCount64) || leader == null)
+                return;
+            try
+            {
+                var leaderPosition = new WoWPoint(leader.X, leader.Y, leader.Z);
+                string members = leader.Members == null ? "unknown" : string.Join("; ", leader.Members.Select(m =>
+                    $"{m.CharacterName}[connected={m.IsConnected},telemetry={m.HasTelemetry},map={m.MapId},distance={leaderPosition.Distance(new WoWPoint(m.X, m.Y, m.Z)):F1},dead={m.IsDead},ghost={m.IsGhost},combat={m.IsInCombat},rest={m.NeedsRest},role={m.Role},power={m.PowerPercent:F0},powerType={m.PowerType}]"));
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] readiness hold: reason={0} phase={1} map={2} gatherLimit={3:F1} bossManaThreshold={4} lootWindow={5} provisioner={6} members={7}",
+                    reason, leader.Phase, leader.MapId, settings.MaxPullGatherDistance,
+                    SquadDungeonService.GetBossReadinessManaPercent(settings), leader.IsLootWindowActive,
+                    leader.ActiveProvisionerName, members));
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] readiness snapshot unavailable: {0}", ex.GetType().Name));
             }
         }
 
@@ -2280,6 +2345,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     ctx => ShouldPauseMovement(),
                     new Action(ctx =>
                     {
+                        _diagnosticBranch = "paused-or-disconnected";
                         SquadPartySyncService.LogAction("Waiting: squad paused or disconnected");
                         if (StyxWoW.Me?.IsMoving == true)
                             WoWMovement.MoveStop();
@@ -2294,6 +2360,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
                     new Action(ctx =>
                     {
+                        _diagnosticBranch = "world-transition";
                         SquadPartySyncService.LogAction("Waiting: world transition");
                         if (StyxWoW.Me?.IsMoving == true)
                             WoWMovement.MoveStop();
@@ -2304,7 +2371,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 // 2. Death / WaitingResurrection / CorpseRun
                 new Decorator(
                     ctx => StyxWoW.Me != null && (StyxWoW.Me.Dead || StyxWoW.Me.IsGhost),
-                    new Action(ctx => RunDeathAndCorpseBehavior())
+                    new Action(ctx => TraceDungeonBranch("death-or-corpse", RunDeathAndCorpseBehavior))
                 ),
 
                 // 3. Synchronized TownRun
@@ -2318,6 +2385,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         if (_townRun.RunTownTick(settings, leader, out bool complete))
                         {
                             _townTasksCompleteLocal = complete;
+                            _diagnosticBranch = "town-tasks";
                             SquadPartySyncService.LogAction(complete ? "Town tasks complete" : "Performing town tasks");
                             return RunStatus.Success;
                         }
@@ -2328,7 +2396,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
                 new Decorator(
                     ctx => SquadContext.IsDungeonModeActive && _dungeon.TryRunAvoidanceStep(),
-                    new Action(ctx => RunStatus.Success)
+                    new Action(ctx => { _diagnosticBranch = "ground-avoidance"; return RunStatus.Success; })
                 ),
 
                 new Decorator(
@@ -2377,26 +2445,26 @@ namespace CopilotBuddy.Bots.PartyGrind
                     new Action(ctx =>
                     {
                         _dungeonScriptTicked = true;
-                        return _dungeon.TryRunDungeonEncounterBehaviors() ? RunStatus.Success : RunStatus.Failure;
+                        return TraceDungeonBranch("encounter-script", () => _dungeon.TryRunDungeonEncounterBehaviors() ? RunStatus.Success : RunStatus.Failure);
                     })
                 ),
 
                 // 4. Combat & Role Bridges (Healing, Tank Peel/Combat, DPS Focus & Positioning)
                 new Decorator(
                     ctx => IsCombatOrHealNeeded(),
-                    new Action(ctx => RunCombatAndRoleBehavior())
+                    new Action(ctx => TraceDungeonBranch("combat-or-role", RunCombatAndRoleBehavior))
                 ),
 
                 // 5. Post-combat Resurrection (Healer / Hybrid / Res classes)
                 new Decorator(
                     ctx => StyxWoW.Me != null && !StyxWoW.Me.Combat && SquadHealBridge.RunPostCombatResurrectionTick(),
-                    new Action(ctx => RunStatus.Success)
+                    new Action(ctx => { _diagnosticBranch = "resurrection"; return RunStatus.Success; })
                 ),
 
                 // 6. Synchronized Resting (Food / Drink / Routine Rest)
                 new Decorator(
                     ctx => IsRestingPhaseActive() && !IsProvisioningTickNeeded(),
-                    new Action(ctx => RunRestBehavior())
+                    new Action(ctx => TraceDungeonBranch("rest", RunRestBehavior))
                 ),
 
                 // 7. Provisioning (Mage food/water/tables & Warlock stones)
@@ -2414,6 +2482,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         {
                             Mount.Dismount("Squad provisioning");
                             SquadPartySyncService.LogAction("Provision: dismounting");
+                            _diagnosticBranch = "provisioning-dismount";
                             return RunStatus.Success;
                         }
                         if (iAmPairMember)
@@ -2424,12 +2493,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                             if (mountedPartner != null)
                             {
                                 SquadPartySyncService.LogAction("Provision: waiting for " + mountedPartner.CharacterName + " to dismount");
+                                _diagnosticBranch = "provisioning-wait-dismount";
                                 return RunStatus.Success;
                             }
                         }
-                        return _provisioning.RunProvisioningTick(settings, provisionLeader)
+                        return TraceDungeonBranch("provisioning", () => _provisioning.RunProvisioningTick(settings, provisionLeader)
                             ? RunStatus.Success
-                            : RunStatus.Failure;
+                            : RunStatus.Failure);
                     })
                 ),
 
@@ -2437,26 +2507,26 @@ namespace CopilotBuddy.Bots.PartyGrind
                     ctx => (SquadContext.GetLeaderStateSnapshot()?.Phase == SquadPhase.Grinding ||
                             SquadContext.GetLeaderStateSnapshot()?.Phase == SquadPhase.DungeonClearing) &&
                         _provisioning.TryUseSoulwellWhileGrinding(SquadContext.ActiveSettings ?? SquadSettings.Instance),
-                    new Action(ctx => RunStatus.Success)
+                    new Action(ctx => { _diagnosticBranch = "soulwell"; return RunStatus.Success; })
                 ),
 
                 // 8. Cross-party Buffs out of combat
                 new Decorator(
                     ctx => RunPreCombatBuffBehavior(),
-                    new Action(ctx => RunStatus.Success)
+                    new Action(ctx => { _diagnosticBranch = "routine-precombat-buff"; return RunStatus.Success; })
                 ),
 
                 new Decorator(
                     ctx => SquadPartyBuffService.RunOutOfCombatPartyBuffTick(
                         SquadContext.ActiveSettings ?? SquadSettings.Instance,
                         SquadContext.GetLeaderStateSnapshot()),
-                    new Action(ctx => RunStatus.Success)
+                    new Action(ctx => { _diagnosticBranch = "party-buff"; return RunStatus.Success; })
                 ),
 
                 // 9. Looting
                 new Decorator(
                     ctx => IsLootNeeded(),
-                    new Action(ctx => RunLootBehavior())
+                    new Action(ctx => TraceDungeonBranch("loot", RunLootBehavior))
                 ),
 
                 new Decorator(
@@ -2465,7 +2535,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                            _provisioning.TryCraftDungeonConsolidationItems(
                                SquadContext.ActiveSettings ?? SquadSettings.Instance,
                                SquadContext.GetLeaderStateSnapshot()),
-                    new Action(ctx => RunStatus.Success)
+                    new Action(ctx => { _diagnosticBranch = "dungeon-item-craft"; return RunStatus.Success; })
                 ),
 
                 new Decorator(
@@ -2488,12 +2558,12 @@ namespace CopilotBuddy.Bots.PartyGrind
                     new Action(ctx =>
                     {
                         _dungeonObjectScriptTicked = true;
-                        return _dungeon.TryRunDungeonObjectBehaviors() ? RunStatus.Success : RunStatus.Failure;
+                        return TraceDungeonBranch("object-script", () => _dungeon.TryRunDungeonObjectBehaviors() ? RunStatus.Success : RunStatus.Failure);
                     })
                 ),
 
                 // 10. Zone Migration & Travel / Pull / Roam
-                new Action(ctx => RunTravelOrPullBehavior())
+                new Action(ctx => TraceDungeonBranch("travel-or-pull", RunTravelOrPullBehavior))
             );
         }
 
@@ -4394,7 +4464,10 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool isDungeon = SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me);
 
             if (isDungeon && !global::Bots.DungeonBuddy.Helpers.ScriptHelpers.MovementEnabled)
+            {
+                _diagnosticBranch = "travel-movement-disabled";
                 return RunStatus.Success;
+            }
 
             ulong effectiveTankGuid = isDungeon ? leader?.EffectiveTankGuid ?? 0UL : 0UL;
             bool anotherTankDrives = effectiveTankGuid != 0 && effectiveTankGuid != me.Guid;
@@ -4478,6 +4551,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 {
                     if (bossPullBlocked)
                     {
+                        _diagnosticBranch = "travel-boss-readiness";
+                        LogDungeonGatherDiagnostic("boss-readiness", leader, settings);
                         SquadPartySyncService.LogAction("Dungeon: holding pre-boss readiness barrier");
                         if (me.IsMoving)
                             WoWMovement.MoveStop();
@@ -4549,12 +4624,15 @@ namespace CopilotBuddy.Bots.PartyGrind
 
                     if (leader != null && !SquadTankBridge.CanInitiatePull(leader, settings.MaxPullGatherDistance))
                     {
+                        _diagnosticBranch = "travel-wait-gather";
+                        LogDungeonGatherDiagnostic("pull-gather", leader, settings);
                         SquadPartySyncService.LogAction("Dungeon: waiting for squadmates to gather");
                         StopMovementUnlessDungeonForcedStep(leader.LeaderGuid, now);
                         return RunStatus.Success;
                     }
 
                     WoWPoint nextDungeonPt = _dungeon.ComputeLeaderNextDungeonPoint();
+                    _diagnosticBranch = nextDungeonPt == WoWPoint.Zero ? "travel-no-objective" : "travel-objective";
                     if (nextDungeonPt != WoWPoint.Zero && me.Location.Distance(nextDungeonPt) > SquadDungeonService.HotspotArrivalDistance)
                     {
                         ulong leaderGuid = leader?.LeaderGuid ?? 0UL;
