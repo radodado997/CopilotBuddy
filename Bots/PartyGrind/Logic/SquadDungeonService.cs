@@ -18,6 +18,7 @@ using TreeSharp;
 
 using DbProfileManager = global::Bots.DungeonBuddy.Profiles.ProfileManager;
 using AvoidanceManager = global::Bots.DungeonBuddy.Avoidance.AvoidanceManager;
+using AvoidanceCastInterruptor = global::Bots.DungeonBuddy.Helpers.AvoidanceCastInterruptor;
 
 namespace CopilotBuddy.Bots.PartyGrind.Logic
 {
@@ -209,6 +210,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private readonly DiagnosticThrottle _targetDiagnostic = new(5000L);
         private readonly DiagnosticThrottle _encounterDiagnostic = new(5000L);
         private readonly DiagnosticThrottle _groundAvoidanceDiagnostic = new(5000L);
+        private readonly AvoidanceCastInterruptor _groundAvoidanceCastInterruptor = new();
+        private readonly GroundAvoidanceProgress _groundAvoidanceProgress = new();
         private readonly DiagnosticThrottle _objectStartDiagnostic = new(5000L);
         private readonly DiagnosticThrottle _objectStopDiagnostic = new(5000L);
         private readonly DiagnosticThrottle _objectCompletionDiagnostic = new(5000L);
@@ -251,6 +254,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _lastTeleportOutUtcMs = 0;
             _lastInstanceResetAttemptUtcMs = 0;
             _lastObservedResetGenOnFollower = 0;
+            _groundAvoidanceProgress.Reset();
+            _groundAvoidanceCastInterruptor.Reset();
             ResetLeaderNavigationState();
             _lfgRunCompletedAwaitingRequeue = false;
             ClearResetPendingOutside();
@@ -281,6 +286,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _runtimeInitialized = false;
             _lastSyncedMapId = 0;
             _lastSyncedDungeonId = 0;
+            _groundAvoidanceProgress.Reset();
+            _groundAvoidanceCastInterruptor.Reset();
             ResetLeaderNavigationState();
             _lfgRunCompletedAwaitingRequeue = false;
             _lastInstanceResetAttemptUtcMs = 0;
@@ -1670,32 +1677,58 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         }
 
         internal static bool HasUsableAvoidanceDestination(WoWPoint currentLocation, WoWPoint safeLocation) =>
+            float.IsFinite(currentLocation.X) && float.IsFinite(currentLocation.Y) && float.IsFinite(currentLocation.Z) &&
+            float.IsFinite(safeLocation.X) && float.IsFinite(safeLocation.Y) && float.IsFinite(safeLocation.Z) &&
             safeLocation != WoWPoint.Zero && currentLocation.Distance(safeLocation) > 0.5f;
 
         public bool TryRunAvoidanceStep()
         {
             var me = StyxWoW.Me;
-            if (me == null || !IsInDungeonMap(me))
+            if (me == null || !IsInDungeonMap(me) || !AvoidanceManager.IsInAvoidance(me.Location))
+            {
+                _groundAvoidanceProgress.Reset();
+                _groundAvoidanceCastInterruptor.Reset();
                 return false;
-
-            if (!AvoidanceManager.IsInAvoidance(me.Location))
-                return false;
+            }
 
             WoWPoint safe = AvoidanceManager.GetSafePoint(me.Location);
             if (!HasUsableAvoidanceDestination(me.Location, safe))
             {
+                _groundAvoidanceProgress.Reset();
+                _groundAvoidanceCastInterruptor.Reset();
                 if (_groundAvoidanceDiagnostic.TryAcquire(Environment.TickCount64))
                     DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: map={0} position={1} safePoint={2} usable=false; yielding to other behaviors",
                         me.MapId, me.Location, safe));
                 return false;
             }
 
+            long now = Environment.TickCount64;
+            var progress = _groundAvoidanceProgress.Update(me.Location, now);
+            if (progress != GroundAvoidanceProgressResult.Continue)
+            {
+                if (progress == GroundAvoidanceProgressResult.NoProgress)
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: map={0} position={1} safePoint={2} reason=no-progress; yielding to other behaviors",
+                        me.MapId, me.Location, safe));
+                return false;
+            }
+
+            bool casting = me.IsCasting || me.ChanneledCastingSpellId != 0;
+            bool ready = _groundAvoidanceCastInterruptor.Prepare(casting, now, Styx.Logic.Combat.SpellManager.StopCasting, out bool requested);
+            if (requested)
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: requesting cast stop map={0} castId={1} channelId={2}",
+                    me.MapId, me.CastingSpellId, me.ChanneledCastingSpellId));
+            if (!ready)
+                return true;
+
             SquadPartySyncService.LogAction("Dungeon: moving out of ground hazard");
             var moveResult = Navigator.MoveTo(safe, "Avoiding dungeon hazard");
-            if (_groundAvoidanceDiagnostic.TryAcquire(Environment.TickCount64))
-                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: map={0} position={1} safePoint={2} usable=true moveResult={3}",
-                    me.MapId, me.Location, safe, moveResult));
-            return true;
+            bool moving = moveResult == MoveResult.Moved || moveResult == MoveResult.PathGenerated || moveResult == MoveResult.UnstuckAttempt;
+            if (!moving)
+                _groundAvoidanceProgress.Fail(now);
+            if (_groundAvoidanceDiagnostic.TryAcquire(now) || !moving)
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: map={0} position={1} safePoint={2} usable=true moveResult={3} accepted={4}",
+                    me.MapId, me.Location, safe, moveResult, moving));
+            return moving;
         }
 
         internal static long ComputeObjectCompletionCooldownMs(int completionCount)

@@ -25,6 +25,9 @@ namespace CopilotBuddy.PartyGrind.Tests
             public int Stops;
             public int Reports;
             public long Now;
+            public bool Casting;
+            public int CastStopRequests;
+            private readonly AvoidanceCastInterruptor _castInterruptor = new();
 
             public RunAwayFromBadBehavior Create() => new RunAwayFromBadBehavior(
                 _ => Enabled,
@@ -37,7 +40,8 @@ namespace CopilotBuddy.PartyGrind.Tests
                 point => { Destination = point; Moves++; return MoveOutcome; },
                 () => Stops++,
                 (_, _, _, _) => Reports++,
-                () => Now);
+                () => Now,
+                now => _castInterruptor.Prepare(Casting, now, () => CastStopRequests++, out _));
         }
 
         [Fact]
@@ -251,6 +255,54 @@ namespace CopilotBuddy.PartyGrind.Tests
             behavior.Start(null!);
             Assert.Equal(RunStatus.Failure, behavior.Tick(null!));
             Assert.Equal(1, scenario.Moves);
+        }
+
+        [Fact]
+        public void CastingInHazardRequestsStopAndMovesOnlyAfterCastEnds()
+        {
+            var scenario = new Scenario { Casting = true };
+            var behavior = scenario.Create();
+            behavior.Start(null!);
+            Assert.Equal(RunStatus.Running, behavior.Tick(null!));
+            Assert.Equal(1, scenario.CastStopRequests);
+            Assert.Equal(0, scenario.Moves);
+
+            scenario.Now = 100;
+            Assert.Equal(RunStatus.Running, behavior.Tick(null!));
+            Assert.Equal(1, scenario.CastStopRequests);
+            scenario.Casting = false;
+            scenario.Now = 200;
+            Assert.Equal(RunStatus.Running, behavior.Tick(null!));
+            Assert.Equal(1, scenario.Moves);
+            behavior.Stop(null!);
+        }
+
+        [Fact]
+        public void UnreachableEscapeDoesNotInterruptCast()
+        {
+            var scenario = new Scenario { Casting = true, CanNavigate = (_, _) => false };
+            var behavior = scenario.Create();
+            behavior.Start(null!);
+            Assert.Equal(RunStatus.Failure, behavior.Tick(null!));
+            Assert.Equal(0, scenario.CastStopRequests);
+            Assert.Equal(0, scenario.Moves);
+        }
+
+        [Fact]
+        public void CastThatDoesNotStopEventuallyYieldsAndRetries()
+        {
+            var scenario = new Scenario { Casting = true };
+            var behavior = scenario.Create();
+            behavior.Start(null!);
+            Assert.Equal(RunStatus.Running, behavior.Tick(null!));
+            scenario.Now = 5000;
+            Assert.Equal(RunStatus.Failure, behavior.Tick(null!));
+            Assert.Equal(0, scenario.Moves);
+            scenario.Now = 5250;
+            behavior.Start(null!);
+            Assert.Equal(RunStatus.Running, behavior.Tick(null!));
+            Assert.Equal(2, scenario.CastStopRequests);
+            behavior.Stop(null!);
         }
 
         [Fact]

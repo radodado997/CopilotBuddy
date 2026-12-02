@@ -158,7 +158,7 @@ namespace Singular.Helpers
         /// <returns></returns>
         public static Composite PreventDoubleCast(params string[] spellNames)
         {
-            return PreventDoubleCast(ret => StyxWoW.Me.CurrentTarget, spellNames);
+            return PreventDoubleCast(ret => StyxWoW.Me?.CurrentTarget, spellNames);
         }
 
         /// <summary>
@@ -175,9 +175,22 @@ namespace Singular.Helpers
             return
                 new PrioritySelector(
                     new Decorator(
-                        ret => StyxWoW.Me.IsCasting && spellNames.Contains(StyxWoW.Me.CastingSpell.Name) &&
-                               unit != null && unit(ret) != null && unit(ret).Auras.Any(a => a.Value.SpellId == StyxWoW.Me.CastingSpellId &&
-                               a.Value.CreatorGuid == StyxWoW.Me.Guid),
+                        ret =>
+                        {
+                            var me = StyxWoW.Me;
+                            if (me == null || !me.IsCasting || unit == null || spellNames == null)
+                                return false;
+                            var spell = me.CastingSpell;
+                            if (spell == null || !spellNames.Contains(spell.Name))
+                                return false;
+                            var target = unit(ret);
+                            if (target == null || !target.IsValid)
+                                return false;
+                            int spellId = spell.Id;
+                            ulong casterGuid = me.Guid;
+                            return target.Auras.Any(a => a.Value != null && a.Value.SpellId == spellId &&
+                                                         a.Value.CreatorGuid == casterGuid);
+                        },
                         new Action(ret => SpellManager.StopCasting())));
         }
 

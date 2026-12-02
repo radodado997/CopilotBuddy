@@ -2139,6 +2139,7 @@ namespace Bots.DungeonBuddy.Helpers
         {
             WoWObject? badThing = null;
             long lastDiagnosticMs = 0L;
+            var castInterruptor = new AvoidanceCastInterruptor();
 
             return new RunAwayFromBadBehavior(
                 ctx => StyxWoW.Me != null && condition(ctx),
@@ -2172,6 +2173,18 @@ namespace Bots.DungeonBuddy.Helpers
                             StyxWoW.Me?.MapId ?? 0U, badThing?.Entry ?? 0U, badThing?.Guid ?? 0UL, badThing?.Location ?? WoWPoint.Zero,
                             position, safePoint?.ToString() ?? "none", result?.ToString() ?? "none", reason));
                     }
+                },
+                prepareMovement: now =>
+                {
+                    var me = StyxWoW.Me;
+                    if (me == null)
+                        return false;
+                    bool casting = me.IsCasting || me.ChanneledCastingSpellId != 0;
+                    bool ready = castInterruptor.Prepare(casting, now, SpellManager.StopCasting, out bool requested);
+                    if (requested)
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] encounter avoidance: requesting cast stop map={0} castId={1} channelId={2}",
+                            me.MapId, me.CastingSpellId, me.ChanneledCastingSpellId));
+                    return ready;
                 });
         }
 

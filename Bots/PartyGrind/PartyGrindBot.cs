@@ -4123,6 +4123,11 @@ namespace CopilotBuddy.Bots.PartyGrind
                 leader?.EffectiveTankGuid ?? 0UL);
         }
 
+        private static readonly DiagnosticThrottle LootMechanismDiagnostic = new(30000L);
+
+        internal static bool IsDungeonMechanismExcludedFromLoot(uint mapId, uint objectEntry) =>
+            mapId == 542U && objectEntry == 181982U;
+
         private static void SquadIncludeLootsFilter(List<WoWObject> incomingObjects, HashSet<WoWObject> outgoingObjects)
         {
             LevelBot.LevelbotIncludeLootsFilter(incomingObjects, outgoingObjects);
@@ -4135,6 +4140,12 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return;
 
             HashSet<uint> scriptEntries = GetDungeonScriptObjectEntries();
+            var excludedMechanism = incomingObjects.FirstOrDefault(o =>
+                o is WoWGameObject go && IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry));
+            if (excludedMechanism != null && LootMechanismDiagnostic.TryAcquire(Environment.TickCount64))
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] loot mechanism excluded: map={0} entry={1} guid={2}",
+                    me.MapId, excludedMechanism.Entry, excludedMechanism.Guid));
+            outgoingObjects.RemoveWhere(o => o is WoWGameObject go && IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry));
             bool chestLooter = IsLocalDesignatedDungeonChestLooter();
             if (!chestLooter)
             {
@@ -4147,7 +4158,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             foreach (WoWObject obj in incomingObjects)
             {
-                if (obj is not WoWGameObject gameObj || !gameObj.IsValid)
+                if (obj is not WoWGameObject gameObj || !gameObj.IsValid || IsDungeonMechanismExcludedFromLoot(me.MapId, gameObj.Entry))
                     continue;
                 bool scriptObject = scriptEntries.Count > 0 && scriptEntries.Contains(gameObj.Entry) &&
                     global::Bots.DungeonBuddy.DungeonManager.IsObjectHandlerSuppressed?.Invoke(gameObj) != true;
@@ -4245,6 +4256,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool allowLockedChest = false)
         {
             if (o == null || !o.IsValid || LootTargeting.Instance.AlreadyLooted.ContainsKey(o.Guid))
+                return false;
+            if (o is WoWGameObject && me != null && IsDungeonMechanismExcludedFromLoot(me.MapId, o.Entry))
                 return false;
             bool scriptObject = scriptObjectEntries != null && scriptObjectEntries.Count > 0 &&
                                 scriptObjectEntries.Contains(o.Entry);

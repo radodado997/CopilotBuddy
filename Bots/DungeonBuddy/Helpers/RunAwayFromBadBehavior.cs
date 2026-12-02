@@ -26,6 +26,7 @@ namespace Bots.DungeonBuddy.Helpers
         private readonly System.Action _stop;
         private readonly System.Action<WoWPoint, WoWPoint?, MoveResult?, string> _report;
         private readonly Func<long> _clock;
+        private readonly Func<long, bool> _prepareMovement;
         private bool _ownsMovement;
         private long? _lastFailedSearchMs;
         private long? _lastProgressMs;
@@ -42,7 +43,8 @@ namespace Bots.DungeonBuddy.Helpers
             Func<WoWPoint, MoveResult> move,
             System.Action stop,
             System.Action<WoWPoint, WoWPoint?, MoveResult?, string> report,
-            Func<long>? clock = null)
+            Func<long>? clock = null,
+            Func<long, bool>? prepareMovement = null)
         {
             _condition = condition;
             _radius = radius;
@@ -55,6 +57,7 @@ namespace Bots.DungeonBuddy.Helpers
             _stop = stop;
             _report = report;
             _clock = clock ?? (() => Environment.TickCount64);
+            _prepareMovement = prepareMovement ?? (_ => true);
         }
 
         protected override RunStatus Run(object context)
@@ -99,6 +102,18 @@ namespace Bots.DungeonBuddy.Helpers
                 _lastFailedSearchMs = now;
                 _report(position, null, null, "no-safe-point");
                 return Finish();
+            }
+
+            if (!_prepareMovement(now))
+            {
+                if (!_lastProgressMs.HasValue || now < _lastProgressMs.Value ||
+                    position.Distance2DSqr(_progressPosition) >= ProgressDistanceSqr)
+                {
+                    _lastProgressMs = now;
+                    _progressPosition = position;
+                }
+                _report(position, destination, null, "waiting-for-cast-stop");
+                return RunStatus.Running;
             }
 
             MoveResult result = _move(destination);
