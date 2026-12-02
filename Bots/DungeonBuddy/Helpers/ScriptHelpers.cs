@@ -2137,41 +2137,42 @@ namespace Bots.DungeonBuddy.Helpers
             Func<float> maxDistanceToRunSelector,
             Predicate<WoWObject> objectSelector)
         {
-            WoWObject badThing = null;
+            WoWObject? badThing = null;
             long lastDiagnosticMs = 0L;
 
-            return new Decorator(
-                ctx =>
+            return new RunAwayFromBadBehavior(
+                ctx => StyxWoW.Me != null && condition(ctx),
+                maxDistanceToRunSelector,
+                () => StyxWoW.Me?.Location ?? WoWPoint.Empty,
+                () =>
                 {
-                    if (!condition(ctx))
-                        return false;
-
-                    float radius = maxDistanceToRunSelector();
-
-                    badThing = ObjectManager.ObjectList
-                        .Where(obj => objectSelector(obj) && obj.DistanceSqr < radius * radius)
+                    var objects = ObjectManager.ObjectList
+                        .Where(obj => obj.IsValid && !obj.IsMe && objectSelector(obj))
                         .OrderBy(obj => obj.DistanceSqr)
-                        .FirstOrDefault();
-
-                    return badThing != null;
+                        .ToList();
+                    badThing = objects.FirstOrDefault();
+                    return objects.Select(obj => obj.Location).ToArray();
                 },
-                new Action(ctx =>
+                Avoidance.Helpers.SnapToNavHeight,
+                point => !AvoidanceManager.IsInAvoidance(point),
+                (from, to) => Navigator.NavigationProvider != null && Navigator.CanNavigateFully(from, to),
+                point => Navigator.MoveTo(point, 0.5f),
+                () =>
                 {
-                    var safePoint = Bots.DungeonBuddy.Avoidance.AvoidanceManager.GetSafePoint(
-                        StyxWoW.Me.Location,
-                        maxDistanceToRunSelector());
-                    var result = Navigator.MoveTo(safePoint);
+                    try { WoWMovement.MoveStop(); }
+                    finally { Navigator.Clear(); }
+                },
+                (position, safePoint, result, reason) =>
+                {
                     long now = Environment.TickCount64;
                     if (lastDiagnosticMs == 0L || now < lastDiagnosticMs || now - lastDiagnosticMs >= 5000L)
                     {
                         lastDiagnosticMs = now;
-                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] avoidance: map={0} hazardEntry={1} hazardGuid={2} hazardLocation={3} playerLocation={4} safePoint={5} moveResult={6} stationarySafePoint={7}",
-                            StyxWoW.Me.MapId, badThing.Entry, badThing.Guid, badThing.Location,
-                            StyxWoW.Me.Location, safePoint, result, safePoint == StyxWoW.Me.Location));
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] avoidance: map={0} hazardEntry={1} hazardGuid={2} hazardLocation={3} playerLocation={4} safePoint={5} moveResult={6} reason={7}",
+                            StyxWoW.Me?.MapId ?? 0U, badThing?.Entry ?? 0U, badThing?.Guid ?? 0UL, badThing?.Location ?? WoWPoint.Zero,
+                            position, safePoint?.ToString() ?? "none", result?.ToString() ?? "none", reason));
                     }
-                    return RunStatus.Running;
-                })
-            );
+                });
         }
 
         // ═══════════════════════════════════════════════════════════
