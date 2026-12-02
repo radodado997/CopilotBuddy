@@ -109,6 +109,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public bool IsTradeBusy => !string.IsNullOrEmpty(_activeTradeTarget) || TradeFrame.Instance.IsVisible;
 
+        internal static bool IsTradeTargetReady(SquadMemberSummary? target) => target?.IsMounted != true;
+
         internal static IEnumerable<DungeonItemRecipe> GetActiveDungeonRecipes(uint activeDungeonId)
         {
             foreach (var recipe in DungeonConsolidationRecipes)
@@ -784,7 +786,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             return true;
                         }
 
-                        if (retrySummary?.IsResting != true && retrySummary?.IsMounted != true)
+                        if (IsTradeTargetReady(retrySummary))
                         {
                             if (me.IsMoving)
                                 WoWMovement.MoveStop();
@@ -1180,7 +1182,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 SquadPartySyncService.LogAction("Provision: stopping to trade " + targetSummary.CharacterName);
                 return true;
             }
-            if (targetSummary.IsResting || targetSummary.IsMounted)
+            if (!IsTradeTargetReady(targetSummary))
             {
                 if (me.IsMoving)
                     WoWMovement.MoveStop();

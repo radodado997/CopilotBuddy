@@ -60,6 +60,18 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void TradeReadiness_DoesNotTreatRestAsMounted()
+        {
+            var target = new SquadMemberSummary { IsResting = true, IsMounted = false };
+            Assert.True(SquadProvisioningService.IsTradeTargetReady(target));
+            target.IsMounted = true;
+            Assert.False(SquadProvisioningService.IsTradeTargetReady(target));
+            target.IsResting = false;
+            Assert.False(SquadProvisioningService.IsTradeTargetReady(target));
+            Assert.True(SquadProvisioningService.IsTradeTargetReady(null));
+        }
+
+        [Fact]
         public void EvaluateConsumableNeeds_RespectsThresholdsCombatAndBagSpace()
         {
             var settings = MakeSettings();
@@ -369,6 +381,21 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(SquadPhase.Provisioning, state.Phase);
             Assert.Equal("MageB", state.ActiveProvisionerName);
             Assert.Equal("PriestC", state.ActiveTradeTargetName);
+
+            priest.LatestState!.WantsDrink = false;
+            mage.LatestState!.IsProvisioningBusy = true;
+            var busy = coordinator.EvaluateTick(settings, leader, new[] { mage, priest }, profile, 0, 0, 0, 0, 2000);
+            Assert.Equal("MageB", busy.ActiveProvisionerName);
+            Assert.Equal("PriestC", busy.ActiveTradeTargetName);
+
+            var released = coordinator.EvaluateTick(settings, leader, new[] { mage, priest }, profile, 0, 0, 0, 0, 20000);
+            Assert.Equal(string.Empty, released.ActiveProvisionerName);
+            Assert.Equal(string.Empty, released.ActiveTradeTargetName);
+
+            mage.LatestState.IsProvisioningBusy = false;
+            priest.LatestState.WantsDrink = true;
+            var reassigned = coordinator.EvaluateTick(settings, leader, new[] { mage, priest }, profile, 0, 0, 0, 0, 21000);
+            Assert.Equal("PriestC", reassigned.ActiveTradeTargetName);
         }
 
         [Fact]

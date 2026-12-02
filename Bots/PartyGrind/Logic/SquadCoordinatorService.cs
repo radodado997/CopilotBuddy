@@ -1295,12 +1295,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     float? distance = prov != null && recv != null && prov.MapId == recv.MapId
                         ? new WoWPoint(prov.X, prov.Y, prov.Z).Distance(new WoWPoint(recv.X, recv.Y, recv.Z))
                         : null;
-                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[PartyGrind Provision Diagnostic] assignment: utcMs={0} provider={1} receiver={2} elapsedMs={3} timeoutMs={4} food={5} drink={6} healthstone={7} dungeonItems={8} dungeonId={9} providerPresent={10} providerBusy={11} ritualPending={12} providerMap={13} receiverPresent={14} receiverMap={15} receiverBags={16} wantsFood={17} wantsDrink={18} wantsHealthstone={19} distance={20} allowFoodDrink={21} allowDungeonItems={22}",
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[PartyGrind Provision Diagnostic] assignment: utcMs={0} provider={1} receiver={2} elapsedMs={3} timeoutMs={4} food={5} drink={6} healthstone={7} dungeonItems={8} dungeonId={9} providerPresent={10} providerBusy={11} ritualPending={12} providerMap={13} receiverPresent={14} receiverMap={15} receiverBags={16} wantsFood={17} wantsDrink={18} wantsHealthstone={19} distance={20} allowFoodDrink={21} allowDungeonItems={22} receiverResting={23} receiverMounted={24}",
                         nowUtcMs, _activeProvisioner, _activeTradeTarget, Math.Max(0L, nowUtcMs - _provisionStartedUtcMs), timeoutMs,
                         _assignedFood, _assignedDrink, _assignedHealthstone, _assignedDungeonItems, _assignedDungeonId,
                         prov != null, prov?.IsProvisioningBusy, prov?.IsHealthstoneRitualPending, prov?.MapId,
                         recv != null, recv?.MapId, recv?.FreeBagSlots, recv?.WantsFood, recv?.WantsDrink, recv?.WantsHealthstone,
-                        distance, allowFoodAndDrink, allowDungeonItems));
+                        distance, allowFoodAndDrink, allowDungeonItems, recv?.IsResting, recv?.IsMounted));
                 }
 
                 if (_assignedHealthstone && recv != null && prov?.IsHealthstoneRitualPending == true)
@@ -1352,9 +1352,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
                 else
                 {
-                    bool stillNeeded = prov != null && (prov.IsProvisioningBusy ||
-                        (recv != null && ((_assignedFood && recv.WantsFood) ||
-                            (_assignedDrink && recv.WantsDrink) || (_assignedHealthstone && recv.WantsHealthstone))));
+                    bool receiverStillNeeds = recv != null && ((_assignedFood && recv.WantsFood) ||
+                        (_assignedDrink && recv.WantsDrink) || (_assignedHealthstone && recv.WantsHealthstone));
+                    bool stillNeeded = prov != null && (prov.IsProvisioningBusy || receiverStillNeeds);
 
                     bool healthstoneSupplyLost = _assignedHealthstone &&
                         (prov == null || (!prov.IsProvisioningBusy &&
@@ -1363,6 +1363,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (healthstoneSupplyLost)
                     {
                         Logging.WriteDebug("[PartyGrind Provision] Released '{0}' -> '{1}' (healthstone unavailable)",
+                            _activeProvisioner, _activeTradeTarget);
+                        SquadPartySyncService.MarkActivity();
+                        ClearProvisioning();
+                    }
+                    else if (timedOut && recv != null && !receiverStillNeeds)
+                    {
+                        Logging.WriteDebug("[PartyGrind Provision] Released '{0}' -> '{1}' (needs resolved at timeout; trade status unconfirmed)",
                             _activeProvisioner, _activeTradeTarget);
                         SquadPartySyncService.MarkActivity();
                         ClearProvisioning();

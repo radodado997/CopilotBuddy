@@ -23,6 +23,8 @@ namespace Singular.Helpers
 
     internal static class Spell
     {
+        private static readonly StunnedCastThrottle StunnedCastThrottle = new StunnedCastThrottle();
+
         public static TimeSpan GetSpellCooldown(string spell)
         {
             if (SpellManager.HasSpell(spell))
@@ -308,6 +310,13 @@ namespace Singular.Helpers
                         {
                             var unit = onUnit(ret);
                             if (unit == null)
+                                return RunStatus.Failure;
+
+                            var spell = GetSpellByName(name);
+                            bool stunned = StyxWoW.Me != null && StyxWoW.Me.Stunned;
+                            bool usableWhileStunned = spell != null &&
+                                (spell.InternalInfo.AttributesEx5 & (uint)SpellAttributesEx5.UsableWhileStunned) != 0;
+                            if (!StunnedCastThrottle.ShouldAttempt(name, stunned, usableWhileStunned, Environment.TickCount64))
                                 return RunStatus.Failure;
 
                             Logger.Write("Casting " + name + " on " + unit.SafeName());
