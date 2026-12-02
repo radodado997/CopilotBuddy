@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Styx;
 using Styx.Combat.CombatRoutine;
@@ -23,6 +24,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private long _lastInviteUtcMs;
         private readonly object _invitePulseLock = new();
         private readonly SquadInviteTracker _inviteTracker = new();
+        private static readonly SquadLootConfirmationTracker LootConfirmationTracker = new();
         private long _lastLootMethodUtcMs;
         private long _lastUninviteUtcMs;
         private SquadDungeonResetPhase _lastResetPhase = SquadDungeonResetPhase.Idle;
@@ -80,6 +82,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 ("PARTY_INVITE_REQUEST", OnPartyInviteRequest),
                 ("RESURRECT_REQUEST", OnResurrectRequest),
                 ("START_LOOT_ROLL", OnStartLootRoll),
+                ("CONFIRM_LOOT_ROLL", OnConfirmLootRoll),
+                ("CONFIRM_DISENCHANT_ROLL", OnConfirmLootRoll),
                 ("CONFIRM_SUMMON", OnConfirmSummon),
                 ("QUEST_ACCEPT_CONFIRM", OnQuestAcceptConfirm),
                 ("UI_ERROR_MESSAGE", OnUiErrorMessage)
@@ -127,6 +131,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _eventsAttached = false;
                 _eventsDispatcher = null;
                 _attachedHandlers.Clear();
+                LootConfirmationTracker.Clear();
             }
         }
 
@@ -307,17 +312,67 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             Lua.DoString("AcceptResurrect(); StaticPopup_Hide('RESURRECT'); StaticPopup_Hide('RESURRECT_NO_SICKNESS'); StaticPopup_Hide('RESURRECT_NO_TIMER');");
         }
 
+        internal static string BuildRollOnLootScript(int rollId, int rollType)
+        {
+            if (rollType == 0)
+                return $"RollOnLoot({rollId}, {rollType})";
+
+            return $"RollOnLoot({rollId}, {rollType}); {BuildConfirmLootRollScript(rollId, rollType)}";
+        }
+
+        internal static string BuildConfirmLootRollScript(int rollId, int rollType)
+        {
+            return $"if ConfirmLootRoll then ConfirmLootRoll({rollId}, {rollType}); StaticPopup_Hide('CONFIRM_LOOT_ROLL', {rollId}); StaticPopup_Hide('CONFIRM_DISENCHANT_ROLL', {rollId}); end";
+        }
+
+        internal static bool TryParseLuaIntArg(object? value, out int parsed)
+        {
+            parsed = 0;
+            if (value == null)
+                return false;
+
+            string? text = value.ToString();
+            return !string.IsNullOrWhiteSpace(text) &&
+                   int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed);
+        }
+
         private void OnStartLootRoll(object sender, LuaEventArgs args)
         {
             var settings = SquadContext.ActiveSettings;
-            if (settings == null || args.Args.Length == 0)
+            if (settings == null || SquadContext.IsManuallyPaused || args.Args.Length == 0)
                 return;
 
-            if (!int.TryParse(args.Args[0]?.ToString(), out int rollId))
+            if (!TryParseLuaIntArg(args.Args[0], out int rollId))
                 return;
 
             int rollType = ComputeRollType(rollId, settings.RollRule);
-            Lua.DoString($"RollOnLoot({rollId}, {rollType})");
+            if (rollType != 0)
+                LootConfirmationTracker.RecordPendingRoll(rollId, rollType, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            Lua.DoString(BuildRollOnLootScript(rollId, rollType));
+        }
+
+        private void OnConfirmLootRoll(object sender, LuaEventArgs args)
+        {
+            if ((SquadContext.ActiveSettings == null && !SquadContext.IsActive) ||
+                SquadContext.IsManuallyPaused ||
+                args.Args.Length < 2)
+            {
+                return;
+            }
+
+            if (!TryParseLuaIntArg(args.Args[0], out int rollId) ||
+                !TryParseLuaIntArg(args.Args[1], out int rollType) ||
+                rollType == 0)
+            {
+                return;
+            }
+
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (!LootConfirmationTracker.IsPendingRollActive(rollId, rollType, now))
+                return;
+
+            Lua.DoString(BuildConfirmLootRollScript(rollId, rollType));
+            LootConfirmationTracker.TryConsumePendingRoll(rollId, rollType, now);
         }
 
         private static int ComputeRollType(int rollId, SquadRollRule rule)
@@ -408,6 +463,76 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (result == "member")
                     _lastAttempts.Remove(name); // A later departure can be invited again.
             }
+        }
+    }
+
+    internal sealed class SquadLootConfirmationTracker
+    {
+        internal const long RollConfirmationTtlMs = 10000L;
+        private readonly object _gate = new();
+        private readonly Dictionary<(int RollId, int RollType), long> _pendingRolls = new();
+
+        internal void Clear()
+        {
+            lock (_gate)
+            {
+                _pendingRolls.Clear();
+            }
+        }
+
+        internal void RecordPendingRoll(int rollId, int rollType, long nowUtcMs)
+        {
+            if (rollType == 0)
+                return;
+
+            lock (_gate)
+            {
+                PruneExpiredRolls(nowUtcMs);
+                _pendingRolls[(rollId, rollType)] = nowUtcMs + RollConfirmationTtlMs;
+            }
+        }
+
+        internal bool IsPendingRollActive(int rollId, int rollType, long nowUtcMs)
+        {
+            if (rollType == 0)
+                return false;
+
+            lock (_gate)
+            {
+                PruneExpiredRolls(nowUtcMs);
+                return _pendingRolls.ContainsKey((rollId, rollType));
+            }
+        }
+
+        internal bool TryConsumePendingRoll(int rollId, int rollType, long nowUtcMs)
+        {
+            if (rollType == 0)
+                return false;
+
+            lock (_gate)
+            {
+                PruneExpiredRolls(nowUtcMs);
+                return _pendingRolls.Remove((rollId, rollType));
+            }
+        }
+
+        private void PruneExpiredRolls(long nowUtcMs)
+        {
+            if (_pendingRolls.Count == 0)
+                return;
+
+            List<(int RollId, int RollType)>? expired = null;
+            foreach (var kv in _pendingRolls)
+            {
+                if (nowUtcMs > kv.Value)
+                    (expired ??= new()).Add(kv.Key);
+            }
+
+            if (expired == null)
+                return;
+
+            foreach (var key in expired)
+                _pendingRolls.Remove(key);
         }
     }
 

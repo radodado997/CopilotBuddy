@@ -144,11 +144,21 @@ namespace Styx.Logic.Inventory.Frames.LootFrame
 
         public bool? LootAllAndCheckRemaining()
         {
-            Lua.DoString("for i=1, GetNumLootItems() do LootSlot(i) ConfirmBindOnUse() end");
+            return LootAllAndCheckRemaining(confirmBindOnPickup: false);
+        }
+
+        public bool? LootAllAndCheckRemaining(bool confirmBindOnPickup)
+        {
+            Lua.DoString(BuildLootAllScript(closeAfterLoot: false, confirmBindOnPickup));
             StyxWoW.Sleep(200);
             if (!IsVisible)
             {
                 return false;
+            }
+
+            if (!confirmBindOnPickup && HasPendingBindConfirmPopup())
+            {
+                return null;
             }
 
             bool? remaining = null;
@@ -169,11 +179,28 @@ namespace Styx.Logic.Inventory.Frames.LootFrame
             return remaining;
         }
 
+        internal bool HasPendingBindConfirmPopup()
+        {
+            try
+            {
+                return Lua.GetReturnVal<bool>("return StaticPopup_Visible ~= nil and StaticPopup_Visible('LOOT_BIND') ~= nil", 0);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private void LootAllItems(bool closeAfterLoot)
         {
-            Lua.DoString(closeAfterLoot
-                ? "for i=1, GetNumLootItems() do LootSlot(i) ConfirmBindOnUse() end CloseLoot()"
-                : "for i=1, GetNumLootItems() do LootSlot(i) ConfirmBindOnUse() end");
+            Lua.DoString(BuildLootAllScript(closeAfterLoot, confirmBindOnPickup: false));
+        }
+
+        private static string BuildLootAllScript(bool closeAfterLoot, bool confirmBindOnPickup)
+        {
+            string confirmLootSlot = confirmBindOnPickup ? " if ConfirmLootSlot then ConfirmLootSlot(i) end" : string.Empty;
+            string closeLoot = closeAfterLoot ? " CloseLoot()" : string.Empty;
+            return $"for i=1, GetNumLootItems() do LootSlot(i){confirmLootSlot} end{closeLoot}";
         }
 
         /// <summary>
