@@ -2154,7 +2154,7 @@ namespace Bots.DungeonBuddy.Helpers
                     return objects.Select(obj => obj.Location).ToArray();
                 },
                 Avoidance.Helpers.SnapToNavHeight,
-                point => !AvoidanceManager.IsInAvoidance(point),
+                point => !Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(point),
                 (from, to) => Navigator.NavigationProvider != null && Navigator.CanNavigateFully(from, to),
                 point => Navigator.MoveTo(point, 0.5f),
                 () =>
