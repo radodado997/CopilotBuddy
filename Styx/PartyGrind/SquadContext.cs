@@ -14,6 +14,7 @@ namespace Styx.PartyGrind
         private static readonly object _sync = new object();
 
         public static bool IsActive { get; internal set; }
+        public static bool IsManuallyPaused { get; internal set; }
         public static SquadSettings? ActiveSettings { get; internal set; }
         public static SquadLeaderState? LatestLeaderState { get; internal set; }
         public static SquadMemberState? LocalMemberState { get; internal set; }
@@ -162,6 +163,7 @@ namespace Styx.PartyGrind
             lock (_sync)
             {
                 IsActive = false;
+                IsManuallyPaused = false;
                 ActiveSettings = null;
                 LatestLeaderState = null;
                 LocalMemberState = null;

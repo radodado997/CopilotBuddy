@@ -149,11 +149,17 @@ namespace CopilotBuddy.Bots.PartyGrind
         private int _dungeonStepConsecutiveFailures;
         private long _lastDungeonStepFailureUtcMs;
         private WoWPoint _doorDetourFailureObjective = WoWPoint.Zero;
+        private uint _doorDetourMapId;
+        private SquadDungeonService.ClosedDoorObstacleCandidate? _doorDetourDoor;
         private int _doorDetourConsecutiveFailures;
         private long _lastDoorDetourFailureUtcMs;
         private const long DoorProbeCooldownMs = 500L;
+        private bool _lastDoorProbeAttempted;
+        private uint _lastDoorProbeMapId;
+        private WoWPoint _lastDoorProbeOrigin = WoWPoint.Zero;
         private long _lastDoorProbeUtcMs;
         private WoWPoint _lastDoorProbeObjective = WoWPoint.Zero;
+        private WoWPoint _lastDoorProbeStep = WoWPoint.Zero;
         private SquadDungeonService.ClosedDoorObstacleCandidate? _lastDoorProbeResult;
         private bool _lastDoorProbeDetourAvailable;
         private long _lastDungeonAdvancePathUtcMs;
@@ -309,10 +315,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             ClearDungeonAdvanceCache();
             _packPullHoldSinceUtcMs = 0;
             LootRetry.Clear();
-            _pendingLootGuid = 0UL;
-            _pendingLootIsGameObject = false;
-            _pendingLootInteractCount = 0;
-            _lastLootInteractSentUtcMs = 0L;
+            ClearPendingLootState();
 
             try
             {
@@ -389,10 +392,14 @@ namespace CopilotBuddy.Bots.PartyGrind
             Cleanup(() => { SquadContext.Reset(); });
             Cleanup(() => { _coordinator.Reset(); });
             Cleanup(() => { _townRun.Reset(); });
+            ClearPendingLootState();
         }
 
         public override void OnPaused()
         {
+            ClearPendingLootState();
+            _dungeon.ClearExitProgressTracking();
+            SquadContext.IsManuallyPaused = true;
             StopRoutine(ref _activeCombatRoutine);
             StopRoutine(ref _activeCombatBuffRoutine);
             StopRoutine(ref _activePreCombatBuffRoutine);
@@ -429,6 +436,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
         public override void OnResumed()
         {
+            SquadContext.IsManuallyPaused = false;
             _coordinator.IsPausedManually = false;
             _coordinator.ManualPauseReason = string.Empty;
         }
@@ -1128,12 +1136,18 @@ namespace CopilotBuddy.Bots.PartyGrind
         private void ResetDoorDetourFailures(bool resetProbeCache = true)
         {
             _doorDetourFailureObjective = WoWPoint.Zero;
+            _doorDetourMapId = 0;
+            _doorDetourDoor = null;
             _doorDetourConsecutiveFailures = 0;
             _lastDoorDetourFailureUtcMs = 0;
             if (resetProbeCache)
             {
+                _lastDoorProbeAttempted = false;
+                _lastDoorProbeMapId = 0;
+                _lastDoorProbeOrigin = WoWPoint.Zero;
                 _lastDoorProbeUtcMs = 0;
                 _lastDoorProbeObjective = WoWPoint.Zero;
+                _lastDoorProbeStep = WoWPoint.Zero;
                 _lastDoorProbeResult = null;
                 _lastDoorProbeDetourAvailable = false;
             }
@@ -1209,15 +1223,39 @@ namespace CopilotBuddy.Bots.PartyGrind
         }
 
         internal static bool ShouldEscalateDoorDetourFailure(
+            uint mapId,
+            SquadDungeonService.ClosedDoorObstacleCandidate door,
             WoWPoint objective,
+            ref uint trackedMapId,
+            ref SquadDungeonService.ClosedDoorObstacleCandidate? trackedDoor,
             ref WoWPoint failureObjective,
             ref int consecutiveFailures,
             ref long lastFailureUtcMs,
             long nowUtcMs,
             ref bool detourAvailable)
         {
-            if (!detourAvailable ||
-                !RecordDungeonStepFailure(
+            if (!detourAvailable)
+                return false;
+
+            bool sameDoor = trackedMapId == mapId &&
+                trackedDoor.HasValue &&
+                trackedDoor.Value.Entry == door.Entry &&
+                trackedDoor.Value.Location.Distance(door.Location) <= 1.0f;
+            bool sameObjectiveCell = failureObjective != WoWPoint.Zero &&
+                objective != WoWPoint.Zero &&
+                SquadDungeonService.QuantizeNavPoint(mapId, failureObjective) ==
+                SquadDungeonService.QuantizeNavPoint(mapId, objective);
+            if (!sameDoor || !sameObjectiveCell)
+            {
+                trackedMapId = mapId;
+                trackedDoor = door;
+                failureObjective = objective;
+                consecutiveFailures = 0;
+                lastFailureUtcMs = 0;
+                return false;
+            }
+
+            if (!RecordDungeonStepFailure(
                     objective,
                     ref failureObjective,
                     ref consecutiveFailures,
@@ -1257,9 +1295,17 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool ranDoorProbe = false;
             if (meLocation != WoWPoint.Zero && (step != WoWPoint.Zero || objective != WoWPoint.Zero))
             {
-                bool probeOnCooldown = _lastDoorProbeUtcMs > 0 &&
+                bool probeOnCooldown = _lastDoorProbeAttempted &&
+                    _lastDoorProbeUtcMs > 0 &&
                     nowUtcMs - _lastDoorProbeUtcMs < DoorProbeCooldownMs &&
-                    _lastDoorProbeObjective == objective;
+                    _lastDoorProbeMapId == mapId &&
+                    _lastDoorProbeOrigin != WoWPoint.Zero &&
+                    _lastDoorProbeOrigin.Distance(meLocation) <= 1.5f &&
+                    _lastDoorProbeObjective == objective &&
+                    (_lastDoorProbeStep == step ||
+                     (_lastDoorProbeStep != WoWPoint.Zero && step != WoWPoint.Zero && _lastDoorProbeStep.Distance(step) <= 0.25f)) &&
+                    (!_lastDoorProbeResult.HasValue ||
+                     _dungeon.IsObservedClosedDoorActive(mapId, _lastDoorProbeResult.Value, nowUtcMs));
                 if (probeOnCooldown)
                 {
                     blockingDoor = _lastDoorProbeResult;
@@ -1268,8 +1314,12 @@ namespace CopilotBuddy.Bots.PartyGrind
                 else
                 {
                     ranDoorProbe = true;
+                    _lastDoorProbeAttempted = true;
+                    _lastDoorProbeMapId = mapId;
+                    _lastDoorProbeOrigin = meLocation;
                     _lastDoorProbeUtcMs = nowUtcMs;
                     _lastDoorProbeObjective = objective;
+                    _lastDoorProbeStep = step;
                     var candidateDoors = SquadDungeonService.CollectClosedNonOpenableDoors(meLocation);
                     if (SquadDungeonService.HasCandidateClosedDoorWithinReach(meLocation, candidateDoors))
                     {
@@ -1282,13 +1332,21 @@ namespace CopilotBuddy.Bots.PartyGrind
                         }
 
                         WoWPoint[]? remainingObjectivePath = null;
+                        WoWPoint[]? fallbackObjectivePath = null;
                         if (objective != WoWPoint.Zero)
                         {
                             WoWPoint[] generatedObjectivePath = Navigator.GeneratePath(meLocation, objective);
                             if (generatedObjectivePath.Length > 0 &&
-                                generatedObjectivePath[^1].Distance(objective) <= SquadDungeonService.HotspotArrivalDistance)
+                                (generatedObjectivePath[^1].Distance(objective) <= SquadDungeonService.HotspotArrivalDistance ||
+                                 SquadDungeonService.HasUsablePathDirection(meLocation, generatedObjectivePath)))
                             {
                                 remainingObjectivePath = generatedObjectivePath;
+                                if (generatedObjectivePath[^1].Distance(objective) > SquadDungeonService.HotspotArrivalDistance &&
+                                    cachedObjective == objective &&
+                                    cachedPath.Length >= 2)
+                                {
+                                    fallbackObjectivePath = SquadDungeonService.GetRemainingCachedPathToObjective(meLocation, objective, cachedPath);
+                                }
                             }
                             else if (cachedObjective == objective && cachedPath.Length >= 2)
                             {
@@ -1305,7 +1363,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                             nowUtcMs,
                             out detourAvailable,
                             objectivePathPoints: remainingObjectivePath,
-                            precollectedDoors: candidateDoors);
+                            precollectedDoors: candidateDoors,
+                            fallbackObjectivePathPoints: fallbackObjectivePath);
                     }
                     _lastDoorProbeResult = blockingDoor;
                     _lastDoorProbeDetourAvailable = detourAvailable;
@@ -1315,7 +1374,11 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (blockingDoor.HasValue)
             {
                 bool escalatedToBlacklist = ShouldEscalateDoorDetourFailure(
+                    mapId,
+                    blockingDoor.Value,
                     objective,
+                    ref _doorDetourMapId,
+                    ref _doorDetourDoor,
                     ref _doorDetourFailureObjective,
                     ref _doorDetourConsecutiveFailures,
                     ref _lastDoorDetourFailureUtcMs,
@@ -1369,7 +1432,58 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return;
             }
 
-            ResetDoorDetourFailures(resetProbeCache: false);
+            if (_doorDetourMapId == mapId &&
+                _doorDetourDoor.HasValue &&
+                _doorDetourFailureObjective != WoWPoint.Zero &&
+                objective != WoWPoint.Zero &&
+                SquadDungeonService.QuantizeNavPoint(mapId, _doorDetourFailureObjective) ==
+                SquadDungeonService.QuantizeNavPoint(mapId, objective) &&
+                _dungeon.IsObservedClosedDoorActive(mapId, _doorDetourDoor.Value, nowUtcMs))
+            {
+                bool activeDetour = true;
+                var ownedDoor = _doorDetourDoor.Value;
+                if (ShouldEscalateDoorDetourFailure(
+                    mapId,
+                    ownedDoor,
+                    objective,
+                    ref _doorDetourMapId,
+                    ref _doorDetourDoor,
+                    ref _doorDetourFailureObjective,
+                    ref _doorDetourConsecutiveFailures,
+                    ref _lastDoorDetourFailureUtcMs,
+                    nowUtcMs,
+                    ref activeDetour))
+                {
+                    _dungeon.RecordClosedDoorObjectiveBlacklist(mapId, ownedDoor, objective, step, nowUtcMs);
+                    ResetDungeonStepFailures();
+                    _cachedDungeonAdvanceObjective = WoWPoint.Zero;
+                    _lastDungeonAdvancePathUtcMs = 0;
+
+                    if (SquadDungeonService.ShouldClearBlacklistedHotspotPoi(BotPoi.Current.Type, BotPoi.Current.Location, objective) ||
+                        SquadDungeonService.ShouldClearBlacklistedHotspotPoi(BotPoi.Current.Type, BotPoi.Current.Location, step))
+                    {
+                        BotPoi.Clear("Blacklisted unreachable dungeon hotspot");
+                    }
+
+                    string doorName = string.IsNullOrWhiteSpace(ownedDoor.Name) ? "Door" : ownedDoor.Name;
+                    Logging.Write("[PartyGrind Dungeon] Blocked by closed door {0} (entry {1}) near ({2:F1},{3:F1},{4:F1}); blacklisted advance target ({5:F1},{6:F1},{7:F1}) on map {8} for {9}s",
+                        doorName,
+                        ownedDoor.Entry,
+                        ownedDoor.Location.X,
+                        ownedDoor.Location.Y,
+                        ownedDoor.Location.Z,
+                        objective.X,
+                        objective.Y,
+                        objective.Z,
+                        mapId,
+                        SquadDungeonService.DoorBlockedStepBlacklistCooldownMs / 1000L);
+                    return;
+                }
+            }
+            else
+            {
+                ResetDoorDetourFailures(resetProbeCache: false);
+            }
 
             bool shouldBlacklist = RecordDungeonStepFailure(
                 objective,
@@ -3048,6 +3162,8 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
             var leader = SquadContext.GetLeaderStateSnapshot();
+            if (SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me))
+                _dungeon.RestoreSuspendedExitDoorBlackspots(me.MapId);
             _dungeon.StopActiveObjectBehavior();
 
             if (me.Mounted)
@@ -3902,6 +4018,14 @@ namespace CopilotBuddy.Bots.PartyGrind
         private static int _pendingLootInteractCount;
         private static long _lastLootInteractSentUtcMs;
 
+        private static void ClearPendingLootState()
+        {
+            _pendingLootGuid = 0UL;
+            _pendingLootIsGameObject = false;
+            _pendingLootInteractCount = 0;
+            _lastLootInteractSentUtcMs = 0L;
+        }
+
         internal static bool IsDesignatedDungeonChestLooter(
             SquadBotMode botMode,
             bool isInsideDungeonMap,
@@ -4122,14 +4246,61 @@ namespace CopilotBuddy.Bots.PartyGrind
             return false;
         }
 
+        private static bool IsOpenLootSourceEligibleForAutoBind(ulong openGuid, LocalPlayer? me)
+        {
+            long nowMs = Environment.TickCount64;
+            if (openGuid == 0UL ||
+                openGuid != _pendingLootGuid ||
+                _pendingLootInteractCount <= 0 ||
+                _lastLootInteractSentUtcMs <= 0L ||
+                nowMs - _lastLootInteractSentUtcMs > 5000L ||
+                Blacklist.Contains(openGuid))
+            {
+                return false;
+            }
+            if (LootRetry.TryGetValue(openGuid, out long retryUntil))
+            {
+                if (retryUntil > nowMs)
+                    return false;
+                LootRetry.Remove(openGuid);
+            }
+
+            WoWObject? source = ObjectManager.GetObjectByGuid<WoWObject>(openGuid);
+            if (source == null || !source.IsValid)
+                return false;
+
+            var leader = SquadContext.GetLeaderStateSnapshot();
+            var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
+            bool insideDungeon = SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me);
+            bool bossesOnly = insideDungeon &&
+                              (leader?.DungeonLootMode ?? settings.DungeonLootMode) == SquadDungeonLootMode.BossesOnly;
+            bool canLootDungeonChests = !insideDungeon || IsLocalDesignatedDungeonChestLooter();
+            HashSet<uint> scriptEntries = insideDungeon ? GetDungeonScriptObjectEntries() : new HashSet<uint>();
+            return IsEligibleLootObject(
+                source,
+                bossesOnly,
+                canLootDungeonChests,
+                leader,
+                me,
+                scriptEntries,
+                allowLockedChest: !insideDungeon || scriptEntries.Contains(source.Entry));
+        }
+
         private static RunStatus RunLootBehavior()
         {
             var me = StyxWoW.Me!;
             if (LootFrame.Instance.IsVisible)
             {
                 ulong openGuid = LootFrame.Instance.LootingObjectGuid;
+                if (_pendingLootGuid != 0UL && openGuid != _pendingLootGuid)
+                    ClearPendingLootState();
+
+                bool confirmBindOnPickup = IsOpenLootSourceEligibleForAutoBind(openGuid, me);
+                if (!confirmBindOnPickup && LootFrame.Instance.HasPendingBindConfirmPopup())
+                    return RunStatus.Success;
+
                 SquadPartySyncService.LogAction("Looting");
-                bool? remainingLoot = LootFrame.Instance.LootAllAndCheckRemaining();
+                bool? remainingLoot = LootFrame.Instance.LootAllAndCheckRemaining(confirmBindOnPickup);
                 if (remainingLoot == false && openGuid != 0UL)
                 {
                     LootTargeting.Instance.AlreadyLooted[openGuid] = DateTime.UtcNow;
@@ -4145,18 +4316,26 @@ namespace CopilotBuddy.Bots.PartyGrind
                 }
 
                 if (openGuid == _pendingLootGuid)
-                {
-                    _pendingLootGuid = 0UL;
-                    _pendingLootIsGameObject = false;
-                    _pendingLootInteractCount = 0;
-                    _lastLootInteractSentUtcMs = 0L;
-                }
+                    ClearPendingLootState();
                 return RunStatus.Success;
             }
 
+            long nowMs = Environment.TickCount64;
             var lootObj = FindEligibleLoot();
             if (lootObj == null || !lootObj.IsValid)
+            {
+                if (_lastLootInteractSentUtcMs == 0L || nowMs - _lastLootInteractSentUtcMs > 5000L)
+                    ClearPendingLootState();
                 return RunStatus.Failure;
+            }
+
+            if (_pendingLootGuid != 0UL &&
+                _pendingLootGuid != lootObj.Guid &&
+                _lastLootInteractSentUtcMs > 0L &&
+                nowMs - _lastLootInteractSentUtcMs <= 5000L)
+            {
+                return RunStatus.Success;
+            }
 
             var leader = SquadContext.GetLeaderStateSnapshot();
             if (leader != null)
@@ -4188,17 +4367,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _lastLootInteractSentUtcMs = 0L;
             }
 
-            long nowMs = Environment.TickCount64;
             if (_lastLootInteractSentUtcMs > 0L && nowMs - _lastLootInteractSentUtcMs < 2100L)
                 return RunStatus.Success;
 
             if (_pendingLootIsGameObject && _pendingLootInteractCount >= 3)
             {
                 LootRetry[lootObj.Guid] = nowMs + 15000L;
-                _pendingLootGuid = 0UL;
-                _pendingLootIsGameObject = false;
-                _pendingLootInteractCount = 0;
-                _lastLootInteractSentUtcMs = 0L;
+                ClearPendingLootState();
                 return FindEligibleLoot() == null ? RunStatus.Failure : RunStatus.Success;
             }
             _pendingLootInteractCount++;

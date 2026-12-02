@@ -105,5 +105,57 @@ namespace CopilotBuddy.PartyGrind.Tests
             tracker.Check("Sentino", 100, mayInvite => { allowed = mayInvite; return "waiting"; });
             Assert.False(allowed);
         }
+
+        [Fact]
+        public void RollOnLootScripts_ConfirmAndHideBindPopupsOnlyForNonPassRolls()
+        {
+            string passScript = SquadPartySyncService.BuildRollOnLootScript(17, 0);
+            Assert.Equal("RollOnLoot(17, 0)", passScript);
+
+            foreach (int rollType in new[] { 1, 2, 3 })
+            {
+                string rollScript = SquadPartySyncService.BuildRollOnLootScript(17, rollType);
+                Assert.Contains($"RollOnLoot(17, {rollType})", rollScript);
+                Assert.Contains($"ConfirmLootRoll(17, {rollType})", rollScript);
+                Assert.Contains("StaticPopup_Hide('CONFIRM_LOOT_ROLL', 17)", rollScript);
+                Assert.Contains("StaticPopup_Hide('CONFIRM_DISENCHANT_ROLL', 17)", rollScript);
+            }
+
+            string confirmScript = SquadPartySyncService.BuildConfirmLootRollScript(42, 1);
+            Assert.Contains("if ConfirmLootRoll then ConfirmLootRoll(42, 1); StaticPopup_Hide('CONFIRM_LOOT_ROLL', 42); StaticPopup_Hide('CONFIRM_DISENCHANT_ROLL', 42); end", confirmScript);
+        }
+
+        [Fact]
+        public void TryParseLuaIntArg_ParsesIntegerStringsInvariantCultureAndRejectsInvalid()
+        {
+            Assert.True(SquadPartySyncService.TryParseLuaIntArg("14", out int parsed14));
+            Assert.Equal(14, parsed14);
+            Assert.True(SquadPartySyncService.TryParseLuaIntArg(2, out int parsed2));
+            Assert.Equal(2, parsed2);
+            Assert.False(SquadPartySyncService.TryParseLuaIntArg(null, out _));
+            Assert.False(SquadPartySyncService.TryParseLuaIntArg("abc", out _));
+        }
+
+        [Fact]
+        public void LootConfirmationTracker_ConfirmsOnlyMatchingPendingAutomatedRolls()
+        {
+            var tracker = new SquadLootConfirmationTracker();
+
+            tracker.RecordPendingRoll(42, 2, 1000L);
+            Assert.False(tracker.IsPendingRollActive(41, 2, 1100L));
+            Assert.False(tracker.IsPendingRollActive(42, 1, 1100L));
+            Assert.True(tracker.IsPendingRollActive(42, 2, 1100L));
+            Assert.True(tracker.TryConsumePendingRoll(42, 2, 1100L));
+            Assert.False(tracker.IsPendingRollActive(42, 2, 1200L));
+            Assert.False(tracker.TryConsumePendingRoll(42, 2, 1200L));
+
+            tracker.RecordPendingRoll(43, 1, 2000L);
+            Assert.False(tracker.IsPendingRollActive(43, 1, 2000L + SquadLootConfirmationTracker.RollConfirmationTtlMs + 1));
+            Assert.False(tracker.TryConsumePendingRoll(43, 1, 2000L + SquadLootConfirmationTracker.RollConfirmationTtlMs + 1));
+
+            tracker.RecordPendingRoll(44, 1, 3000L);
+            tracker.Clear();
+            Assert.False(tracker.IsPendingRollActive(44, 1, 3100L));
+        }
     }
 }
