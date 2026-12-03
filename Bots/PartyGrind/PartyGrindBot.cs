@@ -257,13 +257,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                     return;
                 var leader = SquadContext.GetLeaderStateSnapshot();
                 var boss = global::Bots.DungeonBuddy.BossManager.CurrentBoss;
-                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] tick: utcMs={0} character={1} map={2} position={3} moving={4} combat={5} casting={6} phase={7} branch={8} focus={9} boss={10}:{11} tankGuid={12} poi={13}:{14} navDestination={15} encounterTicked={16} objectTicked={17} provisioner={18} tradeTarget={19} needsRest={20} ipcConnected={21} tickResult={22} stunned={23}",
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] tick: utcMs={0} character={1} map={2} position={3} moving={4} combat={5} casting={6} phase={7} branch={8} focus={9} boss={10}:{11} tankGuid={12} poi={13}:{14} navDestination={15} encounterTicked={16} objectTicked={17} provisioner={18} tradeTarget={19} needsRest={20} ipcConnected={21} tickResult={22} stunned={23} castId={24} channelId={25}",
                     DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), me.Name, me.MapId, me.Location, me.IsMoving,
                     me.Combat, me.IsCasting || me.IsChanneling, leader?.Phase.ToString() ?? "unknown", _diagnosticBranch,
                     leader?.FocusTargetGuid ?? 0UL, boss?.Entry ?? 0U, boss?.Name ?? "-", leader?.EffectiveTankGuid ?? 0UL,
                     BotPoi.Current.Type, BotPoi.Current.Location, Navigator.Destination, _dungeonScriptTicked,
                     _dungeonObjectScriptTicked, leader?.ActiveProvisionerName ?? "-", leader?.ActiveTradeTargetName ?? "-",
-                    SquadContext.GetLocalMemberStateSnapshot()?.NeedsRest ?? false, SquadContext.IsIpcConnected, _diagnosticTickResult?.ToString() ?? "exception", me.Stunned));
+                    SquadContext.GetLocalMemberStateSnapshot()?.NeedsRest ?? false, SquadContext.IsIpcConnected, _diagnosticTickResult?.ToString() ?? "exception", me.Stunned,
+                    me.NonChanneledCastingSpellId, me.ChanneledCastingSpellId));
             }
             catch (Exception ex)
             {
@@ -2392,6 +2393,9 @@ namespace CopilotBuddy.Bots.PartyGrind
             };
         }
 
+        internal static bool ShouldWaitForOutOfCombatCast(bool inCombat, bool casting, bool channeling) =>
+            !inCombat && (casting || channeling);
+
         private Composite BuildRootBehavior()
         {
             return new RoutineAwareRoot(this,
@@ -2536,6 +2540,19 @@ namespace CopilotBuddy.Bots.PartyGrind
                 new Decorator(
                     ctx => StyxWoW.Me != null && !StyxWoW.Me.Combat && SquadHealBridge.RunPostCombatResurrectionTick(),
                     new Action(ctx => { _diagnosticBranch = "resurrection"; return RunStatus.Success; })
+                ),
+
+                // Do not attribute unrelated casts/channels to resurrection, but do not
+                // interrupt them with rest, provisioning, buffs, looting or travel either.
+                // Combat and encounter safety retain their higher priority above this guard.
+                new Decorator(
+                    ctx =>
+                    {
+                        var me = StyxWoW.Me;
+                        return me != null && ShouldWaitForOutOfCombatCast(
+                            me.Combat, me.IsCasting, me.ChanneledCastingSpellId != 0);
+                    },
+                    new Action(ctx => { _diagnosticBranch = "out-of-combat-cast"; return RunStatus.Success; })
                 ),
 
                 // 6. Synchronized Resting (Food / Drink / Routine Rest)

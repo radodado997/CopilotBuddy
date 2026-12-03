@@ -593,26 +593,46 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             };
 
 
+        // Resolve by spell name rather than a single spell ID: the cast may use any rank.
+        // A channel (or an unidentified cast) is never evidence that a res started.
+        internal static bool IsPostCombatResurrectionCast(WoWClass playerClass, string? castSpellName, bool channeling)
+        {
+            string? resSpell = GetResurrectionSpell(playerClass);
+            return !channeling && !string.IsNullOrEmpty(resSpell) &&
+                   string.Equals(resSpell, castSpellName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsPendingResCastTimely(long dispatched, long now) =>
+            now >= dispatched && now - dispatched < 2000;
+
         public static bool RunPostCombatResurrectionTick()
         {
             var me = StyxWoW.Me;
             if (me == null || !me.IsAlive || me.Combat || me.Mounted)
                 return false;
 
-            if (me.IsCasting || me.ChanneledCastingSpellId != 0)
+            string? resSpell = GetResurrectionSpell(me.Class);
+            if (string.IsNullOrEmpty(resSpell) || !SpellManager.HasSpell(resSpell))
+                return false;
+
+            int channelId = me.ChanneledCastingSpellId;
+            int castId = me.NonChanneledCastingSpellId;
+            if (me.IsCasting || channelId != 0 || castId != 0)
             {
-                foreach (ulong guid in _resPending.Keys.ToList())
+                string? castName = castId != 0 && channelId == 0 ? WoWSpell.FromId(castId)?.Name : null;
+                if (!IsPostCombatResurrectionCast(me.Class, castName, channelId != 0))
+                    return false;
+
+                long castObservedAt = Environment.TickCount64;
+                foreach (var pending in _resPending.ToList())
                 {
-                    _resCastRetry[guid] = Environment.TickCount64 + 15000;
-                    _resPending.Remove(guid);
+                    if (!IsPendingResCastTimely(pending.Value, castObservedAt))
+                        continue;
+                    _resCastRetry[pending.Key] = castObservedAt + 15000;
+                    _resPending.Remove(pending.Key);
                 }
                 return true;
             }
-
-            string? resSpell = GetResurrectionSpell(me.Class);
-
-            if (string.IsNullOrEmpty(resSpell) || !SpellManager.HasSpell(resSpell))
-                return false;
 
             var memberGuids = SquadContext.GetKnownMemberGuids();
             long now = Environment.TickCount64;
