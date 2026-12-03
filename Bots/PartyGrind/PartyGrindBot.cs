@@ -53,6 +53,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         private readonly DiagnosticThrottle _dungeonTickDiagnostic = new(5000L);
         private readonly DiagnosticThrottle _gatherDiagnostic = new(10000L);
         private static readonly DiagnosticThrottle RestDiagnostic = new(5000L);
+        private static readonly DiagnosticThrottle RestGateDiagnostic = new(5000L);
         private string _diagnosticBranch = "not-reached";
         private RunStatus? _diagnosticTickResult;
         private long _lastTownRallySearchUtcMs;
@@ -210,7 +211,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _bot._diagnosticTickResult = null;
                 try
                 {
-                    SquadPetGuard.Pulse();
+                    if (!IsTransientWorldTransition(StyxWoW.IsInWorld, _bot._lastMapChangeUtcMs,
+                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
+                        SquadPetGuard.Pulse();
                     RunStatus result = base.Tick(context);
                     _bot._diagnosticTickResult = result;
                     return result;
@@ -242,7 +245,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
         private void LogDungeonTickDiagnostic()
         {
-            if (!SquadContext.IsDungeonModeActive || !_dungeonTickDiagnostic.TryAcquire(Environment.TickCount64))
+            if (!StyxWoW.IsInWorld || !SquadContext.IsDungeonModeActive || !_dungeonTickDiagnostic.TryAcquire(Environment.TickCount64))
                 return;
             try
             {
@@ -570,7 +573,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
         public override void Pulse()
         {
-            if (!SquadContext.IsActive || StyxWoW.Me == null)
+            if (!SquadContext.IsActive || !StyxWoW.IsInWorld || StyxWoW.Me == null)
                 return;
 
             Navigator.PathPrecision = Math.Clamp(StyxWoW.Me.MovementInfo.CurrentSpeed * 0.15f, 1.5f, 10f);
@@ -1861,13 +1864,16 @@ namespace CopilotBuddy.Bots.PartyGrind
             return sawHealer ? healerLowest : anyLowest;
         }
 
-        private static bool HostilesNearbyForRest(out bool aggro, out bool inMeleeRange)
+        private static void HostilesNearbyForRest(out bool aggro, out bool inMeleeRange,
+            out WoWUnit? nearestThreat, out float nearestDistance)
         {
             aggro = false;
             inMeleeRange = false;
+            nearestThreat = null;
+            nearestDistance = float.MaxValue;
             var me = StyxWoW.Me;
             if (me == null)
-                return false;
+                return;
 
             foreach (var unit in ObjectManager.CachedUnits)
             {
@@ -1881,13 +1887,16 @@ namespace CopilotBuddy.Bots.PartyGrind
                 float distance = unit.Location.Distance(me.Location);
                 if (distance > RestThreatRadius)
                     continue;
-                if (distance <= RestMeleeThreatRadius)
-                    inMeleeRange = true;
-                if (unit.IsTargetingMyPartyMember || (unit.Combat && unit.CurrentTargetGuid == me.Guid))
-                    aggro = true;
+                bool melee = distance <= RestMeleeThreatRadius;
+                bool targetingParty = unit.IsTargetingMyPartyMember || (unit.Combat && unit.CurrentTargetGuid == me.Guid);
+                inMeleeRange |= melee;
+                aggro |= targetingParty;
+                if ((melee || targetingParty) && distance < nearestDistance)
+                {
+                    nearestThreat = unit;
+                    nearestDistance = distance;
+                }
             }
-
-            return aggro || inMeleeRange;
         }
 
         private void StopMovementUnlessDungeonForcedStep(ulong leaderGuid, long nowUtcMs)
@@ -2366,19 +2375,6 @@ namespace CopilotBuddy.Bots.PartyGrind
         private Composite BuildRootBehavior()
         {
             return new RoutineAwareRoot(this,
-                // 1. Paused or follower disconnected safety pause
-                new Decorator(
-                    ctx => ShouldPauseMovement(),
-                    new Action(ctx =>
-                    {
-                        _diagnosticBranch = "paused-or-disconnected";
-                        SquadPartySyncService.LogAction("Waiting: squad paused or disconnected");
-                        if (StyxWoW.Me?.IsMoving == true)
-                            WoWMovement.MoveStop();
-                        return RunStatus.Success;
-                    })
-                ),
-
                 new Decorator(
                     ctx => IsTransientWorldTransition(
                         StyxWoW.IsInWorld,
@@ -2388,6 +2384,17 @@ namespace CopilotBuddy.Bots.PartyGrind
                     {
                         _diagnosticBranch = "world-transition";
                         SquadPartySyncService.LogAction("Waiting: world transition");
+                        return RunStatus.Success;
+                    })
+                ),
+
+                // 1. Paused or follower disconnected safety pause
+                new Decorator(
+                    ctx => ShouldPauseMovement(),
+                    new Action(ctx =>
+                    {
+                        _diagnosticBranch = "paused-or-disconnected";
+                        SquadPartySyncService.LogAction("Waiting: squad paused or disconnected");
                         if (StyxWoW.Me?.IsMoving == true)
                             WoWMovement.MoveStop();
                         return RunStatus.Success;
@@ -2630,11 +2637,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return RunStatus.Failure;
 
             if (IsTransientWorldTransition(StyxWoW.IsInWorld, _lastMapChangeUtcMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
-            {
-                if (me.IsMoving)
-                    WoWMovement.MoveStop();
                 return RunStatus.Success;
-            }
 
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
             var leader = SquadContext.GetLeaderStateSnapshot();
@@ -4062,10 +4065,24 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (leader?.AwaitingCompletionLoot == true && FindEligibleLoot() != null)
                 return false;
 
-            bool partyMemberInCombat = leader?.Members?.Any(m => m.Guid != me.Guid && m.IsConnected && !m.IsDead && !m.IsGhost && m.IsInCombat) == true;
-            if (HostilesNearbyForRest(out bool hostileAggroNearby, out bool hostileInMeleeRange) &&
-                ShouldDeferRest(hostileAggroNearby, hostileInMeleeRange, partyMemberInCombat))
+            bool partyMemberInCombat = HasLivingAllyInCombat(leader, me.Guid);
+            HostilesNearbyForRest(out bool hostileAggroNearby, out bool hostileInMeleeRange,
+                out WoWUnit? nearestThreat, out float nearestDistance);
+            if (ShouldDeferRest(hostileAggroNearby, hostileInMeleeRange, partyMemberInCombat))
+            {
+                if (SquadContext.IsDungeonModeActive &&
+                    (leader?.Phase == SquadPhase.Resting || SquadContext.GetLocalMemberStateSnapshot()?.NeedsRest == true) &&
+                    RestGateDiagnostic.TryAcquire(Environment.TickCount64))
+                {
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                        "[Dungeon Rest Gate] owner={0} phase={1} localNeedsRest={2} health={3:F1} mana={4:F1} combat={5} partyCombat={6} hostileAggro={7} hostileMelee={8} position={9} threat={10}:{11} threatDistance={12:F1} threatPosition={13}",
+                        me.Name, leader?.Phase.ToString() ?? "none", SquadContext.GetLocalMemberStateSnapshot()?.NeedsRest == true,
+                        me.HealthPercent, me.ManaPercent, me.Combat, partyMemberInCombat,
+                        hostileAggroNearby, hostileInMeleeRange, me.Location, nearestThreat?.Name ?? "none",
+                        nearestThreat?.Guid ?? 0UL, nearestThreat == null ? -1f : nearestDistance, nearestThreat?.Location));
+                }
                 return false;
+            }
 
             if (leader != null && leader.Phase == SquadPhase.Resting)
                 return true;

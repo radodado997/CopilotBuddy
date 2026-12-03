@@ -82,6 +82,9 @@ namespace CopilotBuddy.PartyGrind.Tests
         [InlineData(true, false, false, true)]
         [InlineData(false, true, false, true)]
         [InlineData(false, false, true, true)]
+        [InlineData(true, true, false, true)]
+        [InlineData(true, false, true, true)]
+        [InlineData(false, true, true, true)]
         [InlineData(true, true, true, true)]
         public void Rest_IsDeferredWhenNearbyThreatOrCombatNeedsTheHealer(
             bool hostileAggroNearby, bool hostileInMeleeRange, bool partyMemberInCombat, bool expected)
