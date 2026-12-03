@@ -219,6 +219,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private WoWUnit? _activeEncounterTarget;
 
         public int InstanceResetGeneration => _instanceResetGeneration;
+        internal int SyncedResetGeneration => _lastResetGeneration;
 
         public void InitializeRuntime(SquadSettings settings)
         {
@@ -267,6 +268,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public void ShutdownRuntime()
         {
+            StopActiveObjectAvoidanceBehavior();
             StopActiveEncounter();
             StopActiveObjectBehavior();
             DungeonManager.IsObjectHandlerSuppressed = null;
@@ -337,6 +339,27 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 try { active.Stop(target); } catch { }
             }
+        }
+
+        internal void StopActiveObjectAvoidanceBehavior()
+        {
+            DungeonManager.StopObjectAvoidanceHandlersBehaviorIfRunning();
+        }
+
+        internal bool TryRunObjectAvoidanceBehaviors()
+        {
+            var me = StyxWoW.Me;
+            if (me == null || DungeonManager.CurrentDungeon == null || !IsInDungeonMap(me))
+            {
+                StopActiveObjectAvoidanceBehavior();
+                return false;
+            }
+
+            var behavior = DungeonManager.CurrentObjectAvoidanceHandlersBehavior;
+            if (!behavior.IsRunning)
+                behavior.Start(null);
+            RunStatus status = behavior.Tick(null);
+            return status == RunStatus.Running || status == RunStatus.Success;
         }
 
         public void StopActiveEncounterScriptBehavior()
@@ -1901,7 +1924,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             DungeonManager.IsObjectHandlerSuppressed = IsDungeonObjectSuppressed;
             DungeonManager.IsObjectHandlerCompositeSuppressed = IsDungeonObjectCompositeSuppressed;
-            var objectScript = DungeonManager.CurrentObjectHandlersBehavior;
+            var objectScript = DungeonManager.CurrentPartyGrindObjectHandlersBehavior;
             if (objectScript == null)
                 return false;
 

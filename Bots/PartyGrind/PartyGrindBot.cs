@@ -134,6 +134,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             _rejectedGhostEntranceUntilUtcMs.TryGetValue(source, out long until) && nowUtcMs < until;
         private bool _dungeonScriptTicked;
         private bool _dungeonObjectScriptTicked;
+        private bool _dungeonObjectAvoidanceTicked;
+        private int _lootResetGeneration;
         private bool _localWasNeedingRest;
         private long _dungeonAdvanceBlockedSinceUtcMs;
         private uint _dungeonAdvanceBlockedMapId;
@@ -199,6 +201,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _combatTicked = _combatBuffTicked = _preCombatBuffTicked = _restTicked = _healTicked = false;
                 _bot._dungeonScriptTicked = false;
                 _bot._dungeonObjectScriptTicked = false;
+                _bot._dungeonObjectAvoidanceTicked = false;
                 _bot._diagnosticBranch = "unattributed";
                 _bot._diagnosticTickResult = null;
                 try
@@ -218,6 +221,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     if (!_restTicked) StopRoutine(ref _activeRestRoutine);
                     if (!_bot._dungeonScriptTicked) _bot._dungeon.StopActiveEncounterScriptBehavior();
                     if (!_bot._dungeonObjectScriptTicked) _bot._dungeon.StopActiveObjectBehavior();
+                    if (!_bot._dungeonObjectAvoidanceTicked) _bot._dungeon.StopActiveObjectAvoidanceBehavior();
                     _bot.LogDungeonTickDiagnostic();
                 }
             }
@@ -381,6 +385,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             _packPullHoldSinceUtcMs = 0;
             LootRetry.Clear();
             ClearPendingLootState();
+            _lootResetGeneration = _dungeon.SyncedResetGeneration;
 
             try
             {
@@ -474,6 +479,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             ResetBacklineState();
             _dungeon.StopActiveEncounterScriptBehavior();
             _dungeon.StopActiveObjectBehavior();
+            _dungeon.StopActiveObjectAvoidanceBehavior();
             global::Bots.DungeonBuddy.DungeonManager.ReleaseEntranceMovement();
             _coordinator.IsPausedManually = true;
             _coordinator.ManualPauseReason = "Bot paused";
@@ -566,6 +572,9 @@ namespace CopilotBuddy.Bots.PartyGrind
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
             _dungeon.PulseEnvironment(settings, SquadContext.GetLeaderStateSnapshot(), now);
+            if (ResetTransientLootOnGenerationChange(ref _lootResetGeneration, _dungeon.SyncedResetGeneration,
+                    LootRetry, ClearPendingLootState))
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] reset transient loot state: generation={0}", _lootResetGeneration));
 
             SquadMemberState localState = CaptureLocalMemberState(settings, now);
             SquadContext.UpdateLocalMemberState(localState);
@@ -2400,6 +2409,16 @@ namespace CopilotBuddy.Bots.PartyGrind
                 ),
 
                 new Decorator(
+                    ctx => SquadContext.IsDungeonModeActive,
+                    new Action(ctx =>
+                    {
+                        _dungeonObjectAvoidanceTicked = true;
+                        return TraceDungeonBranch("object-avoidance", () => _dungeon.TryRunObjectAvoidanceBehaviors()
+                            ? RunStatus.Success : RunStatus.Failure);
+                    })
+                ),
+
+                new Decorator(
                     ctx => SquadContext.IsDungeonModeActive &&
                            (SquadContext.GetLeaderStateSnapshot()?.Phase == SquadPhase.DungeonCompleteExit ||
                             SquadContext.GetLeaderStateSnapshot()?.TeleportOutOrder == true) &&
@@ -4088,6 +4107,17 @@ namespace CopilotBuddy.Bots.PartyGrind
         private static int _pendingLootInteractCount;
         private static long _lastLootInteractSentUtcMs;
 
+        internal static bool ResetTransientLootOnGenerationChange(
+            ref int observedGeneration, int currentGeneration, Dictionary<ulong, long> retry, System.Action clearPending)
+        {
+            if (observedGeneration == currentGeneration)
+                return false;
+            observedGeneration = currentGeneration;
+            retry.Clear();
+            clearPending();
+            return true;
+        }
+
         private static void ClearPendingLootState()
         {
             _pendingLootGuid = 0UL;
@@ -4128,6 +4158,13 @@ namespace CopilotBuddy.Bots.PartyGrind
         internal static bool IsDungeonMechanismExcludedFromLoot(uint mapId, uint objectEntry) =>
             mapId == 542U && objectEntry == 181982U;
 
+        internal static bool IsScriptMechanismExcludedFromLoot(bool inDungeon, bool hasObjectHandler, bool isChest, bool isAvoidance) =>
+            inDungeon && (isAvoidance || (hasObjectHandler && !isChest));
+
+        private static bool IsScriptObjectExcludedFromLoot(WoWGameObject go, HashSet<uint>? scriptEntries) =>
+            IsScriptMechanismExcludedFromLoot(true, scriptEntries?.Contains(go.Entry) == true, go.IsChest,
+                global::Bots.DungeonBuddy.DungeonManager.IsObjectAvoidanceEntry(go.Entry));
+
         private static void SquadIncludeLootsFilter(List<WoWObject> incomingObjects, HashSet<WoWObject> outgoingObjects)
         {
             LevelBot.LevelbotIncludeLootsFilter(incomingObjects, outgoingObjects);
@@ -4141,11 +4178,14 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             HashSet<uint> scriptEntries = GetDungeonScriptObjectEntries();
             var excludedMechanism = incomingObjects.FirstOrDefault(o =>
-                o is WoWGameObject go && IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry));
+                o is WoWGameObject go && (IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry) ||
+                    IsScriptObjectExcludedFromLoot(go, scriptEntries)));
             if (excludedMechanism != null && LootMechanismDiagnostic.TryAcquire(Environment.TickCount64))
                 DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] loot mechanism excluded: map={0} entry={1} guid={2}",
                     me.MapId, excludedMechanism.Entry, excludedMechanism.Guid));
-            outgoingObjects.RemoveWhere(o => o is WoWGameObject go && IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry));
+            outgoingObjects.RemoveWhere(o => o is WoWGameObject go &&
+                (IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry) ||
+                 IsScriptObjectExcludedFromLoot(go, scriptEntries)));
             bool chestLooter = IsLocalDesignatedDungeonChestLooter();
             if (!chestLooter)
             {
@@ -4162,6 +4202,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                     continue;
                 bool scriptObject = scriptEntries.Count > 0 && scriptEntries.Contains(gameObj.Entry) &&
                     global::Bots.DungeonBuddy.DungeonManager.IsObjectHandlerSuppressed?.Invoke(gameObj) != true;
+                if (IsScriptObjectExcludedFromLoot(gameObj, scriptEntries))
+                    continue;
                 if (!gameObj.IsChest && !scriptObject)
                     continue;
                 if (gameObj.Locked && !scriptObject)
@@ -4261,6 +4303,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return false;
             bool scriptObject = scriptObjectEntries != null && scriptObjectEntries.Count > 0 &&
                                 scriptObjectEntries.Contains(o.Entry);
+            if (o is WoWGameObject mechanism && SquadContext.IsDungeonModeActive && me != null &&
+                SquadDungeonService.IsInDungeonMap(me) && IsScriptObjectExcludedFromLoot(mechanism, scriptObjectEntries))
+                return false;
             bool allowLocked = allowLockedChest || scriptObject;
             float maxLeaderDistance = MaxLootDistanceFromLeader(o, scriptObject);
             if (leader != null && (me == null || !leader.HasValidMap || !IsSameMapForNavigation(me.MapId, leader.MapId) ||

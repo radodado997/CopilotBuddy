@@ -13,6 +13,7 @@ namespace TreeSharp
         public virtual IList<Composite> Children { get { return new List<Composite>(); } }
         public RunStatus? LastStatus { get; set; }
         protected ContextChangeHandler? ContextChanger { get; set; }
+        internal bool HasContextChanger => ContextChanger != null;
         protected Stack<CleanupHandler> CleanupHandlers { get; set; }
 
         private IEnumerator<RunStatus>? _enumerator;
