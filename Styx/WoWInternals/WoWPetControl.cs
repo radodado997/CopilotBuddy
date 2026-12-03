@@ -98,6 +98,28 @@ namespace Styx.WoWInternals
         {
             if (wowUnit == null || !wowUnit.IsValid)
                 return;
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active)
+            {
+                if (!StyxWoW.Me.GotAlivePet || !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(wowUnit))
+                    return;
+                if (StyxWoW.Me.Pet?.CurrentTargetGuid == wowUnit.Guid)
+                    return;
+                using (StyxWoW.Memory.AcquireFrame(true))
+                {
+                    ulong previousFocus = StyxWoW.Me.FocusedUnitGuid;
+                    if (!StyxWoW.Me.SetFocus(wowUnit))
+                        return;
+                    try
+                    {
+                        if (Lua.GetReturnVal<ulong>("return UnitGUID('focus') or 0", 0) != wowUnit.Guid)
+                            return;
+                        CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AttackRequested(wowUnit);
+                        Lua.DoString("PetAttack('focus')");
+                    }
+                    finally { StyxWoW.Me.SetFocus(previousFocus); }
+                }
+                return;
+            }
             if (!StyxWoW.Me.GotAlivePet)
                 return;
             if (StyxWoW.Me.Pet != null && StyxWoW.Me.Pet.CurrentTarget == wowUnit)

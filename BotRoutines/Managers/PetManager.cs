@@ -99,6 +99,8 @@ namespace Singular.Managers
 
         public static bool CanCastPetAction(string action)
         {
+            if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
+                return false;
             WoWPetSpell petAction = PetSpells.FirstOrDefault(p => p.ToString() == action);
             if (petAction == null || petAction.Spell == null)
             {
@@ -110,6 +112,20 @@ namespace Singular.Managers
 
         public static void CastPetAction(string action)
         {
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active)
+            {
+                if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
+                    return;
+                var target = StyxWoW.Me.CurrentTarget;
+                if (string.Equals(action, "Attack", StringComparison.OrdinalIgnoreCase))
+                {
+                    WoWPetControl.Attack(target);
+                    return;
+                }
+                if (target != null && target.Attackable && !target.IsFriendly &&
+                    !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(target))
+                    return;
+            }
             var spell = PetSpells.FirstOrDefault(p => p.ToString() == action);
             if (spell == null)
                 return;
@@ -120,6 +136,37 @@ namespace Singular.Managers
 
         public static void CastPetAction(string action, WoWUnit on)
         {
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active)
+            {
+                if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
+                    return;
+                if (string.Equals(action, "Attack", StringComparison.OrdinalIgnoreCase))
+                {
+                    WoWPetControl.Attack(on);
+                    return;
+                }
+                if (on == null || !on.IsValid || (on.Attackable && !on.IsFriendly &&
+                    !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(on)))
+                    return;
+                var guardedSpell = PetSpells.FirstOrDefault(p => p.ToString() == action);
+                if (guardedSpell == null)
+                    return;
+                using (StyxWoW.Memory.AcquireFrame(true))
+                {
+                    ulong previousFocus = StyxWoW.Me.FocusedUnitGuid;
+                    if (!StyxWoW.Me.SetFocus(on))
+                        return;
+                    try
+                    {
+                        if (Lua.GetReturnVal<ulong>("return UnitGUID('focus') or 0", 0) != on.Guid)
+                            return;
+                        Logger.Write(string.Format("[Pet] Casting {0} on {1}", action, on.SafeName()));
+                        Lua.DoString("CastPetAction({0}, 'focus')", guardedSpell.ActionBarIndex + 1);
+                    }
+                    finally { StyxWoW.Me.SetFocus(previousFocus); }
+                }
+                return;
+            }
             var spell = PetSpells.FirstOrDefault(p => p.ToString() == action);
             if (spell == null)
                 return;

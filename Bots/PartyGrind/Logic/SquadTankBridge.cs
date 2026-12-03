@@ -114,11 +114,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal static void StopUnsafeTankCombatMove()
         {
             var me = StyxWoW.Me;
-            if (me != null && (me.Combat || me.CurrentTarget?.Combat == true ||
-                me.CurrentTarget?.IsTargetingMyPartyMember == true || me.CurrentTarget?.IsTargetingMeOrPet == true) &&
-                me.IsMoving && Navigator.HasActivePath &&
-                !IsSafeTankCombatMove(Navigator.Destination))
+            if (me == null || !(me.Combat || me.CurrentTarget?.Combat == true ||
+                me.CurrentTarget?.IsTargetingMyPartyMember == true || me.CurrentTarget?.IsTargetingMeOrPet == true) ||
+                !me.IsMoving || global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(me.Location))
+                return;
+
+            var ctm = WoWMovement.ClickToMoveInfo;
+            bool hasDestination = Navigator.HasActivePath || ctm.Type == WoWMovement.ClickToMoveType.Move;
+            WoWPoint destination = Navigator.HasActivePath ? Navigator.Destination : ctm.ClickPos;
+            if (hasDestination && !IsSafeTankCombatMove(destination))
             {
+                LogTankDecision("combat:stop", $"move=stop reason=unsafe-active-path position={me.Location} destination={destination} ctm={ctm.Type} navActive={Navigator.HasActivePath}");
                 Navigator.Clear();
                 WoWMovement.MoveStop();
                 SquadPartySyncService.LogAction("Holding tank position to avoid idle hostiles");
@@ -882,6 +888,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                    message.IndexOf(resolvedLocalized, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        internal static long ExpectedPullCastEnd(long now, uint castTimeMs) =>
+            now + Math.Min((long)castTimeMs, PullStateStaleResetMs - PullCastHoldWindowMs);
+
         public static void NotifyPullLineOfSightError(string? message = null, long? nowUtcMs = null)
         {
             long now = nowUtcMs ?? Environment.TickCount64;
@@ -1292,7 +1301,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                 bool hasRecordedCast = _lastDungeonPullCastUtcMs > 0;
                 if (hasRecordedCast && isCastingOpener && !_pullLosErrorSinceLastCast)
-                    _lastDungeonPullCastUtcMs = now;
+                    _lastDungeonPullCastUtcMs = Math.Max(_lastDungeonPullCastUtcMs, now);
 
                 hasRecentCast = hasRecordedCast && now - _lastDungeonPullCastUtcMs < PullCastHoldWindowMs;
                 elapsed = hasRecordedCast ? now - _lastDungeonPullCastUtcMs : long.MaxValue;
@@ -1332,7 +1341,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 isCastingOpener);
 
             LogTankDecision("pull:" + action,
-                $"pull target={target.Name}:{targetGuid} action={action} chosen={chosenSpell ?? "none"} isolated={isolatedTarget} distance={targetDistance:F1} maxRange={maxRange:F1} los={target.InLineOfSpellSight} failures={failureCount} recentCast={hasRecentCast} castingOpener={isCastingOpener}");
+                $"pull target={target.Name}:{targetGuid} action={action} chosen={chosenSpell ?? "none"} isolated={isolatedTarget} distance={targetDistance:F1} maxRange={maxRange:F1} los={target.InLineOfSpellSight} failures={failureCount} recentCast={hasRecentCast} castingOpener={isCastingOpener} elapsedAfterExpectedCastMs={elapsed} losError={losError}");
 
             if (ShouldHoldPaladinDungeonPull(me.Class, !string.IsNullOrEmpty(chosenSpell), action))
             {
@@ -1401,12 +1410,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (!me.IsFacing(target))
                 target.Face();
 
+            if (string.Equals(chosenSpell, "Avenger's Shield", StringComparison.OrdinalIgnoreCase) &&
+                !CanUseTankShieldOnTarget(target))
+                return true;
+
             if (SpellManager.CanCast(chosenSpell, target, true, false) && SpellManager.Cast(chosenSpell, target))
             {
                 lock (PullStateLock)
                 {
                     _lastDungeonPullTargetGuid = targetGuid;
-                    _lastDungeonPullCastUtcMs = now;
+                    _lastDungeonPullCastUtcMs = ExpectedPullCastEnd(now, chosenSpellInfo?.CastTime ?? 0);
                     _lastDungeonPullSpellId = chosenSpellInfo != null ? (int)chosenSpellInfo.Id : 0;
                     _lastDungeonPullSpellName = chosenSpell;
                     _lastPullCastCountedFailure = false;

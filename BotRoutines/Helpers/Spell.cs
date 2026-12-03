@@ -634,9 +634,15 @@ namespace Singular.Helpers
         /// </remarks>
         /// <param name = "name">The buff name.</param>
         /// <returns>.</returns>
+        private static bool IsSafeTemporarySummon(string name)
+        {
+            return name != "Feral Spirit" && name != "Army of the Dead" && name != "Mirror Image" ||
+                   CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon(name);
+        }
+
         public static Composite BuffSelf(string name)
         {
-            return Buff(name, ret => StyxWoW.Me, ret => true);
+            return Buff(name, ret => StyxWoW.Me, ret => IsSafeTemporarySummon(name));
         }
 
         /// <summary>
@@ -651,7 +657,7 @@ namespace Singular.Helpers
         /// <returns>.</returns>
         public static Composite BuffSelf(string name, SimpleBooleanDelegate requirements)
         {
-            return Buff(name, ret => StyxWoW.Me, requirements);
+            return Buff(name, ret => StyxWoW.Me, ret => IsSafeTemporarySummon(name) && requirements(ret));
         }
 
         #endregion
@@ -923,6 +929,8 @@ namespace Singular.Helpers
             return new Decorator(
                 ret =>
                 {
+                    if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon(spell))
+                        return false;
                     if (requirements == null || onLocation == null || !requirements(ret) || !SpellManager.CanCast(spell))
                         return false;
                     if (!SpellManager.Spells.TryGetValue(spell, out var sp))

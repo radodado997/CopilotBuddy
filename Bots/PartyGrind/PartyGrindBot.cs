@@ -208,6 +208,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _bot._diagnosticTickResult = null;
                 try
                 {
+                    SquadPetGuard.Pulse();
                     RunStatus result = base.Tick(context);
                     _bot._diagnosticTickResult = result;
                     return result;
@@ -3896,17 +3897,29 @@ namespace CopilotBuddy.Bots.PartyGrind
             return wasMoving ? BacklineMovement.MoveToSlot : BacklineMovement.HoldPosition;
         }
 
+        internal static bool CanPrepareMissingPetDuringPull(bool inDungeon, bool hasLivingPet, bool hasPetClass,
+            bool leaderReady, bool idlePullTarget) =>
+            inDungeon && !hasLivingPet && hasPetClass && leaderReady && idlePullTarget;
+
         private static bool RunPreCombatBuffBehavior()
         {
             var me = StyxWoW.Me;
             if (me == null || me.Combat || me.Dead || me.IsGhost || me.Mounted)
                 return false;
 
-            if (SquadContext.ActivePullCommitGuid != 0)
-                return false;
-
             var leader = SquadContext.GetLeaderStateSnapshot();
-            if (leader != null && (leader.InCombat || leader.FocusTargetGuid != 0 || leader.IsWaitingForFollower))
+            var pullTarget = leader?.FocusTargetGuid > 0
+                ? ObjectManager.GetObjectByGuid<WoWUnit>(leader.FocusTargetGuid) : null;
+            bool petPreparation = CanPrepareMissingPetDuringPull(
+                SquadPetGuard.Active, me.GotAlivePet,
+                me.Class == WoWClass.Hunter || me.Class == WoWClass.Warlock ||
+                    (me.Class == WoWClass.Mage && SpellManager.HasSpell("Summon Water Elemental")),
+                leader != null && !leader.InCombat && !leader.IsWaitingForFollower,
+                pullTarget != null && pullTarget.IsValid && !pullTarget.Dead && pullTarget.Attackable &&
+                    !pullTarget.IsFriendly && !pullTarget.Combat && !pullTarget.IsTargetingMeOrPet &&
+                    !pullTarget.IsTargetingMyPartyMember);
+            if (!petPreparation && (SquadContext.ActivePullCommitGuid != 0 ||
+                (leader != null && (leader.InCombat || leader.FocusTargetGuid != 0 || leader.IsWaitingForFollower))))
                 return false;
 
             var preBuff = RoutineManager.Current?.PreCombatBuffBehavior;

@@ -351,6 +351,9 @@ namespace Styx.WoWInternals
 		// HB 3.3.5a style CTM execution
 		private static void CallClickToMove(ClickToMoveType clickToMoveType, ulong guid, WoWPoint clickPos, float facing)
 		{
+			if ((clickToMoveType == ClickToMoveType.Move || clickToMoveType == ClickToMoveType.AttackPosition) &&
+				Navigator.ScopedMoveGuard != null && !Navigator.ScopedMoveGuard(clickPos))
+				return;
 			StyxWoW.ResetAfk();
 
 			// HB 3.3.5a passes WoWPoint.Empty (NaN) for GUID-based ops (Face, LeftClick, etc.)
