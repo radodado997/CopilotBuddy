@@ -54,6 +54,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         private readonly DiagnosticThrottle _gatherDiagnostic = new(10000L);
         private static readonly DiagnosticThrottle RestDiagnostic = new(5000L);
         private static readonly DiagnosticThrottle RestGateDiagnostic = new(5000L);
+        private static readonly DiagnosticThrottle RestNpcDiagnostic = new(10000L);
         private string _diagnosticBranch = "not-reached";
         private RunStatus? _diagnosticTickResult;
         private long _lastTownRallySearchUtcMs;
@@ -97,6 +98,8 @@ namespace CopilotBuddy.Bots.PartyGrind
         private const long DungeonAdvancePathRefreshMs = 500L;
         private const float RestThreatRadius = 15f;
         private const float RestMeleeThreatRadius = 10f;
+        private const uint UtgardeKeepMapId = 574;
+        private const uint DarkRangerMarrahEntry = 24137;
         private const long WorldTransitionGraceMs = 3000L;
         private const float DungeonForcedStepArrivalDistance = 2f;
         private const long GhostPortalStallWindowMs = 10000L;
@@ -1832,6 +1835,11 @@ namespace CopilotBuddy.Bots.PartyGrind
         internal static bool ShouldDeferRest(bool hostileAggroNearby, bool hostileInMeleeRange, bool partyMemberInCombat) =>
             partyMemberInCombat || hostileAggroNearby || hostileInMeleeRange;
 
+        internal static bool IsNonThreateningDungeonRestNpc(bool dungeonMode, uint mapId, uint entry,
+            bool isHorde, bool inCombat, bool targetingSquad) =>
+            dungeonMode && mapId == UtgardeKeepMapId && entry == DarkRangerMarrahEntry && isHorde &&
+            !inCombat && !targetingSquad;
+
         private static float LowestPartyManaPercent(SquadLeaderState? leader)
         {
             if (leader?.Members == null)
@@ -1887,8 +1895,20 @@ namespace CopilotBuddy.Bots.PartyGrind
                 float distance = unit.Location.Distance(me.Location);
                 if (distance > RestThreatRadius)
                     continue;
+                bool unitCombat = unit.Combat;
+                bool targetingParty = unit.IsTargetingMyPartyMember || (unitCombat && unit.CurrentTargetGuid == me.Guid);
+                if (unit.Entry == DarkRangerMarrahEntry && IsNonThreateningDungeonRestNpc(
+                        SquadContext.IsDungeonModeActive, me.MapId, unit.Entry, me.IsHorde, unitCombat,
+                        targetingParty || unit.IsTargetingMeOrPet))
+                {
+                    if (RestNpcDiagnostic.TryAcquire(Environment.TickCount64))
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                            "[Dungeon Rest Gate] ignored-quest-npc owner={0} map={1} npc={2}:{3} entry={4} distance={5:F1} combat={6} target={7} npcFlags={8} faction={9} myReaction={10} otherReaction={11}",
+                            me.Name, me.MapId, unit.Name, unit.Guid, unit.Entry, distance, unitCombat, unit.CurrentTargetGuid,
+                            unit.NpcFlags, unit.FactionId, unit.MyReaction, unit.OtherReaction));
+                    continue;
+                }
                 bool melee = distance <= RestMeleeThreatRadius;
-                bool targetingParty = unit.IsTargetingMyPartyMember || (unit.Combat && unit.CurrentTargetGuid == me.Guid);
                 inMeleeRange |= melee;
                 aggro |= targetingParty;
                 if ((melee || targetingParty) && distance < nearestDistance)

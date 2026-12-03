@@ -93,6 +93,22 @@ namespace CopilotBuddy.PartyGrind.Tests
                 hostileAggroNearby, hostileInMeleeRange, partyMemberInCombat));
         }
 
+        [Theory]
+        [InlineData(true, 574u, 24137u, true, false, false, true)]
+        [InlineData(false, 574u, 24137u, true, false, false, false)]
+        [InlineData(true, 575u, 24137u, true, false, false, false)]
+        [InlineData(true, 574u, 24138u, true, false, false, false)]
+        [InlineData(true, 574u, 24137u, false, false, false, false)]
+        [InlineData(true, 574u, 24137u, true, true, false, false)]
+        [InlineData(true, 574u, 24137u, true, false, true, false)]
+        [InlineData(true, 574u, 24137u, true, true, true, false)]
+        public void Rest_OnlyIgnoresTheKnownIdleHordeQuestNpc(
+            bool dungeonMode, uint mapId, uint entry, bool isHorde, bool inCombat, bool targetingSquad, bool expected)
+        {
+            Assert.Equal(expected, PartyGrindBot.IsNonThreateningDungeonRestNpc(
+                dungeonMode, mapId, entry, isHorde, inCombat, targetingSquad));
+        }
+
         [Fact]
         public void WorldTransition_SuppressesFalseDeathsForAGracePeriod()
         {
