@@ -294,7 +294,13 @@ namespace Singular.Helpers
                 ret =>
                 !SingularSettings.Instance.DisableAllMovement && toUnit != null && toUnit(ret) != null && 
                 toUnit(ret) != StyxWoW.Me && !toUnit(ret).InLineOfSpellSight,
-                new Action(ret => Navigator.MoveTo(toUnit(ret).Location)));
+                new Action(ret =>
+                {
+                    MoveResult result = Navigator.MoveTo(toUnit(ret).Location);
+                    return Navigator.IsScopedMoveGuardActive &&
+                           (result is MoveResult.Failed or MoveResult.PathGenerationFailed or MoveResult.ReachedDestination)
+                        ? RunStatus.Failure : RunStatus.Success;
+                }));
         }
 
     }

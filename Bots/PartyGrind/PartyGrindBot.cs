@@ -132,6 +132,8 @@ namespace CopilotBuddy.Bots.PartyGrind
         private readonly Dictionary<string, long> _rejectedGhostEntranceUntilUtcMs = new(StringComparer.OrdinalIgnoreCase);
         private bool IsGhostSourceRejected(string source, long nowUtcMs) =>
             _rejectedGhostEntranceUntilUtcMs.TryGetValue(source, out long until) && nowUtcMs < until;
+        private ulong _lastObservedDungeonTankTargetGuid;
+        private long _lastFocusRetainDiagnosticUtcMs;
         private bool _dungeonScriptTicked;
         private bool _dungeonObjectScriptTicked;
         private bool _dungeonObjectAvoidanceTicked;
@@ -342,6 +344,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             _lastAttemptedLeaderProfilePath = string.Empty;
             _currentFocusGuid = 0;
             _currentSecondaryGuid = 0;
+            _lastObservedDungeonTankTargetGuid = 0;
+            _lastFocusRetainDiagnosticUtcMs = 0;
             _focusChangedUtcMs = 0;
             _pullStartedUtcMs = 0;
             ClearPullCommit();
@@ -1010,17 +1014,23 @@ namespace CopilotBuddy.Bots.PartyGrind
                                         SquadContext.IsMemberRole(focus.CurrentTargetGuid, SquadRole.Healer);
                 bool prevTargetsHealer = prevUnit != null && prevUnit.CurrentTargetGuid != 0 &&
                                          SquadContext.IsMemberRole(prevUnit.CurrentTargetGuid, SquadRole.Healer);
-                if (ShouldRetainCombatFocus(
+                bool retainFocus = ShouldRetainCombatFocus(
                         _currentFocusGuid,
                         newFocusGuid,
                         prevStillActiveInCombat,
                         newTargetsHealer,
                         prevTargetsHealer,
                         _focusChangedUtcMs,
-                        now))
+                        now);
+                if (decision.BotMode == SquadBotMode.Dungeon &&
+                    (!retainFocus || now - _lastFocusRetainDiagnosticUtcMs >= 2000L))
                 {
-                    newFocusGuid = _currentFocusGuid;
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] focus-choice old={0} candidate={1} retain={2} previousActive={3} candidateTargetsHealer={4} previousTargetsHealer={5} focusAgeMs={6}",
+                        _currentFocusGuid, newFocusGuid, retainFocus, prevStillActiveInCombat, newTargetsHealer, prevTargetsHealer, now - _focusChangedUtcMs));
+                    _lastFocusRetainDiagnosticUtcMs = now;
                 }
+                if (retainFocus)
+                    newFocusGuid = _currentFocusGuid;
             }
 
             if (newFocusGuid != 0 && newFocusGuid != _currentFocusGuid && !commitActive)
@@ -1040,6 +1050,10 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (newFocusGuid != _currentFocusGuid)
             {
                 Logging.WriteDebug("[PartyGrind Focus] {0} -> {1}", _currentFocusGuid, newFocusGuid);
+                if (decision.BotMode == SquadBotMode.Dungeon)
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] focus old={0} new={1} candidate={2}:{3} candidateCombat={4} candidateTarget={5} commit={6} commitActive={7} allyCombat={8} canPull={9} waitingFollower={10}",
+                        _currentFocusGuid, newFocusGuid, focus?.Name ?? "none", resolvedFocusGuid, focus?.Combat ?? false,
+                        focus?.CurrentTargetGuid ?? 0UL, _pullCommittedGuid, commitActive, allyInCombat, canInitiatePull, _coordinator.IsWaitingForFollowerDebounced));
                 _focusChangedUtcMs = now;
                 SquadPartySyncService.MarkActivity();
             }
@@ -3263,6 +3277,18 @@ namespace CopilotBuddy.Bots.PartyGrind
             switch (settings.Role)
             {
                 case SquadRole.TankLeader:
+                    if (SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me))
+                    {
+                        ulong observedTarget = me.CurrentTargetGuid;
+                        if (observedTarget != _lastObservedDungeonTankTargetGuid)
+                        {
+                            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] observed-target old={0} new={1} name={2} coordinatorFocus={3} combat={4} position={5} navDestination={6}",
+                                _lastObservedDungeonTankTargetGuid, observedTarget, me.CurrentTarget?.Name ?? "none", leader?.FocusTargetGuid ?? 0UL,
+                                me.Combat, me.Location, Navigator.Destination));
+                            _lastObservedDungeonTankTargetGuid = observedTarget;
+                        }
+                        SquadTankBridge.StopUnsafeTankCombatMove();
+                    }
                     SquadTankBridge.EnsureTankDefensiveStanceOrAura(settings);
                     if (SquadTankBridge.TryTauntLooseMob())
                         return EndCombatAndRoleTick(RunStatus.Success);
@@ -3944,11 +3970,18 @@ namespace CopilotBuddy.Bots.PartyGrind
                                   me.CurrentTarget != null &&
                                   (me.CurrentTarget.Combat || me.CurrentTarget.IsTargetingMyPartyMember || me.CurrentTarget.CurrentTargetGuid != 0));
 
+            bool guardTankCombat = settings.Role == SquadRole.TankLeader && SquadContext.IsDungeonModeActive &&
+                SquadDungeonService.IsInDungeonMap(me) &&
+                (me.Combat || me.CurrentTarget?.Combat == true || me.CurrentTarget?.IsTargetingMyPartyMember == true ||
+                 me.CurrentTarget?.IsTargetingMeOrPet == true);
+            if (guardTankCombat)
+                SquadTankBridge.StopUnsafeTankCombatMove();
+
             Composite? buffBehavior = treatAsCombat ? routine.CombatBuffBehavior : routine.PullBuffBehavior;
             if (buffBehavior != null)
             {
                 _combatBuffTicked = true;
-                RunStatus buffStatus = TickRoutine(ref _activeCombatBuffRoutine, buffBehavior);
+                RunStatus buffStatus = TickTankGuardedRoutine(ref _activeCombatBuffRoutine, buffBehavior, guardTankCombat);
                 if (buffStatus == RunStatus.Running)
                     return RunStatus.Running;
             }
@@ -3963,8 +3996,45 @@ namespace CopilotBuddy.Bots.PartyGrind
             SquadPartySyncService.LogAction((treatAsCombat ? "Combat routine" : "Pull routine") +
                 (me.CurrentTarget != null ? ": " + me.CurrentTarget.Name : string.Empty));
             _combatTicked = true;
-            RunStatus status = TickRoutine(ref _activeCombatRoutine, behavior);
+            RunStatus status = TickTankGuardedRoutine(ref _activeCombatRoutine, behavior, guardTankCombat);
             return status == RunStatus.Failure ? RunStatus.Success : status;
+        }
+
+        private static RunStatus TickTankGuardedRoutine(ref Composite? active, Composite behavior, bool guard)
+        {
+            if (!guard)
+                return TickRoutine(ref active, behavior);
+
+            var previous = Navigator.ScopedMoveGuard;
+            Navigator.ScopedMoveGuard = destination =>
+            {
+                if (previous != null && !previous(destination))
+                    return false;
+                if (SquadTankBridge.IsSafeTankCombatMove(destination))
+                    return true;
+                if (StyxWoW.Me?.IsMoving == true)
+                {
+                    Navigator.Clear();
+                    WoWMovement.MoveStop();
+                }
+                return false;
+            };
+            ulong oldTarget = StyxWoW.Me?.CurrentTargetGuid ?? 0UL;
+            try
+            {
+                return TickRoutine(ref active, behavior);
+            }
+            finally
+            {
+                Navigator.ScopedMoveGuard = previous;
+                DiagnosticLog.TryWrite(() =>
+                {
+                    ulong newTarget = StyxWoW.Me?.CurrentTargetGuid ?? 0UL;
+                    if (oldTarget != newTarget)
+                        Logging.WriteDiagnostic("[Dungeon Tank Decision] routine-target old={0} new={1} coordinatorFocus={2}",
+                            oldTarget, newTarget, SquadContext.GetLeaderStateSnapshot()?.FocusTargetGuid ?? 0UL);
+                });
+            }
         }
 
         private static bool IsRestingPhaseActive()
@@ -4689,6 +4759,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                         return RunStatus.Success;
                     }
 
+                    if (followerCombat)
+                    {
+                        SquadPartySyncService.LogAction("Dungeon: holding advance while a squadmate is in combat");
+                        if (me.IsMoving)
+                            WoWMovement.MoveStop();
+                        return RunStatus.Success;
+                    }
+
                     WoWPoint nextDungeonPt = _dungeon.ComputeLeaderNextDungeonPoint();
                     _diagnosticBranch = nextDungeonPt == WoWPoint.Zero ? "travel-no-objective" : "travel-objective";
                     if (nextDungeonPt != WoWPoint.Zero && me.Location.Distance(nextDungeonPt) > SquadDungeonService.HotspotArrivalDistance)
@@ -4723,8 +4801,21 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 out bool graceExpired);
                             if (newlyBlocked)
                                 SquadPartySyncService.LogAction("Dungeon: clearing trash before " + (leader?.CurrentBossName ?? "next objective"));
+                            if ((graceExpired || _dungeonForcedStepBypassTrashGrace) &&
+                                !SquadTankBridge.IsSafeTankMove(activeStep, 0UL, "advance"))
+                            {
+                                _dungeonForcedStepWasHeldForTrash = true;
+                                _dungeonForcedStepLastProgressUtcMs = now;
+                                if (me.IsMoving)
+                                    WoWMovement.MoveStop();
+                                return RunStatus.Success;
+                            }
                             if (graceExpired)
+                            {
+                                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=resume reason=trash-hold-expired position={0} step={1} objective={2} trashCount={3}",
+                                    me.Location, activeStep, nextDungeonPt, trashPoints.Count));
                                 _dungeonForcedStepBypassTrashGrace = true;
+                            }
 
                             if (!holdForTrash)
                             {
@@ -4817,6 +4908,8 @@ namespace CopilotBuddy.Bots.PartyGrind
 
                         if (graceElapsed)
                         {
+                            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=consider-bypass reason=trash-hold-expired position={0} objective={1} trashCount={2}",
+                                me.Location, nextDungeonPt, trashPoints.Count));
                             bypassTrashGrace = true;
                             advanceStep = SquadDungeonService.ResolvePolylineAdvanceStep(
                                 me.Location,
@@ -4826,7 +4919,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 clearance: 0f);
                         }
 
-                        if (advanceStep == WoWPoint.Zero)
+                        if (advanceStep == WoWPoint.Zero ||
+                            (bypassTrashGrace && !SquadTankBridge.IsSafeTankMove(advanceStep, 0UL, "advance")))
                         {
                             StopMovementUnlessDungeonForcedStep(leaderGuid, now);
                             return RunStatus.Success;
@@ -4884,7 +4978,15 @@ namespace CopilotBuddy.Bots.PartyGrind
                             advanceStep = fallbackPolyStep;
                         }
 
+                        if (bypassTrashGrace && !SquadTankBridge.IsSafeTankMove(advanceStep, 0UL, "advance"))
+                        {
+                            if (me.IsMoving)
+                                WoWMovement.MoveStop();
+                            return RunStatus.Success;
+                        }
                         SquadPartySyncService.LogAction("Dungeon: advancing toward " + (leader?.CurrentBossName ?? "next objective"));
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=issue position={0} step={1} objective={2} trashCount={3} bypassTrash={4}",
+                            me.Location, advanceStep, nextDungeonPt, trashPoints.Count, bypassTrashGrace));
                         IssueDungeonForcedStep(advanceStep, nextDungeonPt, leaderGuid, now, bypassTrashGrace);
                     }
                     else if (me.IsMoving)
