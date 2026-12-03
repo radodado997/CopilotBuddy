@@ -221,6 +221,17 @@ namespace Singular.ClassSpecific.Priest
                 // Prayer of Healing
                         )),
                     new Decorator(
+                        ret => !selfOnly && ret == null && Styx.PartyGrind.SquadContext.IsDungeonModeActive &&
+                               StyxWoW.Me.ManaPercent > 25 &&
+                               !HealerManager.Instance.HealList.Any(p => p.HealthPercent < 55),
+                        new PrioritySelector(
+                            Spell.WaitForCastOrChannel(),
+                            new Throttle(2, Spell.Cast("Dispel Magic", ret => GetDispelTarget(DispelCapabilities.Magic))),
+                            new Throttle(2, Spell.Cast("Abolish Disease", ret => GetDispelTarget(DispelCapabilities.Disease),
+                                ret => SpellManager.HasSpell("Abolish Disease"))),
+                            new Throttle(2, Spell.Cast("Cure Disease", ret => GetDispelTarget(DispelCapabilities.Disease),
+                                ret => !SpellManager.HasSpell("Abolish Disease"))))),
+                    new Decorator(
                         ret => !selfOnly && ret == null && Styx.PartyGrind.SquadContext.IsDungeonModeActive,
                         new PrioritySelector(
                             Spell.WaitForCastOrChannel(),

@@ -16,6 +16,7 @@ using Styx.Logic;
 using Styx.Logic.BehaviorTree;
 using Styx.Logic.Combat;
 using Styx.Logic.Common;
+using Styx.Logic.Inventory;
 using Styx.Logic.Inventory.Frames.LootFrame;
 using Styx.Logic.Pathing;
 using Styx.Logic.POI;
@@ -51,6 +52,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         private long _lastIdleSnapshotUtcMs;
         private readonly DiagnosticThrottle _dungeonTickDiagnostic = new(5000L);
         private readonly DiagnosticThrottle _gatherDiagnostic = new(10000L);
+        private static readonly DiagnosticThrottle RestDiagnostic = new(5000L);
         private string _diagnosticBranch = "not-reached";
         private RunStatus? _diagnosticTickResult;
         private long _lastTownRallySearchUtcMs;
@@ -4080,6 +4082,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                 ? SquadDungeonService.GetBossReadinessManaPercent(settings)
                 : 0;
 
+        internal static bool ShouldDrinkDuringRest(bool usesMana, float currentManaPct, int manaTarget, bool hasDrinkAura) =>
+            usesMana && currentManaPct < manaTarget && !hasDrinkAura;
+
         private static RunStatus RunRestBehavior()
         {
             SquadPartySyncService.LogAction("Resting");
@@ -4090,11 +4095,22 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return RunStatus.Failure;
             }
 
-            if (me.IsMoving)
+            bool dungeonRest = SquadContext.IsDungeonModeActive;
+            if (me.IsMoving || (dungeonRest && Navigator.HasActivePath))
+            {
+                if (dungeonRest)
+                    Navigator.Clear();
                 WoWMovement.MoveStop();
+                if (dungeonRest)
+                    return RunStatus.Success;
+            }
 
             if (me.Mounted)
+            {
                 Mount.Dismount("Resting");
+                if (dungeonRest)
+                    return RunStatus.Success;
+            }
 
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
             if (SquadProvisioningService.TryConjureForSelf(settings))
@@ -4107,10 +4123,26 @@ namespace CopilotBuddy.Bots.PartyGrind
             float currentManaPct = isDruid && me.MaxMana > 0 ? (float)me.ManaPercent : (float)me.PowerPercent;
             int manaTarget = Math.Max(settings.ResumeRestManaPct,
                 GetBossRecoveryManaTarget(settings, SquadContext.GetLeaderStateSnapshot(), me));
-            if (usesMana && currentManaPct < manaTarget && !me.HasAura("Drink") && !me.HasAura("Refreshment"))
+            bool hasDrinkAura = me.HasAura("Drink") || me.HasAura("Refreshment");
+            bool shouldDrink = ShouldDrinkDuringRest(usesMana, currentManaPct, manaTarget, hasDrinkAura);
+            if (dungeonRest && RestDiagnostic.TryAcquire(Environment.TickCount64))
+            {
+                DiagnosticLog.TryWrite(() =>
+                {
+                    var drink = Consumable.GetBestDrink(false);
+                    Logging.WriteDiagnostic("[Dungeon Rest Decision] owner={0} mana={1:F1} target={2} powerType={3} form={4} drinkAura={5} candidate={6} shouldDrink={7} noDrink={8}",
+                        me.Name, currentManaPct, manaTarget, me.PowerType, me.Shapeshift, hasDrinkAura,
+                        drink?.Name ?? "none", shouldDrink, Rest.NoDrink);
+                });
+            }
+            if (shouldDrink)
             {
                 if (isDruid && me.Shapeshift != ShapeshiftForm.Normal)
+                {
                     Mount.ClearShapeshift();
+                    if (dungeonRest)
+                        return RunStatus.Success;
+                }
 
                 if (me.PowerType == WoWPowerType.Mana || me.Shapeshift == ShapeshiftForm.Normal)
                     Rest.DrinkImmediate();

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CopilotBuddy.Bots.PartyGrind;
 using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx.Combat.CombatRoutine;
 using Styx.Logic.Pathing;
@@ -13,6 +14,17 @@ namespace CopilotBuddy.PartyGrind.Tests
     public sealed class DungeonPullAndManaGuardTests
     {
         private static readonly WoWPoint Origin = new WoWPoint(100f, 200f, 30f);
+
+        [Theory]
+        [InlineData(true, 79f, 80, false, true)]
+        [InlineData(true, 80f, 80, false, false)]
+        [InlineData(true, 79f, 80, true, false)]
+        [InlineData(false, 0f, 80, false, false)]
+        public void RestDrinkingRequiresManaBelowTargetAndNoActiveDrink(
+            bool usesMana, float mana, int target, bool aura, bool expected)
+        {
+            Assert.Equal(expected, PartyGrindBot.ShouldDrinkDuringRest(usesMana, mana, target, aura));
+        }
 
         [Fact]
         public void DungeonPull_ApproachesToRangedStandoffAndDoesNotMeleeForLineOfSight()
