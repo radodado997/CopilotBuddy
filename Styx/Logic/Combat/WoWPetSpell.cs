@@ -59,6 +59,23 @@ namespace Styx.Logic.Combat
             }
         }
 
+        internal static WoWPetSpell FromPetBar(string token, uint spellId, int index)
+        {
+            uint mask = token switch
+            {
+                "PET_ACTION_WAIT" => (7U << 24) | (uint)PetAction.Wait,
+                "PET_ACTION_FOLLOW" => (7U << 24) | (uint)PetAction.Follow,
+                "PET_ACTION_ATTACK" => (7U << 24) | (uint)PetAction.Attack,
+                "PET_ACTION_DISMISS" => (7U << 24) | (uint)PetAction.Dismiss,
+                "PET_MODE_PASSIVE" => (6U << 24) | (uint)PetStance.Passive,
+                "PET_MODE_DEFENSIVE" => (6U << 24) | (uint)PetStance.Defensive,
+                "PET_MODE_AGGRESSIVE" => (6U << 24) | (uint)PetStance.Aggressive,
+                "" when spellId > 0 && spellId <= 0xFFFFFF => (1U << 24) | spellId,
+                _ => 0U
+            };
+            return new WoWPetSpell(mask, index);
+        }
+
         public override string ToString()
         {
             switch (this.SpellType)

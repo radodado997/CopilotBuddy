@@ -309,6 +309,7 @@ namespace Singular.Helpers
                 {
                     var target = onUnit != null ? onUnit(ret) : null;
                     return requirements != null && target != null && target.IsValid && requirements(ret) &&
+                           (name != "Shadowfiend" || CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon(name, target, target.Location)) &&
                            CanCastOnUnit(name, target, checkMovement(ret));
                 },
                 new Sequence( 
@@ -322,7 +323,8 @@ namespace Singular.Helpers
                         ret =>
                         {
                             var unit = onUnit(ret);
-                            if (unit == null)
+                            if (unit == null || (name == "Shadowfiend" &&
+                                !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon(name, unit, unit.Location)))
                                 return RunStatus.Failure;
 
                             var spell = GetSpellByName(name);
@@ -929,26 +931,41 @@ namespace Singular.Helpers
             return new Decorator(
                 ret =>
                 {
-                    if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon(spell))
-                        return false;
                     if (requirements == null || onLocation == null || !requirements(ret) || !SpellManager.CanCast(spell))
                         return false;
                     if (!SpellManager.Spells.TryGetValue(spell, out var sp))
                         return false;
                     cachedLoc = onLocation(ret);
+                    if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
+                        return false;
                     float safeRange = sp.MaxRange > 5f ? sp.MaxRange - 1.5f : sp.MaxRange;
                     return cachedLoc != WoWPoint.Zero &&
                            (StyxWoW.Me.Location.Distance(cachedLoc) <= safeRange || sp.MaxRange == 0);
                 },
                 new Sequence(
-                    new Action(ret => Logger.Write("Casting {0} at location {1}", spell, cachedLoc)),
+                    new Action(ret =>
+                    {
+                        if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
+                            return RunStatus.Failure;
+                        Logger.Write("Casting {0} at location {1}", spell, cachedLoc);
+                        return RunStatus.Success;
+                    }),
                     new Action(ret => SpellManager.Cast(spell)),
                     new WaitContinue(
                         1,
                         ret => StyxWoW.Me.CurrentPendingCursorSpell != null &&
                                StyxWoW.Me.CurrentPendingCursorSpell.Name == spell,
                         new ActionAlwaysSucceed()),
-                    new Action(ret => LegacySpellManager.ClickRemoteLocation(cachedLoc)))
+                    new Action(ret =>
+                    {
+                        if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
+                        {
+                            Lua.DoString("SpellStopTargeting()");
+                            return RunStatus.Failure;
+                        }
+                        LegacySpellManager.ClickRemoteLocation(cachedLoc);
+                        return RunStatus.Success;
+                    }))
                 );
         }
 

@@ -49,6 +49,38 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void PullApproach_AllowsOnlyTheSmallSelectedPackButNotOtherIdleHostiles()
+        {
+            var start = new WoWPoint(55.8f, 11.32f, -13.21f);
+            var approach = new WoWPoint(59.84f, 18.28f, -13.22f);
+            var target = new WoWPoint(68f, 43f, -13.22f);
+            var packMate = new WoWPoint(66.48f, 41.37f, -13.22f);
+            var outsider = new WoWPoint(60f, 30f, -13.22f);
+            var units = new[] { (Guid: 2UL, Location: packMate), (Guid: 3UL, Location: outsider) };
+
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(start, new[] { approach }, new[] { packMate }));
+            var expected = SquadTankBridge.ExpectedPullPackMembers(1UL, target, units, 2);
+            Assert.Contains(2UL, expected);
+            Assert.DoesNotContain(3UL, expected);
+            Assert.True(SquadTankBridge.IsTankChasePathSafe(start, new[] { approach }, Array.Empty<WoWPoint>()));
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(start, new[] { approach }, new[] { outsider }));
+            Assert.Empty(SquadTankBridge.ExpectedPullPackMembers(1UL, target, units, 4));
+            Assert.Empty(SquadTankBridge.ExpectedPullPackMembers(0UL, target, units, 2));
+        }
+
+        [Theory]
+        [InlineData(false, 1300L, 1000L, 0f, true)]
+        [InlineData(false, 1299L, 1000L, 0f, false)]
+        [InlineData(true, 1300L, 1000L, 0f, false)]
+        [InlineData(false, 1300L, 1000L, 0.16f, false)]
+        [InlineData(false, 900L, 1000L, 0f, false)]
+        [InlineData(false, 1300L, 0L, 0f, false)]
+        public void CastTimePullWaitsForStationarySettling(bool moving, long now, long since, float displacement, bool expected)
+        {
+            Assert.Equal(expected, SquadTankBridge.IsPullCastSettled(moving, now, since, displacement));
+        }
+
+        [Fact]
         public void TankChaseGuard_ChecksEveryPathSegmentAndAllowsRetreat()
         {
             var from = new WoWPoint(100f, 100f, 0f);

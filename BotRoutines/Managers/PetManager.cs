@@ -29,6 +29,7 @@ namespace Singular.Managers
         private static readonly WaitTimer CallPetTimer = WaitTimer.OneSecond;
 
         private static ulong _petGuid;
+        private static bool _petDungeonGuardActive;
         internal static readonly List<WoWPetSpell> PetSpells = new List<WoWPetSpell>();
 
         static PetManager()
@@ -72,6 +73,7 @@ namespace Singular.Managers
         {
             if (!StyxWoW.Me.GotAlivePet)
             {
+                _petGuid = 0;
                 PetSpells.Clear();
                 return;
             }
@@ -87,9 +89,11 @@ namespace Singular.Managers
                 PetTimer.Reset();
             }
 
-            if (StyxWoW.Me.Pet != null && _petGuid != StyxWoW.Me.Pet.Guid)
+            bool dungeonGuardActive = CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active;
+            if (StyxWoW.Me.Pet != null && (_petGuid != StyxWoW.Me.Pet.Guid || _petDungeonGuardActive != dungeonGuardActive))
             {
                 _petGuid = StyxWoW.Me.Pet.Guid;
+                _petDungeonGuardActive = dungeonGuardActive;
                 PetSpells.Clear();
                 // Cache the list. yea yea, we should just copy it, but I'd rather have shallow copies of each object, rather than a copy of the list.
                 PetSpells.AddRange(StyxWoW.Me.PetSpells);
@@ -102,12 +106,12 @@ namespace Singular.Managers
             if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
                 return false;
             WoWPetSpell petAction = PetSpells.FirstOrDefault(p => p.ToString() == action);
-            if (petAction == null || petAction.Spell == null)
-            {
+            if (petAction == null)
                 return false;
-            }
-
-            return !petAction.Spell.Cooldown;
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active &&
+                (petAction.SpellType == WoWPetSpell.PetSpellType.Action || petAction.SpellType == WoWPetSpell.PetSpellType.Stance))
+                return true;
+            return petAction.Spell != null && !petAction.Spell.Cooldown;
         }
 
         public static void CastPetAction(string action)
@@ -153,17 +157,11 @@ namespace Singular.Managers
                     return;
                 using (StyxWoW.Memory.AcquireFrame(true))
                 {
-                    ulong previousFocus = StyxWoW.Me.FocusedUnitGuid;
-                    if (!StyxWoW.Me.SetFocus(on))
+                    if (StyxWoW.Me.CurrentTargetGuid != on.Guid ||
+                        Lua.GetReturnVal<ulong>("return UnitGUID('target') or '0x0'", 0) != on.Guid)
                         return;
-                    try
-                    {
-                        if (Lua.GetReturnVal<ulong>("return UnitGUID('focus') or 0", 0) != on.Guid)
-                            return;
-                        Logger.Write(string.Format("[Pet] Casting {0} on {1}", action, on.SafeName()));
-                        Lua.DoString("CastPetAction({0}, 'focus')", guardedSpell.ActionBarIndex + 1);
-                    }
-                    finally { StyxWoW.Me.SetFocus(previousFocus); }
+                    Logger.Write(string.Format("[Pet] Casting {0} on {1}", action, on.SafeName()));
+                    Lua.DoString($"if string.upper(UnitGUID('target') or '') == '0X{on.Guid:X16}' then CastPetAction({guardedSpell.ActionBarIndex + 1}, 'target') end");
                 }
                 return;
             }

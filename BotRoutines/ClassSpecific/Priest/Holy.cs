@@ -219,7 +219,14 @@ namespace Singular.ClassSpecific.Priest
                 // Desperate Prayer
                 // Prayer of Mending
                 // Prayer of Healing
-                        )));
+                        )),
+                    new Decorator(
+                        ret => !selfOnly && ret == null && Styx.PartyGrind.SquadContext.IsDungeonModeActive,
+                        new PrioritySelector(
+                            Spell.WaitForCastOrChannel(),
+                            Spell.Cast("Shadowfiend", ret => GetShadowfiendTarget(),
+                                ret => SpellManager.HasSpell("Shadowfiend") &&
+                                       StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.ShadowfiendMana))));
         }
 
         [Class(WoWClass.Priest)]

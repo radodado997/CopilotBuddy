@@ -10,6 +10,9 @@ namespace Styx.WoWInternals
 {
     public class WoWPetControl
     {
+        private static ulong _lastDungeonAttackPet;
+        private static ulong _lastDungeonAttackTarget;
+        private static long _lastDungeonAttackMs;
         public static bool CanCastAction(WoWPetSpell petAction)
         {
             return petAction != null
@@ -102,21 +105,33 @@ namespace Styx.WoWInternals
             {
                 if (!StyxWoW.Me.GotAlivePet || !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(wowUnit))
                     return;
-                if (StyxWoW.Me.Pet?.CurrentTargetGuid == wowUnit.Guid)
+                var pet = StyxWoW.Me.Pet;
+                if (pet == null || pet.CurrentTargetGuid == wowUnit.Guid)
+                    return;
+                long now = Environment.TickCount64;
+                if (_lastDungeonAttackPet == pet.Guid && _lastDungeonAttackTarget == wowUnit.Guid &&
+                    now >= _lastDungeonAttackMs && now - _lastDungeonAttackMs < 750)
                     return;
                 using (StyxWoW.Memory.AcquireFrame(true))
                 {
-                    ulong previousFocus = StyxWoW.Me.FocusedUnitGuid;
-                    if (!StyxWoW.Me.SetFocus(wowUnit))
-                        return;
-                    try
+                    ulong currentTarget = StyxWoW.Me.CurrentTargetGuid;
+                    if (currentTarget != wowUnit.Guid)
                     {
-                        if (Lua.GetReturnVal<ulong>("return UnitGUID('focus') or 0", 0) != wowUnit.Guid)
-                            return;
-                        CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AttackRequested(wowUnit);
-                        Lua.DoString("PetAttack('focus')");
+                        CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AttackBlocked(wowUnit, "owner-target-mismatch");
+                        return;
                     }
-                    finally { StyxWoW.Me.SetFocus(previousFocus); }
+                    ulong luaTarget = Lua.GetReturnVal<ulong>("return UnitGUID('target') or '0x0'", 0);
+                    if (!IsVerifiedPetTarget(wowUnit.Guid, currentTarget, luaTarget))
+                    {
+                        CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AttackBlocked(wowUnit,
+                            currentTarget != wowUnit.Guid ? "owner-target-mismatch" : "lua-target-mismatch");
+                        return;
+                    }
+                    CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AttackRequested(wowUnit);
+                    Lua.DoString($"if string.upper(UnitGUID('target') or '') == '0X{wowUnit.Guid:X16}' then PetAttack('target') end");
+                    _lastDungeonAttackPet = pet.Guid;
+                    _lastDungeonAttackTarget = wowUnit.Guid;
+                    _lastDungeonAttackMs = now;
                 }
                 return;
             }
@@ -130,6 +145,9 @@ namespace Styx.WoWInternals
             if (attackAction != null)
                 CastAction(attackAction, wowUnit);
         }
+
+        internal static bool IsVerifiedPetTarget(ulong requested, ulong currentTarget, ulong luaTarget) =>
+            requested != 0 && requested == currentTarget && requested == luaTarget;
 
         public static void Follow()
         {
