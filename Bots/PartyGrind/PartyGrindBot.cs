@@ -215,7 +215,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 try
                 {
                     if (!IsTransientWorldTransition(StyxWoW.IsInWorld, _bot._lastMapChangeUtcMs,
-                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
+                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) && !IsSpiritOfRedemption(StyxWoW.Me))
                         SquadPetGuard.Pulse();
                     RunStatus result = base.Tick(context);
                     _bot._diagnosticTickResult = result;
@@ -2165,8 +2165,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 }
             }
             bool inWorldTransition = IsTransientWorldTransition(StyxWoW.IsInWorld, _lastMapChangeUtcMs, now);
-            bool isDead = me.Dead && !me.IsGhost && !inWorldTransition;
-            bool isGhost = me.IsGhost && !inWorldTransition;
+            bool spiritOfRedemption = IsSpiritOfRedemption(me);
+            var (isDead, isGhost) = GetMemberLifeState(me.Dead, me.IsGhost, spiritOfRedemption, inWorldTransition);
             bool insideDungeon = SquadDungeonService.IsInDungeonMap(me);
             if (isDead)
             {
@@ -2299,7 +2299,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             }
 
             var currentSub = ProfileManager.CurrentOuterProfile != null ? ProfileManager.CurrentProfile : null;
-            bool isResting = !me.Combat && (me.HasAura("Food") || me.HasAura("Drink") || _localWasNeedingRest);
+            bool isResting = !isDead && !isGhost && !me.Combat && (me.HasAura("Food") || me.HasAura("Drink") || _localWasNeedingRest);
             bool isLooting = me.FreeNormalBagSlots > 0 && !me.Combat && !isDead && !isGhost &&
                 (LootFrame.Instance.IsVisible || FindEligibleLoot() != null);
             bool hasPendingDungeonLoot = insideDungeon && !me.Combat && !isDead && !isGhost &&
@@ -2417,6 +2417,20 @@ namespace CopilotBuddy.Bots.PartyGrind
                         SquadPartySyncService.LogAction("Waiting: squad paused or disconnected");
                         if (StyxWoW.Me?.IsMoving == true)
                             WoWMovement.MoveStop();
+                        return RunStatus.Success;
+                    })
+                ),
+
+                new Decorator(
+                    ctx => IsSpiritOfRedemption(StyxWoW.Me),
+                    new Action(ctx =>
+                    {
+                        _diagnosticBranch = "spirit-of-redemption";
+                        if (Navigator.HasActivePath)
+                            Navigator.Clear();
+                        if (StyxWoW.Me?.IsMoving == true)
+                            WoWMovement.MoveStop();
+                        SquadHealBridge.RunSpiritOfRedemptionTick(SquadContext.GetLeaderStateSnapshot());
                         return RunStatus.Success;
                     })
                 ),
@@ -4075,10 +4089,27 @@ namespace CopilotBuddy.Bots.PartyGrind
             }
         }
 
+        internal static (bool IsDead, bool IsGhost) GetMemberLifeState(
+            bool dead, bool ghost, bool spiritOfRedemption, bool inWorldTransition) =>
+            ((spiritOfRedemption || (dead && !ghost)) && !inWorldTransition,
+             ghost && !spiritOfRedemption && !inWorldTransition);
+
+        internal static bool IsSpiritOfRedemption(WoWClass playerClass, ShapeshiftForm form, bool hasSpiritAura) =>
+            playerClass == WoWClass.Priest && (form == ShapeshiftForm.SpiritOfRedemption || hasSpiritAura);
+
+        internal static bool IsSpiritOfRedemption(WoWUnit? unit)
+        {
+            if (unit == null || unit.Class != WoWClass.Priest)
+                return false;
+            var form = unit.Shapeshift;
+            return IsSpiritOfRedemption(unit.Class, form,
+                form != ShapeshiftForm.SpiritOfRedemption && unit.HasAura(27827));
+        }
+
         private static bool IsRestingPhaseActive()
         {
             var me = StyxWoW.Me;
-            if (me == null || me.Combat || me.Dead || me.IsGhost || me.IsSwimming)
+            if (me == null || me.Combat || me.Dead || me.IsGhost || me.IsSwimming || IsSpiritOfRedemption(me))
                 return false;
 
             var leader = SquadContext.GetLeaderStateSnapshot();

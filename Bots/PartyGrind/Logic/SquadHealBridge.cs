@@ -329,6 +329,89 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static SquadHealCandidate? SelectSpiritHealTarget(
+            IEnumerable<SquadHealCandidate> candidates, Func<SquadHealCandidate, bool> canHeal) =>
+            candidates.Where(c => !c.IsSelf && c.Guid != 0 && c.Distance <= 40.0 && c.HealthPercent < 95.0)
+                .OrderBy(c => c.HealthPercent - (c.IsTankLeader ? 15.0 : 0.0))
+                .ThenBy(c => c.HealthPercent)
+                .ThenBy(c => c.Distance)
+                .FirstOrDefault(canHeal);
+
+        internal static string? SelectSpiritHealSpell(double healthPercent, Func<string, bool> canCast)
+        {
+            if (healthPercent < 50.0 && canCast("Flash Heal"))
+                return "Flash Heal";
+            if (canCast("Greater Heal"))
+                return "Greater Heal";
+            if (healthPercent >= 50.0 && canCast("Flash Heal"))
+                return "Flash Heal";
+            if (canCast("Heal"))
+                return "Heal";
+            return canCast("Lesser Heal") ? "Lesser Heal" : null;
+        }
+
+        internal static bool CanAttemptSpiritHeal(bool casting, bool channeling, bool moving, bool globalCooldown,
+            long nowMs, long lastRequestMs) =>
+            !casting && !channeling && !moving && !globalCooldown &&
+            (lastRequestMs == 0 || nowMs - lastRequestMs >= 1000L);
+
+        private static long _lastSpiritHealRequestMs;
+        private static readonly DiagnosticThrottle SpiritDiagnostic = new(5000L);
+        private static readonly DiagnosticThrottle SpiritNoHealDiagnostic = new(5000L);
+
+        internal static void RunSpiritOfRedemptionTick(SquadLeaderState? leader)
+        {
+            var me = StyxWoW.Me;
+            if (me == null || !PartyGrindBot.IsSpiritOfRedemption(me))
+                return;
+
+            long now = Environment.TickCount64;
+            if (SpiritDiagnostic.TryAcquire(now))
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                    "[PartyGrind Spirit] owner={0} form={1} dead={2} ghost={3} casting={4} phase={5}",
+                    me.Name, me.Shapeshift, me.Dead, me.IsGhost, me.IsCasting || me.ChanneledCastingSpellId != 0,
+                    leader?.Phase.ToString() ?? "none"));
+
+            if (!CanAttemptSpiritHeal(me.IsCasting, me.ChanneledCastingSpellId != 0, me.IsMoving,
+                    SpellManager.GlobalCooldown, now, _lastSpiritHealRequestMs))
+                return;
+
+            WoWUnit? selectedUnit = null;
+            string? selectedSpell = null;
+            var candidates = CollectLiveHealCandidates(leader);
+            var candidate = SelectSpiritHealTarget(candidates, c =>
+            {
+                var unit = ObjectManager.GetObjectByGuid<WoWUnit>(c.Guid);
+                if (unit == null || !unit.IsValid || !unit.IsAlive || unit.IsGhost || !unit.InLineOfSpellSight ||
+                    PartyGrindBot.IsSpiritOfRedemption(unit))
+                    return false;
+                string? spell = SelectSpiritHealSpell(unit.HealthPercent,
+                    name => SpellManager.CanCast(name, unit, true, true));
+                if (spell == null)
+                    return false;
+                selectedUnit = unit;
+                selectedSpell = spell;
+                return true;
+            });
+
+            if (candidate == null || selectedUnit == null || selectedSpell == null)
+            {
+                if (SpiritNoHealDiagnostic.TryAcquire(now))
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                        "[PartyGrind Spirit] no-castable-heal owner={0} otherCandidates={1}",
+                        me.Name, candidates.Count(c => !c.IsSelf)));
+                return;
+            }
+            if (SpellManager.Cast(selectedSpell, selectedUnit))
+            {
+                _lastSpiritHealRequestMs = now;
+                SquadPartySyncService.LogAction("Spirit healing " + selectedUnit.Name + " with " + selectedSpell);
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                    "[PartyGrind Spirit] heal-request owner={0} target={1}:{2} health={3:F1} distance={4:F1} spell={5}",
+                    me.Name, selectedUnit.Name, selectedUnit.Guid, selectedUnit.HealthPercent, selectedUnit.Distance, selectedSpell));
+            }
+        }
+
         public static bool RunHealerTick(bool emergencyOnly, SquadSettings settings, SquadLeaderState? leader)
         {
             var me = StyxWoW.Me;
