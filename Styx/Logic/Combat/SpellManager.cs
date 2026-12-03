@@ -888,7 +888,7 @@ namespace Styx.Logic.Combat
 			try
 			{
 				LocalPlayer? me = StyxWoW.Me;
-				if (me != null && me.IsCasting)
+				if (me != null && (me.IsCasting || me.ChanneledCastingSpellId != 0))
 				{
 					Lua.DoString("SpellStopCasting()");
 				}

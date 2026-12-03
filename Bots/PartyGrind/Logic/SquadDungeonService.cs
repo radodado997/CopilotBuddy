@@ -18,6 +18,7 @@ using TreeSharp;
 
 using DbProfileManager = global::Bots.DungeonBuddy.Profiles.ProfileManager;
 using AvoidanceManager = global::Bots.DungeonBuddy.Avoidance.AvoidanceManager;
+using AvoidanceCastInterruptor = global::Bots.DungeonBuddy.Helpers.AvoidanceCastInterruptor;
 
 namespace CopilotBuddy.Bots.PartyGrind.Logic
 {
@@ -204,6 +205,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private Composite? _activeObjectHandler;
         private ulong _activeObjectGuid;
         private long _activeObjectRunningSinceMs;
+        private string _activeObjectHandlerName = string.Empty;
+        private readonly DiagnosticThrottle _navigationDiagnostic = new(5000L);
+        private readonly DiagnosticThrottle _targetDiagnostic = new(5000L);
+        private readonly DiagnosticThrottle _encounterDiagnostic = new(5000L);
+        private readonly DiagnosticThrottle _groundAvoidanceDiagnostic = new(5000L);
+        private readonly AvoidanceCastInterruptor _groundAvoidanceCastInterruptor = new();
+        private readonly GroundAvoidanceProgress _groundAvoidanceProgress = new();
+        private readonly DiagnosticThrottle _objectStartDiagnostic = new(5000L);
+        private readonly DiagnosticThrottle _objectStopDiagnostic = new(5000L);
+        private readonly DiagnosticThrottle _objectCompletionDiagnostic = new(5000L);
         private Composite? _activeEncounterBehavior;
         private WoWUnit? _activeEncounterTarget;
 
@@ -243,6 +254,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _lastTeleportOutUtcMs = 0;
             _lastInstanceResetAttemptUtcMs = 0;
             _lastObservedResetGenOnFollower = 0;
+            _groundAvoidanceProgress.Reset();
+            _groundAvoidanceCastInterruptor.Reset();
             ResetLeaderNavigationState();
             _lfgRunCompletedAwaitingRequeue = false;
             ClearResetPendingOutside();
@@ -273,6 +286,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _runtimeInitialized = false;
             _lastSyncedMapId = 0;
             _lastSyncedDungeonId = 0;
+            _groundAvoidanceProgress.Reset();
+            _groundAvoidanceCastInterruptor.Reset();
             ResetLeaderNavigationState();
             _lfgRunCompletedAwaitingRequeue = false;
             _lastInstanceResetAttemptUtcMs = 0;
@@ -379,6 +394,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 bool generationChanged = currentGen != _lastResetGeneration;
                 if (generationChanged)
                 {
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] reset generation changed: old={0} new={1} map={2} dungeon={3} killedBefore={4}",
+                        _lastResetGeneration, currentGen, me.MapId, _lastSyncedDungeonId, string.Join(",", _currentRunKilledBosses)));
                     StopActiveEncounter();
                     StopActiveObjectBehavior();
                     DungeonManager.Clear();
@@ -416,6 +433,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                 if (desiredDungeonId > 0 && (generationChanged || _lastSyncedDungeonId != desiredDungeonId || _lastSyncedMapId != me.MapId || DungeonManager.CurrentDungeon == null))
                 {
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] syncing dungeon: previousId={0} newId={1} previousMap={2} map={3} generationChanged={4} missingScript={5} restoringKilled={6}",
+                        _lastSyncedDungeonId, desiredDungeonId, _lastSyncedMapId, me.MapId, generationChanged,
+                        DungeonManager.CurrentDungeon == null, string.Join(",", _currentRunKilledBosses)));
                     StopActiveEncounter();
                     StopActiveObjectBehavior();
                     ResetLeaderNavigationState();
@@ -433,6 +453,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 bool isCorpseRun = me != null && (me.Dead || me.IsGhost || leader?.Phase == SquadPhase.CorpseRun);
                 if (!isCorpseRun && _lastSyncedDungeonId != 0)
                 {
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] clearing dungeon runtime after leaving map: dungeon={0} previousMap={1} map={2} killedBefore={3}",
+                        _lastSyncedDungeonId, _lastSyncedMapId, me.MapId, string.Join(",", _currentRunKilledBosses)));
                     StopActiveEncounter();
                     StopActiveObjectBehavior();
                     DungeonManager.Clear();
@@ -1655,24 +1677,58 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         }
 
         internal static bool HasUsableAvoidanceDestination(WoWPoint currentLocation, WoWPoint safeLocation) =>
+            float.IsFinite(currentLocation.X) && float.IsFinite(currentLocation.Y) && float.IsFinite(currentLocation.Z) &&
+            float.IsFinite(safeLocation.X) && float.IsFinite(safeLocation.Y) && float.IsFinite(safeLocation.Z) &&
             safeLocation != WoWPoint.Zero && currentLocation.Distance(safeLocation) > 0.5f;
 
         public bool TryRunAvoidanceStep()
         {
             var me = StyxWoW.Me;
-            if (me == null || !IsInDungeonMap(me))
+            if (me == null || !IsInDungeonMap(me) || !AvoidanceManager.IsInAvoidance(me.Location))
+            {
+                _groundAvoidanceProgress.Reset();
+                _groundAvoidanceCastInterruptor.Reset();
                 return false;
-
-            if (!AvoidanceManager.IsInAvoidance(me.Location))
-                return false;
+            }
 
             WoWPoint safe = AvoidanceManager.GetSafePoint(me.Location);
             if (!HasUsableAvoidanceDestination(me.Location, safe))
+            {
+                _groundAvoidanceProgress.Reset();
+                _groundAvoidanceCastInterruptor.Reset();
+                if (_groundAvoidanceDiagnostic.TryAcquire(Environment.TickCount64))
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: map={0} position={1} safePoint={2} usable=false; yielding to other behaviors",
+                        me.MapId, me.Location, safe));
                 return false;
+            }
+
+            long now = Environment.TickCount64;
+            var progress = _groundAvoidanceProgress.Update(me.Location, now);
+            if (progress != GroundAvoidanceProgressResult.Continue)
+            {
+                if (progress == GroundAvoidanceProgressResult.NoProgress)
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: map={0} position={1} safePoint={2} reason=no-progress; yielding to other behaviors",
+                        me.MapId, me.Location, safe));
+                return false;
+            }
+
+            bool casting = me.IsCasting || me.ChanneledCastingSpellId != 0;
+            bool ready = _groundAvoidanceCastInterruptor.Prepare(casting, now, Styx.Logic.Combat.SpellManager.StopCasting, out bool requested);
+            if (requested)
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: requesting cast stop map={0} castId={1} channelId={2}",
+                    me.MapId, me.CastingSpellId, me.ChanneledCastingSpellId));
+            if (!ready)
+                return true;
 
             SquadPartySyncService.LogAction("Dungeon: moving out of ground hazard");
-            Navigator.MoveTo(safe, "Avoiding dungeon hazard");
-            return true;
+            var moveResult = Navigator.MoveTo(safe, "Avoiding dungeon hazard");
+            bool moving = moveResult == MoveResult.Moved || moveResult == MoveResult.PathGenerated || moveResult == MoveResult.UnstuckAttempt;
+            if (!moving)
+                _groundAvoidanceProgress.Fail(now);
+            if (_groundAvoidanceDiagnostic.TryAcquire(now) || !moving)
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: map={0} position={1} safePoint={2} usable=true moveResult={3} accepted={4}",
+                    me.MapId, me.Location, safe, moveResult, moving));
+            return moving;
         }
 
         internal static long ComputeObjectCompletionCooldownMs(int completionCount)
@@ -1728,6 +1784,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _activeObjectHandler = null;
             _activeObjectGuid = 0UL;
             _activeObjectRunningSinceMs = 0L;
+            _activeObjectHandlerName = string.Empty;
         }
 
         private bool IsDungeonObjectSuppressed(WoWGameObject obj)
@@ -1745,6 +1802,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         public void StopActiveObjectBehavior()
         {
             var objectBehavior = _activeObjectBehavior;
+            if (_activeObjectHandler != null && _objectStopDiagnostic.TryAcquire(Environment.TickCount64))
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] object handler stopped: handler={0} guid={1} elapsedMs={2} reason=interrupted-or-timeout",
+                    _activeObjectHandlerName, _activeObjectGuid, Math.Max(0L, Environment.TickCount64 - _activeObjectRunningSinceMs)));
+            _activeObjectHandlerName = string.Empty;
             _activeObjectBehavior = null;
             _activeObjectHandler = null;
             if (objectBehavior != null && objectBehavior.IsRunning)
@@ -1777,6 +1838,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     encounterScript.Stop(null);
                 if (scriptStatus == RunStatus.Running || scriptStatus == RunStatus.Success)
                 {
+                    if (_encounterDiagnostic.TryAcquire(Environment.TickCount64))
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] encounter script consumed tick: status={0} map={1} position={2} currentBoss={3}:{4}",
+                            scriptStatus, me.MapId, me.Location, BossManager.CurrentBoss?.Entry ?? 0U, BossManager.CurrentBoss?.Name ?? "-"));
                     StopActiveEncounter();
                     return true;
                 }
@@ -1870,6 +1934,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     _activeObjectHandler = handledComposite;
                     _activeObjectRunningSinceMs = now;
                     _activeObjectGuid = handledGuid;
+                    _activeObjectHandlerName = DungeonManager.LastActiveObjectHandlerName ?? "unknown";
+                    if (_objectStartDiagnostic.TryAcquire(now))
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] object handler started: handler={0} object={1} guid={2} map={3} position={4} continuous={5}",
+                            _activeObjectHandlerName, DungeonManager.LastActiveObjectName ?? "unknown", handledGuid, me.MapId, me.Location, DungeonManager.LastActiveObjectIsContinuousEvent));
                 }
                 else
                 {
@@ -1879,7 +1947,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (handledGuid != 0UL)
                     {
                         if (_activeObjectGuid != 0UL && _activeObjectGuid != handledGuid)
+                        {
+                            if (_objectStartDiagnostic.TryAcquire(now))
+                                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] object handler target changed: handler={0} oldGuid={1} newGuid={2}; timeout restarted",
+                                    _activeObjectHandlerName, _activeObjectGuid, handledGuid));
                             _activeObjectRunningSinceMs = now;
+                        }
                         _activeObjectGuid = handledGuid;
                     }
                 }
@@ -1895,6 +1968,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         RecordObjectScriptTimeout(timedOutGuid, now);
                     else if (handledComposite != null)
                         _suppressedObjectHandlersUntilMs[handledComposite] = now + ObjectTimeoutCooldownMs;
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] object handler timeout: handler={0} object={1} guid={2} elapsedMs={3} cooldownMs={4} map={5} position={6} casting={7} continuous={8}",
+                        _activeObjectHandlerName, DungeonManager.LastActiveObjectName ?? "unknown", timedOutGuid,
+                        Math.Max(0L, now - _activeObjectRunningSinceMs), ObjectTimeoutCooldownMs, me.MapId, me.Location,
+                        isCastingOrChanneling, DungeonManager.LastActiveObjectIsContinuousEvent));
                     SquadPartySyncService.LogAction("Dungeon: skipping unresponsive object " + (DungeonManager.LastActiveObjectName ?? "object"));
                     StopActiveObjectBehavior();
                     return false;
@@ -1905,6 +1982,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (scriptStatus == RunStatus.Success)
             {
+                if (_objectCompletionDiagnostic.TryAcquire(now))
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] object handler completed: handler={0} object={1} guid={2} map={3} position={4} continuous={5}",
+                        DungeonManager.LastActiveObjectHandlerName ?? _activeObjectHandlerName, DungeonManager.LastActiveObjectName ?? "unknown",
+                        handledGuid, me.MapId, me.Location, DungeonManager.LastActiveObjectIsContinuousEvent));
                 bool delegatedHotspot = ShouldDelegateObjectHotspotAndSkipCooldown(
                     prePoiType, prePoiLoc, BotPoi.Current.Type, BotPoi.Current.Location);
                 bool continuousEvent = DungeonManager.LastActiveObjectIsContinuousEvent;
@@ -1921,12 +2002,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _activeObjectHandler = null;
                 _activeObjectGuid = 0UL;
                 _activeObjectRunningSinceMs = 0L;
+                _activeObjectHandlerName = string.Empty;
                 return !delegatedHotspot;
             }
 
+            if (_activeObjectHandler != null && _objectStopDiagnostic.TryAcquire(now))
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] object handler ended: handler={0} guid={1} status={2} elapsedMs={3}",
+                    _activeObjectHandlerName, _activeObjectGuid, scriptStatus, Math.Max(0L, now - _activeObjectRunningSinceMs)));
             _activeObjectHandler = null;
             _activeObjectGuid = 0UL;
             _activeObjectRunningSinceMs = 0L;
+            _activeObjectHandlerName = string.Empty;
             return false;
         }
 
@@ -3581,6 +3667,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             WoWPoint result = ComputeLeaderNextDungeonPointUncached(me, currentBoss?.Entry, nowUtcMs);
+            if (_targetDiagnostic.TryAcquire(Environment.TickCount64))
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] leader objective: map={0} position={1} bossBefore={2}:{3} bossAfter={4}:{5} target={6} targetDistance={7:F1} poi={8}:{9} blacklistCount={10}",
+                    me.MapId, me.Location, currentBossEntry, currentBoss?.Name ?? "-",
+                    BossManager.CurrentBoss?.Entry ?? 0U, BossManager.CurrentBoss?.Name ?? "-", result,
+                    result == WoWPoint.Zero ? -1f : me.Location.Distance(result), BotPoi.Current.Type, BotPoi.Current.Location, blacklistCount));
             if ((BossManager.CurrentBoss?.Entry ?? 0U) == currentBossEntry)
             {
                 _cachedLeaderTargetUtcMs = nowUtcMs;
@@ -3790,6 +3881,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         pt => IsReachableDungeonCandidate(me.MapId, me.Location, pt, nowUtcMs),
                         out currentBossBlocked,
                         out bool breadcrumbRouteComplete);
+                    if (_navigationDiagnostic.TryAcquire(Environment.TickCount64))
+                    {
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] boss navigation: map={0} position={1} boss={2}:{3} markedDead={4} liveGuid={5} liveLocation={6} profileLocation={7} profileDistance={8:F1} breadcrumb={9}/{10} routeComplete={11} target={12} blocked={13} closedDoors={14} combatOrCast={15} objectHandler={16} emptyArrivalMs={17} poi={18}:{19}",
+                            me.MapId, me.Location, profileBoss.Entry, profileBoss.Name,
+                            BossManager.Bosses.FirstOrDefault(b => b.Entry == profileBoss.Entry)?.IsDead,
+                            liveCurrentBoss?.Guid ?? 0UL, rawLiveBossLocation?.ToString() ?? "-", profileBoss.Location,
+                            me.Location.Distance(profileBoss.Location), _breadcrumbIndex, profileBoss.Path.Count,
+                            breadcrumbRouteComplete, primaryTarget, currentBossBlocked, activeClosedDoors.Count,
+                            isBlockedByCombatOrCast, _activeObjectHandler != null ? _activeObjectHandlerName : "-",
+                            _emptyBossArrivalEntry == profileBoss.Entry && _emptyBossArrivalSinceUtcMs > 0L ? Math.Max(0L, nowUtcMs - _emptyBossArrivalSinceUtcMs) : 0L,
+                            BotPoi.Current.Type, BotPoi.Current.Location));
+                    }
                     if (primaryTarget != WoWPoint.Zero)
                     {
                         ClearEmptyBossArrival(profileBoss.Entry);
@@ -3806,6 +3909,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     {
                         if (UpdateEmptyBossArrivalAndCheckExpired(profileBoss.Entry, nowUtcMs, isBlockedByCombatOrCast, hasActiveObjectHandler))
                         {
+                            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] marking missing profile boss dead after arrival grace: entry={0} name={1} map={2} position={3} arrival={4} graceMs={5}",
+                                profileBoss.Entry, profileBoss.Name, me.MapId, me.Location, arrivalPoint, EmptyBossArrivalGraceMs));
                             BossManager.MarkBossDead(profileBoss.Entry);
                             _currentRunKilledBosses.Add(profileBoss.Entry);
                             ClearLeaderTargetCache();

@@ -2542,18 +2542,7 @@ namespace Styx.WoWInternals.WoWObjects
         /// <summary>
         /// Returns true if the player is stunned.
         /// </summary>
-        public bool IsStunned
-        {
-            get
-            {
-                // Check for common stun auras or use the stun mechanic
-                var result = Lua.GetReturnVal<int>(
-                    "for i=1,40 do local _,_,_,_,_,_,_,_,_,_,id = UnitDebuff('player',i); " +
-                    "if id then local mechanic = select(2, GetSpellInfo(id)); " +
-                    "if mechanic == 'stun' or mechanic == 'STUN' then return 1 end end end return 0", 0);
-                return result == 1;
-            }
-        }
+        public bool IsStunned => Stunned;
 
         /// <summary>
         /// Returns true if the player is rooted.

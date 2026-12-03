@@ -1,4 +1,5 @@
 using System;
+using CopilotBuddy.Bots.PartyGrind;
 using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx;
 using Styx.Combat.CombatRoutine;
@@ -19,6 +20,14 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             SquadContext.Reset();
             global::Bots.DungeonBuddy.BossManager.Reset();
+        }
+
+        [Fact]
+        public void BloodFurnaceLeverIsExcludedFromLootWithoutExcludingOtherObjects()
+        {
+            Assert.True(PartyGrindBot.IsDungeonMechanismExcludedFromLoot(542U, 181982U));
+            Assert.False(PartyGrindBot.IsDungeonMechanismExcludedFromLoot(542U, 181983U));
+            Assert.False(PartyGrindBot.IsDungeonMechanismExcludedFromLoot(543U, 181982U));
         }
 
         private static SquadSettings CreateDungeonSettings(

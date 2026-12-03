@@ -1932,6 +1932,8 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, WoWPoint.Zero));
             Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, here));
             Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, new WoWPoint(-460.2f, -90.2f, -90.8f)));
+            Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(here, new WoWPoint(float.PositiveInfinity, -90f, -90.8f)));
+            Assert.False(SquadDungeonService.HasUsableAvoidanceDestination(new WoWPoint(float.NaN, -90f, -90.8f), here));
             Assert.True(SquadDungeonService.HasUsableAvoidanceDestination(here, new WoWPoint(-468f, -90f, -90.8f)));
         }
 

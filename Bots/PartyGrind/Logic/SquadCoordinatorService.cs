@@ -62,6 +62,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         }
 
         private readonly Dictionary<string, MemberHistoryRecord> _history = new Dictionary<string, MemberHistoryRecord>(StringComparer.OrdinalIgnoreCase);
+        private readonly DiagnosticThrottle _provisionDiagnostic = new(10000L);
         private readonly Dictionary<string, long> _provisionCooldownUntilMs = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         private readonly List<SquadBreadcrumb> _breadcrumbs = new List<SquadBreadcrumb>();
 
@@ -1289,6 +1290,19 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     ? null
                     : rosterStates.FirstOrDefault(m => string.Equals(m.CharacterName, _activeTradeTarget, StringComparison.OrdinalIgnoreCase));
 
+                if (_provisionDiagnostic.TryAcquire(nowUtcMs))
+                {
+                    float? distance = prov != null && recv != null && prov.MapId == recv.MapId
+                        ? new WoWPoint(prov.X, prov.Y, prov.Z).Distance(new WoWPoint(recv.X, recv.Y, recv.Z))
+                        : null;
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[PartyGrind Provision Diagnostic] assignment: utcMs={0} provider={1} receiver={2} elapsedMs={3} timeoutMs={4} food={5} drink={6} healthstone={7} dungeonItems={8} dungeonId={9} providerPresent={10} providerBusy={11} ritualPending={12} providerMap={13} receiverPresent={14} receiverMap={15} receiverBags={16} wantsFood={17} wantsDrink={18} wantsHealthstone={19} distance={20} allowFoodDrink={21} allowDungeonItems={22} receiverResting={23} receiverMounted={24}",
+                        nowUtcMs, _activeProvisioner, _activeTradeTarget, Math.Max(0L, nowUtcMs - _provisionStartedUtcMs), timeoutMs,
+                        _assignedFood, _assignedDrink, _assignedHealthstone, _assignedDungeonItems, _assignedDungeonId,
+                        prov != null, prov?.IsProvisioningBusy, prov?.IsHealthstoneRitualPending, prov?.MapId,
+                        recv != null, recv?.MapId, recv?.FreeBagSlots, recv?.WantsFood, recv?.WantsDrink, recv?.WantsHealthstone,
+                        distance, allowFoodAndDrink, allowDungeonItems, recv?.IsResting, recv?.IsMounted));
+                }
+
                 if (_assignedHealthstone && recv != null && prov?.IsHealthstoneRitualPending == true)
                     return;
 
@@ -1318,8 +1332,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     {
                         if (!string.IsNullOrEmpty(_activeProvisioner) && !string.IsNullOrEmpty(_activeTradeTarget))
                             RecordProvisionCooldown(BuildDungeonTransferCooldownKey(_activeProvisioner, _activeTradeTarget), settings.ProvisionCooldownSeconds, nowUtcMs);
-                        Logging.WriteDebug("[PartyGrind Provision] Dungeon item transfer timeout '{0}' -> '{1}'",
-                            _activeProvisioner, _activeTradeTarget);
+                        Logging.WriteDebug("[PartyGrind Provision] Dungeon item transfer timeout '{0}' -> '{1}' elapsedMs={2} timeoutMs={3} cooldownSeconds={4} dungeonId={5} providerBusy={6} stillNeeded={7}",
+                            _activeProvisioner, _activeTradeTarget, nowUtcMs - _provisionStartedUtcMs, timeoutMs,
+                            settings.ProvisionCooldownSeconds, _assignedDungeonId, prov?.IsProvisioningBusy, dungeonTradeStillNeeded);
                         SquadPartySyncService.MarkActivity();
                         ClearProvisioning();
                     }
@@ -1337,9 +1352,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
                 else
                 {
-                    bool stillNeeded = prov != null && (prov.IsProvisioningBusy ||
-                        (recv != null && ((_assignedFood && recv.WantsFood) ||
-                            (_assignedDrink && recv.WantsDrink) || (_assignedHealthstone && recv.WantsHealthstone))));
+                    bool receiverStillNeeds = recv != null && ((_assignedFood && recv.WantsFood) ||
+                        (_assignedDrink && recv.WantsDrink) || (_assignedHealthstone && recv.WantsHealthstone));
+                    bool stillNeeded = prov != null && (prov.IsProvisioningBusy || receiverStillNeeds);
 
                     bool healthstoneSupplyLost = _assignedHealthstone &&
                         (prov == null || (!prov.IsProvisioningBusy &&
@@ -1352,12 +1367,21 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         SquadPartySyncService.MarkActivity();
                         ClearProvisioning();
                     }
+                    else if (timedOut && recv != null && !receiverStillNeeds)
+                    {
+                        Logging.WriteDebug("[PartyGrind Provision] Released '{0}' -> '{1}' (needs resolved at timeout; trade status unconfirmed)",
+                            _activeProvisioner, _activeTradeTarget);
+                        SquadPartySyncService.MarkActivity();
+                        ClearProvisioning();
+                    }
                     else if (timedOut)
                     {
                         if (!string.IsNullOrEmpty(_activeTradeTarget))
                             RecordProvisionCooldown(_activeTradeTarget, settings.ProvisionCooldownSeconds, nowUtcMs);
-                        Logging.WriteDebug("[PartyGrind Provision] Timeout '{0}' -> '{1}' (cooldown {2}s)",
-                            _activeProvisioner, _activeTradeTarget, settings.ProvisionCooldownSeconds);
+                        Logging.WriteDebug("[PartyGrind Provision] Timeout '{0}' -> '{1}' (cooldown {2}s) elapsedMs={3} timeoutMs={4} food={5} drink={6} healthstone={7} providerBusy={8} stillNeeded={9} receiverWantsFood={10} receiverWantsDrink={11} receiverWantsHealthstone={12}",
+                            _activeProvisioner, _activeTradeTarget, settings.ProvisionCooldownSeconds,
+                            nowUtcMs - _provisionStartedUtcMs, timeoutMs, _assignedFood, _assignedDrink, _assignedHealthstone,
+                            prov?.IsProvisioningBusy, stillNeeded, recv?.WantsFood, recv?.WantsDrink, recv?.WantsHealthstone);
                         SquadPartySyncService.MarkActivity();
                         ClearProvisioning();
                     }
