@@ -74,9 +74,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool AllowPetAreaAction(string action)
         {
-            if ((!string.Equals(action, "Cleave", StringComparison.OrdinalIgnoreCase) &&
+            if (!Active || ((!string.Equals(action, "Cleave", StringComparison.OrdinalIgnoreCase) &&
                  !string.Equals(action, "Freeze", StringComparison.OrdinalIgnoreCase)) ||
-                !SquadCcSafety.ShouldBlockPetAreaAction(action))
+                !SquadCcSafety.ShouldBlockPetAreaAction(action)))
                 return true;
             Log("pet-area-action-hold:" + action, StyxWoW.Me?.CurrentTarget, false, -1f, false);
             return false;
