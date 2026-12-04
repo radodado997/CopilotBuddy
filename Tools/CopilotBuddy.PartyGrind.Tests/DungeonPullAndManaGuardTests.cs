@@ -114,6 +114,24 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void TankChaseGuard_AllowsExpiredDungeonAdvanceToApproachBlockerButKeepsCloseBuffer()
+        {
+            var from = new WoWPoint(374.26f, -39.19f, 24.60f);
+            var destination = new WoWPoint(378.87f, -22.40f, 24.72f);
+            var blocker = new WoWPoint(396.62f, -6.06f, 22.76f);
+
+            Assert.Equal(SquadTankBridge.TankChaseClearance, SquadTankBridge.GetTankMoveClearance("combat"));
+            Assert.Equal(SquadTankBridge.DungeonAdvanceBypassClearance,
+                SquadTankBridge.GetTankMoveClearance("advance"));
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(from, new[] { destination }, new[] { blocker }));
+            Assert.True(SquadTankBridge.IsTankChasePathSafe(from, new[] { destination }, new[] { blocker },
+                SquadTankBridge.GetTankMoveClearance("advance")));
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(new WoWPoint(0f, 0f, 0f),
+                new[] { new WoWPoint(10f, 0f, 0f) }, new[] { new WoWPoint(29f, 0f, 0f) },
+                SquadTankBridge.DungeonAdvanceBypassClearance));
+        }
+
+        [Fact]
         public void DungeonAdvanceStep_ClampsDistantBossApproachToASingleBreadcrumb()
         {
             var from = Origin;

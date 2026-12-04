@@ -25,9 +25,21 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static readonly SquadApproach PeelApproach = new();
 
         internal const float TankChaseClearance = 25f;
+        // Once dungeon trash grace expires, allow the tank to approach an idle blocker far
+        // enough to bring it into pull selection, while retaining a close-range safety buffer.
+        internal const float DungeonAdvanceBypassClearance = 20f;
         internal const float TankChaseHeight = 8f;
 
-        internal static bool IsTankChasePathSafe(WoWPoint from, IReadOnlyList<WoWPoint> path, IReadOnlyList<WoWPoint> idleHostiles)
+        internal static float GetTankMoveClearance(string source) =>
+            string.Equals(source, "advance", StringComparison.Ordinal)
+                ? DungeonAdvanceBypassClearance
+                : TankChaseClearance;
+
+        internal static bool IsTankChasePathSafe(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint> path,
+            IReadOnlyList<WoWPoint> idleHostiles,
+            float clearance = TankChaseClearance)
         {
             foreach (WoWPoint hostile in idleHostiles)
             {
@@ -37,8 +49,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     float distance = SquadDungeonService.DistanceToCorridorSegment(hostile, cursor, step, out _, out float height);
                     if (MathF.Abs(hostile.Z - height) <= TankChaseHeight &&
-                        distance < TankChaseClearance &&
-                        (initialDistance >= TankChaseClearance || distance < initialDistance - 0.5f))
+                        distance < clearance &&
+                        (initialDistance >= clearance || distance < initialDistance - 0.5f))
                         return false;
                     cursor = step;
                 }
@@ -107,6 +119,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (idleUnits.Count == 0 && pullTarget == null)
                 return true;
 
+            float pathClearance = GetTankMoveClearance(source);
             WoWPoint from = me.Location;
             WoWPoint[] path = Navigator.ComputeRawPath(from, destination, out bool partial);
             if (path.Length == 0 || partial || path[path.Length - 1].Distance(destination) > 3f)
@@ -119,12 +132,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var idleLocations = idleSnapshots.Select(u => u.Location).ToList();
             WoWPoint[] activePath = Navigator.HasActivePath && Navigator.Destination.Distance(destination) < 1f
                 ? Navigator.GetRemainingNavPath() : Array.Empty<WoWPoint>();
-            if (!IsTankChasePathSafe(from, path, idleLocations) ||
-                (activePath.Length != 0 && !IsTankChasePathSafe(from, activePath, idleLocations)))
+            if (!IsTankChasePathSafe(from, path, idleLocations, pathClearance) ||
+                (activePath.Length != 0 && !IsTankChasePathSafe(from, activePath, idleLocations, pathClearance)))
             {
-                var blocker = idleSnapshots.First(u => !IsTankChasePathSafe(from, path, new[] { u.Location }) ||
-                    (activePath.Length != 0 && !IsTankChasePathSafe(from, activePath, new[] { u.Location })));
-                LogTankDecision(source + ":hostiles", $"move=hold source={source} reason=idle-hostile-on-path from={from} destination={destination} focus={me.CurrentTargetGuid} idleCount={idleUnits.Count} blocker={blocker.Unit.Name}:{blocker.Unit.Guid}@{blocker.Location}");
+                var blocker = idleSnapshots.First(u => !IsTankChasePathSafe(from, path, new[] { u.Location }, pathClearance) ||
+                    (activePath.Length != 0 && !IsTankChasePathSafe(from, activePath, new[] { u.Location }, pathClearance)));
+                LogTankDecision(source + ":hostiles", $"move=hold source={source} reason=idle-hostile-on-path clearance={pathClearance:0.#} from={from} destination={destination} focus={me.CurrentTargetGuid} idleCount={idleUnits.Count} blocker={blocker.Unit.Name}:{blocker.Unit.Guid}@{blocker.Location}");
                 return false;
             }
             return true;
