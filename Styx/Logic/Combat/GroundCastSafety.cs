@@ -9,6 +9,11 @@ namespace Styx.Logic.Combat
         private const long FailureRetryMs = 3000;
         private readonly Dictionary<string, long> _retryAfter = new(StringComparer.OrdinalIgnoreCase);
 
+        // A targeting cursor of unknown identity must not be overwritten, even if
+        // the memory-based pending-spell lookup fails. Unknown Lua state fails closed.
+        public static bool CanDispatchWithTargetingState(string? targetingState) =>
+            string.Equals(targetingState, "off", StringComparison.Ordinal);
+
         public static bool IsOwnCursor(string? requestedSpell, string? pendingSpell) =>
             !string.IsNullOrEmpty(requestedSpell) && !string.IsNullOrEmpty(pendingSpell) &&
             string.Equals(requestedSpell, pendingSpell, StringComparison.OrdinalIgnoreCase);

@@ -978,7 +978,16 @@ namespace Singular.Helpers
                 {
                     if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
                         return RunStatus.Failure;
-                    Logger.WriteDebug("[GroundCast] spell={0} targeting-before={1}", spell, GroundTargetingState());
+                    // Recheck immediately before dispatch: SpellIsTargeting has no spell
+                    // identity, so an existing or unreadable cursor must be left alone.
+                    var targetingBefore = GroundTargetingState();
+                    Logger.WriteDebug("[GroundCast] spell={0} targeting-before={1}", spell, targetingBefore);
+                    if (!GroundCastSafety.CanDispatchWithTargetingState(targetingBefore))
+                    {
+                        _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome=dispatch-blocked targeting={1}", spell, targetingBefore);
+                        return RunStatus.Failure;
+                    }
                     Logger.Write("Casting {0} at location {1}", spell, cachedLoc);
                     if (!SpellManager.Cast(spell))
                     {

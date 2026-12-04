@@ -18,6 +18,18 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(expected, GroundCastSafety.IsOwnCursor(requested, pending));
         }
 
+        [Theory]
+        [InlineData("off", true)]
+        [InlineData("on", false)]
+        [InlineData("unknown", false)]
+        [InlineData("", false)]
+        [InlineData(null, false)]
+        [InlineData("OFF", false)]
+        public void DispatchRequiresAnExplicitlyInactiveTargetingCursor(string? state, bool expected)
+        {
+            Assert.Equal(expected, GroundCastSafety.CanDispatchWithTargetingState(state));
+        }
+
         [Fact]
         public void FailureThrottlesOnlyThatSpellAndExpiresAtTheDeadline()
         {
