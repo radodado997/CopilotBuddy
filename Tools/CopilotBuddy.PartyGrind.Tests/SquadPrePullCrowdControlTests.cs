@@ -2,6 +2,7 @@ using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx;
 using Styx.Combat.CombatRoutine;
 using Styx.Logic.Pathing;
+using Styx.PartyGrind;
 using Xunit;
 
 namespace CopilotBuddy.PartyGrind.Tests
@@ -39,6 +40,45 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             Assert.Equal(expected, SquadPrePullCrowdControl.IsSameLevelAndNear(
                 new WoWPoint(memberX, memberY, memberZ), new WoWPoint(unitX, unitY, unitZ)));
+        }
+
+        [Fact]
+        public void SpellRangeAllowsTargetsOutsideTheFormerTwentyFiveYardCutoff()
+        {
+            var caster = new WoWPoint(0f, 0f, 0f);
+            var target = new WoWPoint(26f, 0f, 0f);
+
+            Assert.False(SquadPrePullCrowdControl.IsSameLevelAndNear(caster, target));
+            Assert.True(SquadPrePullCrowdControl.IsSameLevelAndNear(caster, target,
+                SquadPrePullCrowdControl.GetCcAssignmentRange("Polymorph")));
+        }
+
+        [Theory]
+        [InlineData("Polymorph", 30f)]
+        [InlineData("Hibernate", 30f)]
+        [InlineData("Banish", 30f)]
+        [InlineData("Shackle Undead", 30f)]
+        [InlineData("Repentance", 20f)]
+        [InlineData("Fear", 0f)]
+        [InlineData("Entangling Roots", 0f)]
+        public void CcAssignmentUsesStableSpellRange(string spellName, float expectedRange)
+        {
+            Assert.Equal(expectedRange, SquadPrePullCrowdControl.GetCcAssignmentRange(spellName));
+            Assert.Equal(expectedRange > 0f,
+                SquadPrePullCrowdControl.IsSameLevelAndNear(
+                    new WoWPoint(0f, 0f, 0f), new WoWPoint(expectedRange > 0f ? expectedRange : 1f, 0f, 0f),
+                    SquadPrePullCrowdControl.GetCcAssignmentRange(spellName)));
+        }
+
+        [Theory]
+        [InlineData(SquadRole.TankLeader, false)]
+        [InlineData(SquadRole.DpsMelee, true)]
+        [InlineData(SquadRole.DpsRanged, true)]
+        [InlineData(SquadRole.Healer, true)]
+        [InlineData(SquadRole.HybridOffHeal, true)]
+        public void TankDoesNotTakeAnAssignmentAwayFromTheOtherCcCasters(SquadRole role, bool expected)
+        {
+            Assert.Equal(expected, SquadPrePullCrowdControl.CanActAsPrePullCcCaster(role));
         }
 
         [Theory]

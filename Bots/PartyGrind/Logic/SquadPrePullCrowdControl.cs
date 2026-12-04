@@ -125,8 +125,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             Assignment? local = plan.FirstOrDefault(a => a.MemberGuid == me.Guid);
             if (local == null)
             {
-                Trace("no-assignment:" + me.Guid, "member={0} action=skip reason=no-compatible-nearby-mob focus={1}",
-                    me.Name, focusGuid);
+                SquadMemberSummary? localMember = leader?.Members?.FirstOrDefault(member => member.Guid == me.Guid);
+                string spell = ResolveSpell(me.Class, localMember?.KnownCrowdControlSpells);
+                Trace("no-assignment:" + me.Guid,
+                    "member={0} action=skip reason=no-compatible-nearby-mob focus={1} class={2} spell={3} range={4}",
+                    me.Name, focusGuid, me.Class, spell.Length == 0 ? "none" : spell,
+                    spell.Length == 0 ? 0f : GetCcAssignmentRange(spell));
                 return false;
             }
 
@@ -278,7 +282,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return new List<Assignment>();
 
             var actors = leader.Members.Where(member => member.IsConnected && member.HasTelemetry &&
-                    !member.IsDead && !member.IsGhost && member.Guid != 0 && member.KnownCrowdControlSpells != null)
+                    !member.IsDead && !member.IsGhost && member.Guid != 0 &&
+                    CanActAsPrePullCcCaster(member.Role) && member.KnownCrowdControlSpells != null)
                 .Select(member => new
                 {
                     Member = member,
@@ -304,15 +309,41 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
                 usedMarkers.Add(marker);
 
-                WoWUnit? candidate = ObjectManager.CachedUnits
-                    .Where(unit => IsAvailableCcTarget(unit, focusGuid, assignedTargets))
-                    .Where(unit => IsCompatibleTarget(actor.Member.Class, actor.Spell, unit.CreatureType))
-                    .Where(unit => IsNearMember(unit, actor.Member, me))
-                    .OrderBy(unit => unit.Guid)
-                    .FirstOrDefault();
+                WoWPoint actorLocation = GetMemberLocation(actor.Member, me);
+                WoWUnit? candidate = null;
+                float candidateDistance = float.MaxValue;
+                int availableCount = 0;
+                int compatibleCount = 0;
+                int inRangeCount = 0;
+                foreach (WoWUnit? unit in ObjectManager.CachedUnits)
+                {
+                    if (unit == null || !IsAvailableCcTarget(unit, focusGuid, assignedTargets))
+                        continue;
+                    availableCount++;
+                    if (!IsCompatibleTarget(actor.Member.Class, actor.Spell, unit.CreatureType))
+                        continue;
+                    compatibleCount++;
+                    if (!IsNearMember(unit, actor.Member, me, actor.Spell))
+                        continue;
+                    inRangeCount++;
+
+                    float distance = actorLocation.Distance(unit.Location);
+                    if (candidate == null || distance < candidateDistance ||
+                        (MathF.Abs(distance - candidateDistance) < 0.01f && unit.Guid < candidate.Guid))
+                    {
+                        candidate = unit;
+                        candidateDistance = distance;
+                    }
+                }
 
                 if (candidate == null)
+                {
+                    Trace("plan-none:" + actor.Member.Guid + ":" + focusGuid,
+                        "member={0} action=skip reason=no-cc-candidate class={1} spell={2} focus={3} idleAvailable={4} typeCompatible={5} inRange={6} range={7}",
+                        actor.Member.CharacterName, actor.Member.Class, actor.Spell, focusGuid,
+                        availableCount, compatibleCount, inRangeCount, GetCcAssignmentRange(actor.Spell));
                     continue;
+                }
 
                 assignedTargets.Add(candidate.Guid);
                 plan.Add(new Assignment
@@ -342,19 +373,28 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static WoWPoint GetMemberLocation(SquadMemberSummary member, LocalPlayer me) =>
             member.Guid == me.Guid ? me.Location : new WoWPoint(member.X, member.Y, member.Z);
 
+        internal static bool CanActAsPrePullCcCaster(SquadRole role) => role != SquadRole.TankLeader;
+
+        internal static float GetCcAssignmentRange(string spellName) => spellName switch
+        {
+            "Repentance" => 20f,
+            "Polymorph" or "Hibernate" or "Banish" or "Shackle Undead" => 30f,
+            _ => 0f
+        };
+
         internal static bool IsSameLevelAndNear(WoWPoint memberLocation, WoWPoint unitLocation,
             float maxDistance = 25f, float maxVerticalDifference = 6f) =>
             Math.Abs(memberLocation.Z - unitLocation.Z) <= maxVerticalDifference &&
             memberLocation.Distance(unitLocation) <= maxDistance;
 
-        private static bool IsNearMember(WoWUnit unit, SquadMemberSummary member, LocalPlayer me)
+        private static bool IsNearMember(WoWUnit unit, SquadMemberSummary member, LocalPlayer me, string spellName)
         {
             if (member.Guid != me.Guid && member.MapId != me.MapId)
                 return false;
-            return IsSameLevelAndNear(GetMemberLocation(member, me), unit.Location);
+            return IsSameLevelAndNear(GetMemberLocation(member, me), unit.Location, GetCcAssignmentRange(spellName));
         }
 
-        private static string ResolveSpell(WoWClass actorClass, List<string> knownSpells)
+        private static string ResolveSpell(WoWClass actorClass, IReadOnlyCollection<string>? knownSpells)
         {
             string? spell = actorClass switch
             {
@@ -365,7 +405,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 WoWClass.Priest => "Shackle Undead",
                 _ => null
             };
-            return spell != null && knownSpells.Any(known => string.Equals(known, spell, StringComparison.OrdinalIgnoreCase))
+            return spell != null && knownSpells?.Any(known => string.Equals(known, spell, StringComparison.OrdinalIgnoreCase)) == true
                 ? spell
                 : string.Empty;
         }
