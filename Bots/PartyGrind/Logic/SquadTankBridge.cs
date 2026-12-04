@@ -28,12 +28,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         // Once dungeon trash grace expires, allow the tank to approach an idle blocker far
         // enough to bring it into pull selection, while retaining a close-range safety buffer.
         internal const float DungeonAdvanceBypassClearance = 20f;
+        internal const float PrePullCcApproachClearance = 20f;
         internal const float TankChaseHeight = 8f;
 
         internal static float GetTankMoveClearance(string source) =>
             string.Equals(source, "advance", StringComparison.Ordinal)
                 ? DungeonAdvanceBypassClearance
-                : TankChaseClearance;
+                : string.Equals(source, "prepull-cc", StringComparison.Ordinal)
+                    ? PrePullCcApproachClearance
+                    : TankChaseClearance;
 
         internal static bool IsTankChasePathSafe(
             WoWPoint from,

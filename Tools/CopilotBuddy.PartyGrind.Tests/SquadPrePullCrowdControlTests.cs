@@ -43,6 +43,24 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void CcApproachSelectsOnlyTheCurrentPullPackAndStopsAtSpellStandoff()
+        {
+            Assert.True(SquadPrePullCrowdControl.IsCcTargetInPullPack(
+                new WoWPoint(9f, 0f, 0f), new WoWPoint(0f, 0f, 0f)));
+            Assert.False(SquadPrePullCrowdControl.IsCcTargetInPullPack(
+                new WoWPoint(11f, 0f, 0f), new WoWPoint(0f, 0f, 0f)));
+            Assert.True(SquadPrePullCrowdControl.IsCcTargetApproachable(
+                new WoWPoint(0f, 0f, 0f), new WoWPoint(60f, 0f, 0f)));
+            Assert.False(SquadPrePullCrowdControl.IsCcTargetApproachable(
+                new WoWPoint(0f, 0f, 0f), new WoWPoint(61f, 0f, 0f)));
+
+            WoWPoint step = SquadPrePullCrowdControl.GetCcApproachPoint(
+                new WoWPoint(0f, 0f, 0f), new WoWPoint(40f, 0f, 0f), "Polymorph");
+            Assert.Equal(28f, step.Distance(new WoWPoint(40f, 0f, 0f)), 2);
+            Assert.True(step.X > 0f && step.X < 40f);
+        }
+
+        [Fact]
         public void SpellRangeAllowsTargetsOutsideTheFormerTwentyFiveYardCutoff()
         {
             var caster = new WoWPoint(0f, 0f, 0f);
@@ -91,8 +109,21 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Theory]
-        [InlineData(1000L, 3499L, false)]
-        [InlineData(1000L, 3500L, true)]
+        [InlineData(false, false, false, false, false)]
+        [InlineData(true, false, false, false, true)]
+        [InlineData(true, false, false, true, false)]
+        [InlineData(true, true, false, true, true)]
+        [InlineData(true, true, true, true, false)]
+        public void ActiveCcIsNotReleasedByBarrierTimeout(
+            bool hasAssignments, bool anyControlled, bool allControlled, bool barrierExpired, bool expected)
+        {
+            Assert.Equal(expected, SquadPrePullCrowdControl.ShouldHoldForPrePullAssignments(
+                hasAssignments, anyControlled, allControlled, barrierExpired));
+        }
+
+        [Theory]
+        [InlineData(1000L, 10999L, false)]
+        [InlineData(1000L, 11000L, true)]
         [InlineData(1000L, 900L, false)]
         [InlineData(0L, 10000L, false)]
         public void PrePullMarkerBarrierHasBoundedFallback(long started, long now, bool expected)

@@ -1056,7 +1056,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                 if (focus != null && focus.Guid == newFocusGuid && focusIdle &&
                     IsEligiblePullCandidateDistance(me.Location.Distance(focus.Location)))
                 {
-                    BeginPullCommit(newFocusGuid, now);
+                    bool prepullCcHold = decision.BotMode == SquadBotMode.Dungeon &&
+                        SquadPrePullCrowdControl.ShouldHoldPull(newFocusGuid, now);
+                    if (!prepullCcHold)
+                        BeginPullCommit(newFocusGuid, now);
                 }
             }
             else if (newFocusGuid == 0)
@@ -4913,6 +4916,14 @@ namespace CopilotBuddy.Bots.PartyGrind
 
                             if (SquadPrePullCrowdControl.ShouldHoldPull(dungeonTarget.Guid, now))
                             {
+                                // Publish a stable pull focus while the CC casters reserve, mark,
+                                // and approach their separate targets; do not commit or attack yet.
+                                if (_currentFocusGuid != dungeonTarget.Guid)
+                                {
+                                    _currentFocusGuid = dungeonTarget.Guid;
+                                    _focusChangedUtcMs = now;
+                                    SquadPartySyncService.LogAction("Dungeon: preparing pre-pull CC for " + dungeonTarget.Name);
+                                }
                                 if (me.IsMoving)
                                     WoWMovement.MoveStop();
                                 return RunStatus.Success;

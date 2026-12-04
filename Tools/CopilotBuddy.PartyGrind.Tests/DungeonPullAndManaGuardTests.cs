@@ -123,9 +123,13 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(SquadTankBridge.TankChaseClearance, SquadTankBridge.GetTankMoveClearance("combat"));
             Assert.Equal(SquadTankBridge.DungeonAdvanceBypassClearance,
                 SquadTankBridge.GetTankMoveClearance("advance"));
+            Assert.Equal(SquadTankBridge.PrePullCcApproachClearance,
+                SquadTankBridge.GetTankMoveClearance("prepull-cc"));
             Assert.False(SquadTankBridge.IsTankChasePathSafe(from, new[] { destination }, new[] { blocker }));
             Assert.True(SquadTankBridge.IsTankChasePathSafe(from, new[] { destination }, new[] { blocker },
                 SquadTankBridge.GetTankMoveClearance("advance")));
+            Assert.True(SquadTankBridge.IsTankChasePathSafe(from, new[] { destination }, new[] { blocker },
+                SquadTankBridge.GetTankMoveClearance("prepull-cc")));
             Assert.False(SquadTankBridge.IsTankChasePathSafe(new WoWPoint(0f, 0f, 0f),
                 new[] { new WoWPoint(10f, 0f, 0f) }, new[] { new WoWPoint(29f, 0f, 0f) },
                 SquadTankBridge.DungeonAdvanceBypassClearance));
