@@ -4,7 +4,9 @@ using System.Linq;
 using Styx;
 using Styx.Combat.CombatRoutine;
 using Styx.Helpers;
+using Styx.Logic;
 using Styx.Logic.Combat;
+using Styx.Logic.Pathing;
 using Styx.Logic.POI;
 using Styx.PartyGrind;
 using Styx.PartyGrind.IPC;
@@ -256,7 +258,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 usedMarkers.Add(marker);
 
                 WoWUnit? candidate = ObjectManager.CachedUnits
-                    .Where(unit => IsAvailableCcTarget(unit, focusGuid, assignedTargets, me.MapId, marker))
+                    .Where(unit => IsAvailableCcTarget(unit, focusGuid, assignedTargets, marker))
                     .Where(unit => IsCompatibleTarget(actor.Member.Class, actor.Spell, unit.CreatureType))
                     .Where(unit => IsNearMember(unit, actor.Member, me))
                     .Select(unit => new { Unit = unit, ExistingMarker = ReadMarker(unit, fresh: false) })
@@ -283,12 +285,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         }
 
         private static bool IsAvailableCcTarget(WoWUnit? unit, ulong focusGuid, HashSet<ulong> assignedTargets,
-            uint mapId, int assignmentMarker)
+            int assignmentMarker)
         {
             if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == focusGuid ||
                 assignedTargets.Contains(unit.Guid) || !unit.Attackable || unit.IsFriendly || unit.IsPlayer ||
                 unit.IsPet || unit.IsNonCombatPet || unit.IsCritter || unit.ControllingPlayer != null ||
-                unit.IsBoss || unit.MapId != mapId)
+                unit.IsBoss)
                 return false;
 
             if (ReadMarker(unit, fresh: false) == assignmentMarker)

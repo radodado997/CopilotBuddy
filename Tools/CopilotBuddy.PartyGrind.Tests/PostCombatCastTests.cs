@@ -1,6 +1,7 @@
 using CopilotBuddy.Bots.PartyGrind;
 using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx;
+using Styx.Combat.CombatRoutine;
 using Xunit;
 
 namespace CopilotBuddy.PartyGrind.Tests

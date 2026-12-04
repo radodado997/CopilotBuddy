@@ -1,7 +1,9 @@
 using System;
 using System.Linq;
+using Styx;
 using Styx.Helpers;
 using Styx.Logic.Combat;
+using Styx.Logic.Pathing;
 using Styx.PartyGrind;
 using Styx.Patchables;
 using Styx.WoWInternals;
@@ -9,7 +11,7 @@ using Styx.WoWInternals.WoWObjects;
 
 namespace CopilotBuddy.Bots.PartyGrind.Logic
 {
-    internal static class SquadCcSafety
+    public static class SquadCcSafety
     {
         internal static bool IsProtectedAoeHit(bool partyGrindActive, bool currentPullActive,
             bool offensiveAoe, float aoeRadius, float distanceToCc, float ccBoundingRadius,
@@ -43,7 +45,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             foreach (var unit in ObjectManager.CachedUnits)
             {
-                if (!IsHostileCcTarget(unit) || unit.MapId != target.MapId)
+                if (!IsHostileCcTarget(unit))
                     continue;
 
                 float distanceToCenter = unit.Location.Distance(target.Location);
@@ -72,14 +74,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
 
             bool groundCastOverlapsCurrentPull = ObjectManager.CachedUnits.Any(unit =>
-                IsActivePullUnit(unit) && unit.MapId == me.MapId &&
+                IsActivePullUnit(unit) &&
                 unit.Location.Distance(location) <= radius + Math.Max(0f, unit.BoundingRadius));
             if (!groundCastOverlapsCurrentPull)
                 return false;
 
             foreach (var unit in ObjectManager.CachedUnits)
             {
-                if (!IsHostileCcTarget(unit) || unit.MapId != me.MapId)
+                if (!IsHostileCcTarget(unit))
                     continue;
 
                 float distance = unit.Location.Distance(location);

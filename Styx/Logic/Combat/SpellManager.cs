@@ -517,7 +517,7 @@ namespace Styx.Logic.Combat
 			}
 		}
 
-		internal static bool CastGroundTargetedSpell(string spellName)
+		public static bool CastGroundTargetedSpell(string spellName)
 		{
 			_groundTargetedCastInProgress = true;
 			try
