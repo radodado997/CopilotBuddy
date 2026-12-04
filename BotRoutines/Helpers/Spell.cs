@@ -1122,7 +1122,7 @@ namespace Singular.Helpers
                     var me = StyxWoW.Me;
                     if (me == null || !StyxWoW.IsInWorld || requirements == null || onLocation == null || !requirements(ret) ||
                         !_groundCastSafety.CanAttempt(spell, Environment.TickCount64) ||
-                        !SpellManager.CanCast(spell) || !GroundCastSafety.CanDispatchWithTargetingState(GroundTargetingState()))
+                        !SpellManager.CanCast(spell))
                         return false;
                     if (!SpellManager.Spells.TryGetValue(spell, out var sp))
                         return false;
