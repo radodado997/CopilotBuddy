@@ -74,6 +74,17 @@ namespace Singular.ClassSpecific.Druid
                 u.Distance <= StarfallRange + 5);
         }
 
+        private static WoWPlayer GetPartyCurseTarget()
+        {
+            return Unit.NearbyFriendlyPlayers
+                .Where(p => p.IsInMyPartyOrRaid && p.IsAlive && !p.Dead && !p.IsGhost &&
+                            p.DistanceSqr <= 40 * 40 && p.InLineOfSpellSight &&
+                            (Dispelling.GetDispellableTypesOnUnit(p) & DispelCapabilities.Curse) != 0)
+                .OrderByDescending(p => Group.Tanks.Contains(p) || Group.Healers.Contains(p))
+                .ThenBy(p => p.HealthPercent)
+                .FirstOrDefault();
+        }
+
         private static WoWPlayer GetHealerInnervateTarget()
         {
             return Group.Healers.FirstOrDefault(h =>
@@ -239,6 +250,9 @@ namespace Singular.ClassSpecific.Druid
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),
                     new PrioritySelector(
+
+                new Throttle(2, Spell.Cast("Remove Curse", ret => GetPartyCurseTarget(),
+                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive && SpellManager.HasSpell("Remove Curse"))),
 
                 //Inervate
                 Spell.Buff("Innervate",

@@ -296,7 +296,8 @@ namespace Singular.ClassSpecific.Mage
                     .OrderByDescending(p => Group.Tanks.Contains(p) || Group.Healers.Contains(p))
                     .ThenBy(p => p.HealthPercent)
                     .FirstOrDefault(),
-                new Throttle(2, Spell.Cast("Remove Curse", ret => (WoWUnit)ret, ret => StyxWoW.Me.ManaPercent > 25)));
+                new Throttle(2, Spell.Cast("Remove Curse", ret => (WoWUnit)ret,
+                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive || StyxWoW.Me.ManaPercent > 25)));
         }
     }
 }

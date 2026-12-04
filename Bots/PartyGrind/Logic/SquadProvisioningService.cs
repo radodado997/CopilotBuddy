@@ -109,6 +109,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public bool IsTradeBusy => !string.IsNullOrEmpty(_activeTradeTarget) || TradeFrame.Instance.IsVisible;
 
+        internal static bool IsTradeTargetReady(SquadMemberSummary? target) => target?.IsMounted != true;
+
         internal static IEnumerable<DungeonItemRecipe> GetActiveDungeonRecipes(uint activeDungeonId)
         {
             foreach (var recipe in DungeonConsolidationRecipes)
@@ -757,7 +759,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 long elapsed = now - _tradeStartedUtcMs;
                 if (elapsed > Math.Max(4, settings.TradeOfferTimeoutSeconds) * 1000L)
                 {
-                    Logging.WriteDebug("[PartyGrind Provision] Trade request with {0} timed out; applying cooldown.", _activeTradeTarget);
+                    DiagnosticLog.TryWrite(() => Logging.WriteDebug("[PartyGrind Provision] Trade request timeout: target={0} elapsedMs={1} timeoutMs={2} cooldownSeconds={3} dungeonItems={4} frameVisible={5} retriesSinceMs={6}",
+                        _activeTradeTarget, elapsed, Math.Max(4, settings.TradeOfferTimeoutSeconds) * 1000L,
+                        settings.ProvisionCooldownSeconds, _activeTradeIsDungeonItemTransfer, TradeFrame.Instance.IsVisible,
+                        now - _lastTradeOfferRetryUtcMs));
                     if (TradeFrame.Instance.IsVisible)
                         TradeFrame.Instance.CancelTrade();
                     OnTradeCancelledOrTimeout(_activeTradeTarget, settings.ProvisionCooldownSeconds);
@@ -781,7 +786,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             return true;
                         }
 
-                        if (retrySummary?.IsResting != true && retrySummary?.IsMounted != true)
+                        if (IsTradeTargetReady(retrySummary))
                         {
                             if (me.IsMoving)
                                 WoWMovement.MoveStop();
@@ -1177,7 +1182,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 SquadPartySyncService.LogAction("Provision: stopping to trade " + targetSummary.CharacterName);
                 return true;
             }
-            if (targetSummary.IsResting || targetSummary.IsMounted)
+            if (!IsTradeTargetReady(targetSummary))
             {
                 if (me.IsMoving)
                     WoWMovement.MoveStop();

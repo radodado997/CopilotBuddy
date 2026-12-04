@@ -123,7 +123,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             // Mark Tank (Square=6) and Healer (Star=1) via player/partyN unit IDs
             var healer = leader.Members?.FirstOrDefault(m => m.Role == SquadRole.Healer);
-            EnsurePartyUnitMarker(leader.LeaderName, 6);
+            if (!SquadPrePullCrowdControl.IsRaidMarkerInUse(6))
+                EnsurePartyUnitMarker(leader.LeaderName, 6);
             if (healer != null)
                 EnsurePartyUnitMarker(healer.CharacterName, 1);
 

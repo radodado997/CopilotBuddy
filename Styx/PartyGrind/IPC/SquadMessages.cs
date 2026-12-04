@@ -141,6 +141,8 @@ namespace Styx.PartyGrind.IPC
     {
         public bool HasTelemetry { get; set; } = true;
         public List<string> KnownBlessings { get; set; } = new();
+        public List<string> KnownCrowdControlSpells { get; set; } = new();
+        public ulong PrePullCcTargetGuid { get; set; }
         public string CharacterName { get; set; } = string.Empty;
         public ulong Guid { get; set; }
         public SquadRole Role { get; set; }
@@ -300,6 +302,8 @@ namespace Styx.PartyGrind.IPC
     public class SquadMemberState
     {
         public List<string> KnownBlessings { get; set; } = new();
+        public List<string> KnownCrowdControlSpells { get; set; } = new();
+        public ulong PrePullCcTargetGuid { get; set; }
         public bool CanResurrect { get; set; }
         public string TownBlockedReason { get; set; } = string.Empty;
         // Identity & Progress

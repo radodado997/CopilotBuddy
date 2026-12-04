@@ -144,11 +144,31 @@ namespace CopilotBuddy.PartyGrind.Tests
             var state = new SquadLeaderState();
             state.MemberAssignments["Follower"] = 3;
             state.MemberRoles["Follower"] = SquadRole.Healer;
+            state.Members.Add(new SquadMemberSummary
+            {
+                CharacterName = "Mage",
+                Guid = 42UL,
+                KnownCrowdControlSpells = new List<string> { "Polymorph" },
+                PrePullCcTargetGuid = 123456UL
+            });
             var envelope = SquadJson.DeserializeEnvelope(SquadJson.SerializeEnvelope(
                 SquadMessageTypes.LeaderState, "Test", 1, state))!;
             var restored = SquadJson.DeserializePayload<SquadLeaderState>(envelope)!;
             Assert.Equal(3, restored.MemberAssignments["FOLLOWER"]);
             Assert.Equal(SquadRole.Healer, restored.MemberRoles["follower"]);
+            Assert.Equal(new[] { "Polymorph" }, restored.Members.Single().KnownCrowdControlSpells);
+            Assert.Equal(123456UL, restored.Members.Single().PrePullCcTargetGuid);
+
+            var member = new SquadMemberState
+            {
+                KnownCrowdControlSpells = new List<string> { "Polymorph", "Banish" },
+                PrePullCcTargetGuid = 123456UL
+            };
+            var memberEnvelope = SquadJson.DeserializeEnvelope(SquadJson.SerializeEnvelope(
+                SquadMessageTypes.MemberState, "Test", 2, member))!;
+            var restoredMember = SquadJson.DeserializePayload<SquadMemberState>(memberEnvelope)!;
+            Assert.Equal(new[] { "Polymorph", "Banish" }, restoredMember.KnownCrowdControlSpells);
+            Assert.Equal(123456UL, restoredMember.PrePullCcTargetGuid);
         }
 
         [Theory]

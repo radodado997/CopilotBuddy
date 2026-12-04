@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CopilotBuddy.Bots.PartyGrind;
 using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx.Combat.CombatRoutine;
 using Styx.Logic.Pathing;
@@ -13,6 +14,104 @@ namespace CopilotBuddy.PartyGrind.Tests
     public sealed class DungeonPullAndManaGuardTests
     {
         private static readonly WoWPoint Origin = new WoWPoint(100f, 200f, 30f);
+
+        [Theory]
+        [InlineData(true, 79f, 80, false, true)]
+        [InlineData(true, 80f, 80, false, false)]
+        [InlineData(true, 79f, 80, true, false)]
+        [InlineData(false, 0f, 80, false, false)]
+        public void RestDrinkingRequiresManaBelowTargetAndNoActiveDrink(
+            bool usesMana, float mana, int target, bool aura, bool expected)
+        {
+            Assert.Equal(expected, PartyGrindBot.ShouldDrinkDuringRest(usesMana, mana, target, aura));
+        }
+
+        [Fact]
+        public void DungeonPull_ApproachesToRangedStandoffAndDoesNotMeleeForLineOfSight()
+        {
+            var from = new WoWPoint(0f, 0f, 0f);
+            var target = new WoWPoint(50f, 0f, 0f);
+            var ranged = SquadTankBridge.GetPullApproachPoint(from, target, 28f, false);
+            Assert.Equal(26f, ranged.Distance(target), 2);
+            var losStep = SquadTankBridge.GetPullApproachPoint(new WoWPoint(22f, 0f, 0f), target, 28f, true);
+            Assert.Equal(25f, losStep.Distance(target), 2);
+            var alreadyClose = new WoWPoint(30f, 0f, 0f);
+            Assert.Equal(alreadyClose, SquadTankBridge.GetPullApproachPoint(alreadyClose, target, 28f, true));
+        }
+
+        [Fact]
+        public void DungeonPaladin_WaitsForRangedOpenerInsteadOfFallingBackToMelee()
+        {
+            Assert.True(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, false, SquadTankBridge.DungeonPullAction.Approach));
+            Assert.True(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, false, SquadTankBridge.DungeonPullAction.CastOpener));
+            Assert.False(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, true, SquadTankBridge.DungeonPullAction.Approach));
+            Assert.False(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, false, SquadTankBridge.DungeonPullAction.AbandonAndBlacklist));
+            Assert.False(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Warrior, false, SquadTankBridge.DungeonPullAction.Approach));
+        }
+
+        [Fact]
+        public void TankShieldGuard_RejectsDirectAndSecondBounceIntoIdlePack()
+        {
+            var target = new WoWPoint(100f, 100f, 0f);
+            var engaged = new[] { new WoWPoint(109f, 100f, 0f) };
+            Assert.False(SquadTankBridge.IsShieldBounceSafe(target, engaged, new[] { new WoWPoint(105f, 100f, 0f) }));
+            Assert.False(SquadTankBridge.IsShieldBounceSafe(target, engaged, new[] { new WoWPoint(118f, 100f, 0f) }));
+            Assert.True(SquadTankBridge.IsShieldBounceSafe(target, engaged, new[] { new WoWPoint(130f, 100f, 0f) }));
+            Assert.True(SquadTankBridge.IsShieldBounceSafe(target, engaged, Array.Empty<WoWPoint>()));
+        }
+
+        [Fact]
+        public void PullApproach_AllowsOnlyTheSmallSelectedPackButNotOtherIdleHostiles()
+        {
+            var start = new WoWPoint(55.8f, 11.32f, -13.21f);
+            var approach = new WoWPoint(59.84f, 18.28f, -13.22f);
+            var target = new WoWPoint(68f, 43f, -13.22f);
+            var packMate = new WoWPoint(66.48f, 41.37f, -13.22f);
+            var outsider = new WoWPoint(60f, 30f, -13.22f);
+            var units = new[] { (Guid: 2UL, Location: packMate), (Guid: 3UL, Location: outsider) };
+
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(start, new[] { approach }, new[] { packMate }));
+            var expected = SquadTankBridge.ExpectedPullPackMembers(1UL, target, units, 2);
+            Assert.Contains(2UL, expected);
+            Assert.DoesNotContain(3UL, expected);
+            Assert.True(SquadTankBridge.IsTankChasePathSafe(start, new[] { approach }, Array.Empty<WoWPoint>()));
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(start, new[] { approach }, new[] { outsider }));
+            Assert.Empty(SquadTankBridge.ExpectedPullPackMembers(1UL, target, units, 4));
+            Assert.Empty(SquadTankBridge.ExpectedPullPackMembers(0UL, target, units, 2));
+        }
+
+        [Theory]
+        [InlineData(false, 1300L, 1000L, 0f, true)]
+        [InlineData(false, 1299L, 1000L, 0f, false)]
+        [InlineData(true, 1300L, 1000L, 0f, false)]
+        [InlineData(false, 1300L, 1000L, 0.16f, false)]
+        [InlineData(false, 900L, 1000L, 0f, false)]
+        [InlineData(false, 1300L, 0L, 0f, false)]
+        public void CastTimePullWaitsForStationarySettling(bool moving, long now, long since, float displacement, bool expected)
+        {
+            Assert.Equal(expected, SquadTankBridge.IsPullCastSettled(moving, now, since, displacement));
+        }
+
+        [Fact]
+        public void TankChaseGuard_ChecksEveryPathSegmentAndAllowsRetreat()
+        {
+            var from = new WoWPoint(100f, 100f, 0f);
+            var hostile = new WoWPoint(140f, 100f, 0f);
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(from,
+                new[] { new WoWPoint(130f, 100f, 0f) }, new[] { hostile }));
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(from,
+                new[] { new WoWPoint(130f, 100f, 0f), new WoWPoint(100f, 130f, 0f) }, new[] { hostile }));
+            Assert.True(SquadTankBridge.IsTankChasePathSafe(from,
+                new[] { new WoWPoint(100f, 130f, 0f) }, new[] { hostile }));
+            Assert.True(SquadTankBridge.IsTankChasePathSafe(new WoWPoint(125f, 100f, 0f),
+                new[] { new WoWPoint(110f, 100f, 0f) }, new[] { hostile }));
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(new WoWPoint(125f, 100f, 0f),
+                new[] { new WoWPoint(130f, 100f, 0f) }, new[] { hostile }));
+            Assert.True(SquadTankBridge.IsTankChasePathSafe(from,
+                new[] { new WoWPoint(140f, 100f, 0f) }, new[] { new WoWPoint(140f, 100f, 30f) }));
+            Assert.True(SquadTankBridge.IsTankChasePathSafe(from,
+                new[] { new WoWPoint(140f, 100f, 0f) }, Array.Empty<WoWPoint>()));
+        }
 
         [Fact]
         public void DungeonAdvanceStep_ClampsDistantBossApproachToASingleBreadcrumb()
@@ -183,18 +282,14 @@ namespace CopilotBuddy.PartyGrind.Tests
         public void DungeonPullOpener_PrefersSingleTargetSpellWhenTheTargetHasPackNeighbours()
         {
             string[] packed = SquadTankBridge.GetPullSpellPriority(WoWClass.Paladin, isolatedTarget: false);
-            Assert.Equal("Hand of Reckoning", packed[0]);
-            Assert.Equal("Avenger's Shield", packed[1]);
-            Assert.Equal("Exorcism", packed[2]);
+            Assert.Equal(new[] { "Exorcism", "Hand of Reckoning" }, packed);
 
             string[] packedUndead = SquadTankBridge.GetPullSpellPriority(
                 WoWClass.Paladin, isolatedTarget: false, targetIsUndeadOrDemon: true);
-            Assert.Equal("Hand of Reckoning", packedUndead[0]);
-            Assert.Equal("Exorcism", packedUndead[1]);
-            Assert.Equal("Avenger's Shield", packedUndead[2]);
+            Assert.Equal(packed, packedUndead);
 
             string[] isolated = SquadTankBridge.GetPullSpellPriority(WoWClass.Paladin, isolatedTarget: true);
-            Assert.Equal("Avenger's Shield", isolated[0]);
+            Assert.Equal(new[] { "Avenger's Shield", "Exorcism", "Hand of Reckoning" }, isolated);
 
             Assert.Equal(new[] { "Heroic Throw", "Taunt", "Shoot", "Throw" },
                 SquadTankBridge.GetPullSpellPriority(WoWClass.Warrior, isolatedTarget: false));

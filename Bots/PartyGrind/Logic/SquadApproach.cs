@@ -22,6 +22,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public bool TryMove(WoWUnit target, string reason, out bool retryDeferred)
         {
+            return TryMove(target, reason, out retryDeferred, null);
+        }
+
+        public bool TryMove(WoWUnit target, string reason, out bool retryDeferred, WoWPoint? requestedDestination)
+        {
             retryDeferred = false;
             long now = Environment.TickCount64;
             foreach (var stale in _progress.Where(p => p.Key != target.Guid && now >= p.Value.Retry && now - p.Value.Attempt > 15000).Select(p => p.Key).ToList())
@@ -38,8 +43,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             // A target inside navigation tolerance can still be unreachable for spell
             // casting (e.g. behind geometry). Aim at a nearby navigable casting point
             // instead of the target itself, falling back to the original location.
-            WoWPoint destination = target.Location;
-            if (distance <= Navigator.PathPrecision)
+            WoWPoint destination = requestedDestination ?? target.Location;
+            if (!requestedDestination.HasValue && distance <= Navigator.PathPrecision)
             {
                 var meLocation = StyxWoW.Me.Location;
                 float dx = meLocation.X - target.Location.X;

@@ -82,12 +82,31 @@ namespace CopilotBuddy.PartyGrind.Tests
         [InlineData(true, false, false, true)]
         [InlineData(false, true, false, true)]
         [InlineData(false, false, true, true)]
+        [InlineData(true, true, false, true)]
+        [InlineData(true, false, true, true)]
+        [InlineData(false, true, true, true)]
         [InlineData(true, true, true, true)]
         public void Rest_IsDeferredWhenNearbyThreatOrCombatNeedsTheHealer(
             bool hostileAggroNearby, bool hostileInMeleeRange, bool partyMemberInCombat, bool expected)
         {
             Assert.Equal(expected, PartyGrindBot.ShouldDeferRest(
                 hostileAggroNearby, hostileInMeleeRange, partyMemberInCombat));
+        }
+
+        [Theory]
+        [InlineData(true, 574u, 24137u, true, false, false, true)]
+        [InlineData(false, 574u, 24137u, true, false, false, false)]
+        [InlineData(true, 575u, 24137u, true, false, false, false)]
+        [InlineData(true, 574u, 24138u, true, false, false, false)]
+        [InlineData(true, 574u, 24137u, false, false, false, false)]
+        [InlineData(true, 574u, 24137u, true, true, false, false)]
+        [InlineData(true, 574u, 24137u, true, false, true, false)]
+        [InlineData(true, 574u, 24137u, true, true, true, false)]
+        public void Rest_OnlyIgnoresTheKnownIdleHordeQuestNpc(
+            bool dungeonMode, uint mapId, uint entry, bool isHorde, bool inCombat, bool targetingSquad, bool expected)
+        {
+            Assert.Equal(expected, PartyGrindBot.IsNonThreateningDungeonRestNpc(
+                dungeonMode, mapId, entry, isHorde, inCombat, targetingSquad));
         }
 
         [Fact]

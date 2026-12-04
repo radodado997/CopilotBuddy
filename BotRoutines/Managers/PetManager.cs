@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -29,6 +29,7 @@ namespace Singular.Managers
         private static readonly WaitTimer CallPetTimer = WaitTimer.OneSecond;
 
         private static ulong _petGuid;
+        private static bool _petDungeonGuardActive;
         internal static readonly List<WoWPetSpell> PetSpells = new List<WoWPetSpell>();
 
         static PetManager()
@@ -72,6 +73,7 @@ namespace Singular.Managers
         {
             if (!StyxWoW.Me.GotAlivePet)
             {
+                _petGuid = 0;
                 PetSpells.Clear();
                 return;
             }
@@ -87,9 +89,11 @@ namespace Singular.Managers
                 PetTimer.Reset();
             }
 
-            if (StyxWoW.Me.Pet != null && _petGuid != StyxWoW.Me.Pet.Guid)
+            bool dungeonGuardActive = CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active;
+            if (StyxWoW.Me.Pet != null && (_petGuid != StyxWoW.Me.Pet.Guid || _petDungeonGuardActive != dungeonGuardActive))
             {
                 _petGuid = StyxWoW.Me.Pet.Guid;
+                _petDungeonGuardActive = dungeonGuardActive;
                 PetSpells.Clear();
                 // Cache the list. yea yea, we should just copy it, but I'd rather have shallow copies of each object, rather than a copy of the list.
                 PetSpells.AddRange(StyxWoW.Me.PetSpells);
@@ -99,17 +103,34 @@ namespace Singular.Managers
 
         public static bool CanCastPetAction(string action)
         {
-            WoWPetSpell petAction = PetSpells.FirstOrDefault(p => p.ToString() == action);
-            if (petAction == null || petAction.Spell == null)
-            {
+            if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
                 return false;
-            }
-
-            return !petAction.Spell.Cooldown;
+            WoWPetSpell petAction = PetSpells.FirstOrDefault(p => p.ToString() == action);
+            if (petAction == null)
+                return false;
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active &&
+                (petAction.SpellType == WoWPetSpell.PetSpellType.Action || petAction.SpellType == WoWPetSpell.PetSpellType.Stance))
+                return true;
+            return petAction.Spell != null && !petAction.Spell.Cooldown;
         }
 
         public static void CastPetAction(string action)
         {
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active)
+            {
+                if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
+                    return;
+                var target = StyxWoW.Me.CurrentTarget;
+                if (string.Equals(action, "Attack", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (target != null && CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(target))
+                        WoWPetControl.Attack(target);
+                    return;
+                }
+                if (target != null && target.Attackable && !target.IsFriendly &&
+                    !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(target))
+                    return;
+            }
             var spell = PetSpells.FirstOrDefault(p => p.ToString() == action);
             if (spell == null)
                 return;
@@ -120,6 +141,32 @@ namespace Singular.Managers
 
         public static void CastPetAction(string action, WoWUnit on)
         {
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active)
+            {
+                if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
+                    return;
+                if (string.Equals(action, "Attack", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (on != null && on.IsValid && CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(on))
+                        WoWPetControl.Attack(on);
+                    return;
+                }
+                if (on == null || !on.IsValid || (on.Attackable && !on.IsFriendly &&
+                    !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(on)))
+                    return;
+                var guardedSpell = PetSpells.FirstOrDefault(p => p.ToString() == action);
+                if (guardedSpell == null)
+                    return;
+                using (StyxWoW.Memory.AcquireFrame(true))
+                {
+                    if (StyxWoW.Me.CurrentTargetGuid != on.Guid ||
+                        Lua.GetReturnVal<ulong>("return UnitGUID('target') or '0x0'", 0) != on.Guid)
+                        return;
+                    Logger.Write(string.Format("[Pet] Casting {0} on {1}", action, on.SafeName()));
+                    Lua.DoString($"if string.upper(UnitGUID('target') or '') == '0X{on.Guid:X16}' then CastPetAction({guardedSpell.ActionBarIndex + 1}, 'target') end");
+                }
+                return;
+            }
             var spell = PetSpells.FirstOrDefault(p => p.ToString() == action);
             if (spell == null)
                 return;
