@@ -920,6 +920,8 @@ namespace Singular.Helpers
         {
             private readonly string _spell;
             public bool RequestDispatched;
+            public int ExpectedSpellId;
+            public GroundCursorLuaSnapshot LastCursorSnapshot;
 
             public GroundCastSequence(string spell, params Composite[] children) : base(children)
             {
@@ -935,11 +937,14 @@ namespace Singular.Helpers
                 _groundCastSafety.RecordFailure(_spell, Environment.TickCount64);
                 if (!StyxWoW.IsInWorld)
                     return;
-                var pending = StyxWoW.Me?.CurrentPendingCursorSpell;
-                if (pending != null && GroundCastSafety.IsOwnCursor(_spell, pending.Name))
+
+                // Only cancel after this behavior dispatched the spell and the active
+                // Lua cursor resolves to that exact spell ID; do not trust raw offsets here.
+                LastCursorSnapshot = GroundCursorLuaProbe.Read();
+                if (LastCursorSnapshot.MatchesSpell(ExpectedSpellId))
                 {
                     Lua.DoString("SpellStopTargeting()");
-                    Logger.WriteDebug("[GroundCast] spell={0} outcome=cancel-owned-cursor", _spell);
+                    Logger.WriteDebug("[GroundCast] spell={0} outcome=cancel-owned-cursor expectedSpellId={1}", _spell, ExpectedSpellId);
                 }
             }
         }
@@ -972,20 +977,25 @@ namespace Singular.Helpers
         public static Composite CastOnGround(string spell, LocationRetriever onLocation, SimpleBooleanDelegate requirements)
         {
             WoWPoint cachedLoc = WoWPoint.Zero;
+            int cachedSpellId = 0;
+            long nextCursorProbeAt = 0;
+            long nextClearProbeAt = 0;
             GroundCastSequence sequence = null;
             sequence = new GroundCastSequence(spell,
                 new Action(ret =>
                 {
                     if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
                         return RunStatus.Failure;
-                    // Recheck immediately before dispatch: SpellIsTargeting has no spell
-                    // identity, so an existing or unreadable cursor must be left alone.
+                    // Recheck immediately before dispatch; an active or unreadable cursor
+                    // is never overwritten because SpellIsTargeting has no owner identity.
                     var targetingBefore = GroundTargetingState();
                     Logger.WriteDebug("[GroundCast] spell={0} targeting-before={1}", spell, targetingBefore);
                     if (!GroundCastSafety.CanDispatchWithTargetingState(targetingBefore))
                     {
+                        var cursorBefore = GroundCursorLuaProbe.Read();
                         _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
-                        Logger.WriteDebug("[GroundCast] spell={0} outcome=dispatch-blocked targeting={1}", spell, targetingBefore);
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome=dispatch-blocked targeting={1} cursor={2}",
+                            spell, targetingBefore, cursorBefore.ToDiagnosticString());
                         return RunStatus.Failure;
                     }
                     Logger.Write("Casting {0} at location {1}", spell, cachedLoc);
@@ -995,57 +1005,114 @@ namespace Singular.Helpers
                         Logger.WriteDebug("[GroundCast] spell={0} outcome=dispatch-failed", spell);
                         return RunStatus.Failure;
                     }
+                    sequence.ExpectedSpellId = cachedSpellId;
                     sequence.RequestDispatched = true;
-                    Logger.WriteDebug("[GroundCast] spell={0} targeting-after-dispatch={1}", spell, GroundTargetingState());
+                    nextCursorProbeAt = 0;
+                    sequence.LastCursorSnapshot = GroundCursorLuaProbe.Read();
+                    nextCursorProbeAt = sequence.LastCursorSnapshot.Available ? 0 : long.MaxValue;
+                    string targetingAfter = sequence.LastCursorSnapshot.Available
+                        ? (sequence.LastCursorSnapshot.IsTargeting ? "on" : "off")
+                        : GroundTargetingState();
+                    Logger.WriteDebug("[GroundCast] spell={0} targeting-after-dispatch={1} cursor={2}",
+                        spell, targetingAfter, sequence.LastCursorSnapshot.ToDiagnosticString());
                     return RunStatus.Success;
                 }),
-                new WaitContinue(1,
-                    ret => !StyxWoW.IsInWorld || StyxWoW.Me?.CurrentPendingCursorSpell != null,
+                new WaitContinue(TimeSpan.FromSeconds(1),
+                    ret =>
+                    {
+                        if (!StyxWoW.IsInWorld)
+                            return true;
+                        long now = Environment.TickCount64;
+                        if (now < nextCursorProbeAt)
+                            return false;
+                        nextCursorProbeAt = now + 100;
+                        sequence.LastCursorSnapshot = GroundCursorLuaProbe.Read();
+                        if (!sequence.LastCursorSnapshot.Available)
+                        {
+                            nextCursorProbeAt = long.MaxValue;
+                            return false;
+                        }
+                        return sequence.LastCursorSnapshot.IsTargeting;
+                    },
                     new ActionAlwaysSucceed()),
                 new Action(ret =>
                 {
                     var me = StyxWoW.Me;
                     if (!StyxWoW.IsInWorld || me == null)
                         return RunStatus.Failure;
-                    var pending = me.CurrentPendingCursorSpell;
-                    if (pending == null || !GroundCastSafety.IsOwnCursor(spell, pending.Name))
+
+                    var cursor = GroundCursorLuaProbe.Read();
+                    sequence.LastCursorSnapshot = cursor;
+                    // The previous absolute memory addresses are unverified for this client.
+                    // GetCursorInfo + GetSpellBookItemInfo resolves the cursor's actual spell ID;
+                    // require an exact match before any world click.
+                    if (!cursor.MatchesSpell(sequence.ExpectedSpellId))
                     {
                         _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
-                        Logger.WriteDebug("[GroundCast] spell={0} outcome={1} pending={2} targeting={3}", spell,
-                            pending == null ? "cursor-timeout" : "foreign-cursor", pending?.Name ?? "none", GroundTargetingState());
+                        string outcome = !cursor.Available ? "cursor-identity-unavailable" :
+                            !cursor.IsTargeting ? "cursor-timeout" :
+                            cursor.SpellId > 0 ? "foreign-cursor" : "cursor-identity-unavailable";
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome={1} expectedSpellId={2} cursor={3}",
+                            spell, outcome, sequence.ExpectedSpellId, cursor.ToDiagnosticString());
                         return RunStatus.Failure;
                     }
                     if (requirements == null || !requirements(ret) ||
                         (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc)))
                     {
                         _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
-                        Logger.WriteDebug("[GroundCast] spell={0} outcome=conditions-changed", spell);
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome=conditions-changed cursor={1}",
+                            spell, cursor.ToDiagnosticString());
                         return RunStatus.Failure;
                     }
+
                     bool clickResult = LegacySpellManager.ClickRemoteLocation(cachedLoc);
-                    Logger.WriteDebug("[GroundCast] spell={0} outcome=click-dispatched result={1} location={2}", spell, clickResult, cachedLoc);
+                    Logger.WriteDebug("[GroundCast] spell={0} outcome=click-dispatched owner=lua-spellbook result={1} location={2}",
+                        spell, clickResult, cachedLoc);
+                    if (!clickResult)
+                    {
+                        _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
+                        return RunStatus.Failure;
+                    }
+                    nextClearProbeAt = 0;
                     return RunStatus.Success;
                 }),
-                new WaitContinue(1,
-                    ret => !StyxWoW.IsInWorld || !GroundCastSafety.IsOwnCursor(spell, StyxWoW.Me?.CurrentPendingCursorSpell?.Name),
+                new WaitContinue(TimeSpan.FromSeconds(1),
+                    ret =>
+                    {
+                        if (!StyxWoW.IsInWorld)
+                            return true;
+                        long now = Environment.TickCount64;
+                        if (now < nextClearProbeAt)
+                            return false;
+                        nextClearProbeAt = now + 100;
+                        sequence.LastCursorSnapshot = GroundCursorLuaProbe.Read();
+                        if (!sequence.LastCursorSnapshot.Available)
+                        {
+                            nextClearProbeAt = long.MaxValue;
+                            return false;
+                        }
+                        return !sequence.LastCursorSnapshot.IsTargeting;
+                    },
                     new ActionAlwaysSucceed()),
                 new Action(ret =>
                 {
                     var me = StyxWoW.Me;
                     if (me == null || !StyxWoW.IsInWorld)
                         return RunStatus.Failure;
-                    var pending = me.CurrentPendingCursorSpell;
-                    if (pending != null)
+
+                    var cursor = GroundCursorLuaProbe.Read();
+                    sequence.LastCursorSnapshot = cursor;
+                    if (!cursor.Available || cursor.IsTargeting)
                     {
                         _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
-                        Logger.WriteDebug("[GroundCast] spell={0} outcome={1} pending={2}", spell,
-                            GroundCastSafety.IsOwnCursor(spell, pending.Name) ? "cursor-not-cleared" : "cursor-replaced", pending.Name);
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome={1} cursor={2}", spell,
+                            !cursor.Available ? "cursor-clear-unconfirmed" : "cursor-not-cleared", cursor.ToDiagnosticString());
                         return RunStatus.Failure;
                     }
-                    // Cursor disappearance is only an acknowledgement of placement, not proof of effect.
+                    // A cleared cursor acknowledges placement only; it does not prove the spell effect.
                     sequence.RequestDispatched = false;
                     _groundCastSafety.ClearFailure(spell);
-                    Logger.WriteDebug("[GroundCast] spell={0} outcome=cursor-cleared", spell);
+                    Logger.WriteDebug("[GroundCast] spell={0} outcome=cursor-cleared cursor={1}", spell, cursor.ToDiagnosticString());
                     return RunStatus.Success;
                 }));
 
@@ -1055,9 +1122,12 @@ namespace Singular.Helpers
                     var me = StyxWoW.Me;
                     if (me == null || !StyxWoW.IsInWorld || requirements == null || onLocation == null || !requirements(ret) ||
                         !_groundCastSafety.CanAttempt(spell, Environment.TickCount64) ||
-                        me.CurrentPendingCursorSpell != null || !SpellManager.CanCast(spell))
+                        !SpellManager.CanCast(spell) || !GroundCastSafety.CanDispatchWithTargetingState(GroundTargetingState()))
                         return false;
                     if (!SpellManager.Spells.TryGetValue(spell, out var sp))
+                        return false;
+                    cachedSpellId = sp.Id;
+                    if (cachedSpellId <= 0)
                         return false;
                     cachedLoc = onLocation(ret);
                     if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
