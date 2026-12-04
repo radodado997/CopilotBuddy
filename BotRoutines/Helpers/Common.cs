@@ -103,7 +103,8 @@ namespace Singular.Helpers
                 // If the target is casting, and can actually be interrupted, AND we've waited out the double-interrupt timer, then find something to interrupt with.
                     ret => onUnit != null && onUnit(ret) != null && onUnit(ret).IsCasting && onUnit(ret).CanInterruptCurrentSpellCast,
                     new PrioritySelector(
-                        Spell.Cast("Avenger's Shield", onUnit),
+                        Spell.Cast("Avenger's Shield", onUnit, ret =>
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(onUnit(ret))),
                         Spell.Cast("Hammer of Justice", onUnit, ret => !onUnit(ret).IsBoss()),
                         Spell.Cast("Repentance", onUnit,
                             ret => onUnit(ret).IsPlayer || onUnit(ret).IsDemon || onUnit(ret).IsHumanoid ||

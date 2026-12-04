@@ -25,6 +25,7 @@ namespace Styx.Logic.Combat
 
 		private static int _lastKnownSpellCount;
 		private static readonly Dictionary<string, WoWSpell> _knownSpells = new Dictionary<string, WoWSpell>(StringComparer.OrdinalIgnoreCase);
+		[ThreadStatic] private static bool _groundTargetedCastInProgress;
 
 		public static Dictionary<string, WoWSpell> KnownSpells
 		{
@@ -516,6 +517,19 @@ namespace Styx.Logic.Combat
 			}
 		}
 
+		public static bool CastGroundTargetedSpell(string spellName)
+		{
+			_groundTargetedCastInProgress = true;
+			try
+			{
+				return Cast(spellName);
+			}
+			finally
+			{
+				_groundTargetedCastInProgress = false;
+			}
+		}
+
 		public static bool Cast(string spellName) => Cast(spellName, StyxWoW.Me?.CurrentTarget);
 
 		/// <summary>
@@ -761,6 +775,10 @@ namespace Styx.Logic.Combat
 		/// </summary>
 		public static void CastSpellById(int spellId, ulong targetGuid)
 		{
+			if (!_groundTargetedCastInProgress &&
+				CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.ShouldBlockSpellCast(spellId, targetGuid))
+				return;
+
 			StyxWoW.ResetAfk();
 
 			ExecutorRand? executor = ObjectManager.Executor;
