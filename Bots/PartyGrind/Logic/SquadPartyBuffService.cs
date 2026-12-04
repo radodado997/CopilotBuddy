@@ -123,17 +123,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             // Mark Tank (Square=6) and Healer (Star=1) via player/partyN unit IDs
             var healer = leader.Members?.FirstOrDefault(m => m.Role == SquadRole.Healer);
-            if (!SquadPrePullCrowdControl.IsRaidMarkerInUse(6))
-                EnsurePartyUnitMarker(leader.LeaderName, 6);
+            EnsurePartyUnitMarker(leader.LeaderName, 6);
             if (healer != null)
                 EnsurePartyUnitMarker(healer.CharacterName, 1);
+
+            bool prepullCcAvailable = leader.Members?.Any(member =>
+                member.KnownCrowdControlSpells?.Count > 0) == true;
 
             // Mark current combat focus target (Skull = 8) when targeted
             if (leader.FocusTargetGuid != 0 && StyxWoW.Me.CurrentTargetGuid == leader.FocusTargetGuid)
             {
                 Lua.DoString("if UnitExists('target') and GetRaidTargetIndex('target') ~= 8 then SetRaidTarget('target', 8) end");
             }
-            else if (leader.SecondaryTargetGuid != 0 && leader.SecondaryTargetGuid != leader.FocusTargetGuid &&
+            else if (!prepullCcAvailable && leader.SecondaryTargetGuid != 0 &&
+                leader.SecondaryTargetGuid != leader.FocusTargetGuid &&
                 StyxWoW.Me.CurrentTargetGuid == leader.SecondaryTargetGuid)
             {
                 Lua.DoString("if UnitExists('target') and GetRaidTargetIndex('target') ~= 7 then SetRaidTarget('target', 7) end");

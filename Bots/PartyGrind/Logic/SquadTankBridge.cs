@@ -91,7 +91,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             var idleUnits = ObjectManager.CachedUnits
                 .Where(u => u != null && u.IsValid && !u.Dead && !u.Combat && u.Attackable &&
-                            !u.IsFriendly && !u.IsPlayer && !u.IsCritter && !u.IsNonCombatPet &&
+                            !u.IsFriendly && !u.IsPlayer && !u.IsPet && !u.IsCritter && !u.IsNonCombatPet &&
                             u.ControllingPlayer == null && u.Guid != excludedGuid &&
                             !u.IsTargetingMeOrPet && !u.IsTargetingMyPartyMember).ToList();
             if (pullTarget != null && pullTarget.IsValid && pullTarget.Guid == excludedGuid)
@@ -166,7 +166,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return true;
 
             var units = ObjectManager.CachedUnits.Where(u => u != null && u.IsValid && !u.Dead &&
-                u.Attackable && !u.IsFriendly && !u.IsPlayer && !u.IsCritter && !u.IsNonCombatPet &&
+                u.Attackable && !u.IsFriendly && !u.IsPlayer && !u.IsPet && !u.IsCritter && !u.IsNonCombatPet &&
                 u.ControllingPlayer == null && u.Guid != target.Guid).ToList();
             var firstBounces = units.Where(u => u.Location.Distance(target.Location) <= PullPackNeighbourRadius)
                 .Select(u => u.Location).ToList();
@@ -345,7 +345,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     {
                         if (obj is not WoWUnit unit || !unit.IsValid || unit.Dead || !unit.CanSelect || !unit.Attackable)
                             continue;
-                        if (unit.IsFriendly || unit.IsPlayer || unit.IsCritter || unit.IsNonCombatPet || unit.ControllingPlayer != null)
+                        if (unit.IsFriendly || unit.IsPlayer || unit.IsPet || unit.IsCritter || unit.IsNonCombatPet || unit.ControllingPlayer != null)
                             continue;
 
                         bool partyThreat = unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
@@ -1169,7 +1169,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == target.Guid)
                     continue;
-                if (!unit.Attackable || unit.IsFriendly || unit.IsPlayer || unit.IsCritter || unit.IsNonCombatPet || unit.IsCrowdControlled)
+                if (!unit.Attackable || unit.IsFriendly || unit.IsPlayer || unit.IsPet || unit.IsCritter || unit.IsNonCombatPet || unit.IsCrowdControlled)
                     continue;
                 if (unit.ControllingPlayer != null)
                     continue;
@@ -1215,7 +1215,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     break;
                 if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == current.Guid)
                     continue;
-                if (!unit.CanSelect || !unit.Attackable || !unit.IsHostile || unit.IsFriendly || unit.IsPlayer || unit.IsCritter || unit.IsNonCombatPet || unit.IsCrowdControlled)
+                if (!unit.CanSelect || !unit.Attackable || !unit.IsHostile || unit.IsFriendly || unit.IsPlayer || unit.IsPet || unit.IsCritter || unit.IsNonCombatPet || unit.IsCrowdControlled)
                     continue;
                 if (unit.ControllingPlayer != null || unit.Combat)
                     continue;

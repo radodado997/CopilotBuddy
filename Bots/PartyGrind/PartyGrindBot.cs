@@ -940,6 +940,11 @@ namespace CopilotBuddy.Bots.PartyGrind
             return true;
         }
 
+        private static bool IsEligiblePullTarget(WoWUnit? unit) =>
+            unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
+            !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
+            unit.ControllingPlayer == null;
+
         private void UpdateCoordinatorTargets(long now, SquadLeaderState decision)
         {
             var me = StyxWoW.Me;
@@ -960,13 +965,14 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (anotherTankDrives)
             {
                 var pugTank = ObjectManager.GetObjectByGuid<WoWPlayer>(decision.EffectiveTankGuid);
-                if (pugTank != null && pugTank.IsValid && pugTank.Combat && pugTank.CurrentTarget != null &&
-                    !pugTank.CurrentTarget.Dead && !pugTank.CurrentTarget.IsFriendly &&
-                    ((!bossPullBlocked && !allyInCombat) || pugTank.CurrentTarget.Combat || pugTank.CurrentTarget.IsTargetingMyPartyMember))
+                WoWUnit? pugTarget = pugTank?.CurrentTarget;
+                if (pugTank != null && pugTank.IsValid && pugTank.Combat &&
+                    IsEligiblePullTarget(pugTarget) &&
+                    ((!bossPullBlocked && !allyInCombat) || pugTarget!.Combat || pugTarget.IsTargetingMyPartyMember))
                 {
-                    if (_currentFocusGuid != pugTank.CurrentTargetGuid)
+                    if (_currentFocusGuid != pugTarget!.Guid)
                         _pullStartedUtcMs = now;
-                    _currentFocusGuid = pugTank.CurrentTargetGuid;
+                    _currentFocusGuid = pugTarget.Guid;
                     _currentSecondaryGuid = 0UL;
                     return;
                 }
@@ -982,21 +988,21 @@ namespace CopilotBuddy.Bots.PartyGrind
             }
 
             WoWUnit? focus = me.CurrentTarget;
-            if (focus == null || !focus.IsValid || focus.Dead || focus.IsFriendly || focus.IsCrowdControlled)
+            if (!IsEligiblePullTarget(focus) || focus!.IsCrowdControlled)
             {
-                focus = Targeting.Instance.TargetList.FirstOrDefault(unit => unit != null && unit.IsValid &&
-                    !unit.Dead && !unit.IsFriendly && !unit.IsCrowdControlled);
+                focus = Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                    IsEligiblePullTarget(unit) && !unit!.IsCrowdControlled);
             }
 
             if (focus != null && !focus.Combat && !focus.IsTargetingMyPartyMember &&
                 !IsEligiblePullCandidateDistance(me.Location.Distance(focus.Location)))
             {
                 focus = Targeting.Instance.TargetList.FirstOrDefault(u =>
-                    u != null && u.IsValid && !u.Dead && u.Attackable && !u.IsFriendly && !u.IsCrowdControlled &&
+                    IsEligiblePullTarget(u) && !u!.IsCrowdControlled &&
                     (u.Combat || u.IsTargetingMyPartyMember || IsEligiblePullCandidateDistance(me.Location.Distance(u.Location))));
             }
 
-            ulong resolvedFocusGuid = (focus != null && focus.IsValid && !focus.Dead && !focus.IsFriendly) ? focus.Guid : 0UL;
+            ulong resolvedFocusGuid = IsEligiblePullTarget(focus) ? focus!.Guid : 0UL;
             var local = SquadContext.GetLocalMemberStateSnapshot();
             bool localCannotPull = local == null || local.IsDead || local.IsGhost ||
                                    SquadPrePullCrowdControl.CountsAsActiveCombat(local.IsInCombat, local.PrePullCcTargetGuid) ||
@@ -1019,9 +1025,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (newFocusGuid != 0 && _currentFocusGuid != 0 && newFocusGuid != _currentFocusGuid && !commitActive)
             {
                 var prevUnit = ObjectManager.GetObjectByGuid<WoWUnit>(_currentFocusGuid);
-                bool prevStillActiveInCombat = prevUnit != null && prevUnit.IsValid && !prevUnit.Dead &&
-                                               !prevUnit.IsFriendly && prevUnit.Attackable &&
-                                               (prevUnit.Combat || prevUnit.IsTargetingMyPartyMember || prevUnit.IsTargetingMeOrPet);
+                bool prevStillActiveInCombat = IsEligiblePullTarget(prevUnit) &&
+                                               (prevUnit!.Combat || prevUnit.IsTargetingMyPartyMember || prevUnit.IsTargetingMeOrPet);
                 bool newTargetsHealer = focus != null && focus.CurrentTargetGuid != 0 &&
                                         SquadContext.IsMemberRole(focus.CurrentTargetGuid, SquadRole.Healer);
                 bool prevTargetsHealer = prevUnit != null && prevUnit.CurrentTargetGuid != 0 &&
@@ -1073,7 +1078,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             var memberGuids = SquadContext.GetKnownMemberGuids();
             WoWUnit? secondary = Targeting.Instance.TargetList
-                .FirstOrDefault(u => u != null && u.IsValid && !u.Dead && u.CanSelect && u.Guid != _currentFocusGuid &&
+                .FirstOrDefault(u => IsEligiblePullTarget(u) && u!.CanSelect && u.Guid != _currentFocusGuid &&
                     u.Combat &&
                     (u.IsTargetingMyPartyMember || u.IsTargetingMeOrPet || u.TaggedByMe ||
                      (u.CurrentTargetGuid != 0 && memberGuids.Contains(u.CurrentTargetGuid))));
@@ -2535,6 +2540,12 @@ namespace CopilotBuddy.Bots.PartyGrind
                     })
                 ),
 
+                // Handle coordinated pre-pull CC before Singular or tank combat targeting can acquire a pull target.
+                new Decorator(
+                    ctx => SquadPrePullCrowdControl.TryRunLocalTick(SquadContext.GetLeaderStateSnapshot()?.FocusTargetGuid ?? 0UL),
+                    new Action(ctx => { _diagnosticBranch = "prepull-crowd-control"; return RunStatus.Success; })
+                ),
+
                 // 4. Combat & Role Bridges (Healing, Tank Peel/Combat, DPS Focus & Positioning)
                 new Decorator(
                     ctx => IsCombatOrHealNeeded(),
@@ -2607,11 +2618,6 @@ namespace CopilotBuddy.Bots.PartyGrind
                             SquadContext.GetLeaderStateSnapshot()?.Phase == SquadPhase.DungeonClearing) &&
                         _provisioning.TryUseSoulwellWhileGrinding(SquadContext.ActiveSettings ?? SquadSettings.Instance),
                     new Action(ctx => { _diagnosticBranch = "soulwell"; return RunStatus.Success; })
-                ),
-
-                new Decorator(
-                    ctx => SquadPrePullCrowdControl.TryRunLocalTick(SquadContext.GetLeaderStateSnapshot()?.FocusTargetGuid ?? 0UL),
-                    new Action(ctx => { _diagnosticBranch = "prepull-crowd-control"; return RunStatus.Success; })
                 ),
 
                 // 8. Cross-party Buffs out of combat
@@ -4862,10 +4868,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                     if (!followerCombat && SquadTankBridge.CanInitiatePull(leader, settings.MaxPullGatherDistance))
                     {
                         WoWUnit? dungeonTarget = Targeting.Instance.TargetList.FirstOrDefault(unit =>
-                            unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
-                            !unit.IsCrowdControlled);
-                        if (dungeonTarget != null && dungeonTarget.IsValid && !dungeonTarget.Dead &&
-                            dungeonTarget.Attackable && !dungeonTarget.IsFriendly && !dungeonTarget.IsCrowdControlled)
+                            IsEligiblePullTarget(unit) && !unit!.IsCrowdControlled);
+                        if (IsEligiblePullTarget(dungeonTarget) && !dungeonTarget!.IsCrowdControlled)
                         {
                             WoWUnit? isolatedTarget = SquadTankBridge.SelectIsolatedPullTarget(
                                 dungeonTarget, me.Location, SquadTankBridge.MaxPullCandidateScanRadius);
@@ -5208,7 +5212,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 if (!followerCombatGrind && SquadTankBridge.CanInitiatePull(leader, settings.MaxPullGatherDistance))
                 {
                     WoWUnit? target = Targeting.Instance.TargetList.FirstOrDefault(u =>
-                        u != null && u.IsValid && !u.Dead && u.Attackable && !u.IsFriendly && !u.IsCrowdControlled &&
+                        IsEligiblePullTarget(u) && !u!.IsCrowdControlled &&
                         IsEligiblePullCandidateDistance(me.Location.Distance(u.Location)));
                     if (target != null)
                     {

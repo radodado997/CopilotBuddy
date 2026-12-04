@@ -1,6 +1,7 @@
 using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx;
 using Styx.Combat.CombatRoutine;
+using Styx.Logic.Pathing;
 using Xunit;
 
 namespace CopilotBuddy.PartyGrind.Tests
@@ -26,6 +27,18 @@ namespace CopilotBuddy.PartyGrind.Tests
             WoWClass actorClass, string spellName, WoWCreatureType creatureType, bool expected)
         {
             Assert.Equal(expected, SquadPrePullCrowdControl.IsCompatibleTarget(actorClass, spellName, creatureType));
+        }
+
+        [Theory]
+        [InlineData(0f, 0f, 0f, 20f, 0f, 0f, true)]
+        [InlineData(0f, 0f, 0f, 10f, 0f, 7f, false)]
+        [InlineData(0f, 0f, 0f, 24f, 0f, 5f, true)]
+        [InlineData(0f, 0f, 0f, 26f, 0f, 0f, false)]
+        public void CcCandidatesMustBeNearbyAndOnTheSameLevel(
+            float memberX, float memberY, float memberZ, float unitX, float unitY, float unitZ, bool expected)
+        {
+            Assert.Equal(expected, SquadPrePullCrowdControl.IsSameLevelAndNear(
+                new WoWPoint(memberX, memberY, memberZ), new WoWPoint(unitX, unitY, unitZ)));
         }
 
         [Theory]
