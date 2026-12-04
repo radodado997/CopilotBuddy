@@ -6,16 +6,16 @@ namespace CopilotBuddy.PartyGrind.Tests
     public sealed class GroundCastSafetyTests
     {
         [Theory]
-        [InlineData("Blizzard", "Blizzard", true)]
-        [InlineData("Blizzard", "blizzard", true)]
-        [InlineData("Blizzard", "Rain of Fire", false)]
-        [InlineData("Blizzard", null, false)]
-        [InlineData("Blizzard", "", false)]
-        [InlineData(null, null, false)]
-        [InlineData("", "", false)]
-        public void CursorIsOwnedOnlyWhenTheSpellIsIdentified(string? requested, string? pending, bool expected)
+        [InlineData("off", "on", true)]
+        [InlineData("on", "on", false)]
+        [InlineData("unknown", "on", false)]
+        [InlineData("off", "off", false)]
+        [InlineData("off", "unknown", false)]
+        [InlineData(null, "on", false)]
+        public void CursorOwnershipRequiresDispatchToCauseAnOffToOnTransition(
+            string? stateBefore, string? stateAfter, bool expected)
         {
-            Assert.Equal(expected, GroundCastSafety.IsOwnCursor(requested, pending));
+            Assert.Equal(expected, GroundCastSafety.ConfirmsOwnedTargetingTransition(stateBefore, stateAfter));
         }
 
         [Theory]
