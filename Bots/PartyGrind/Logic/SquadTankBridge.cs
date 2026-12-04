@@ -175,6 +175,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool safe = IsShieldBounceSafe(target.Location, firstBounces, idleHostiles);
             if (!safe)
                 LogTankDecision("shield:bounce", $"shield=hold reason=idle-hostile-in-bounce-range target={target.Name}:{target.Guid}@{target.Location} firstBounces={firstBounces.Count} idleCount={idleHostiles.Count}");
+            else
+                // This is an evaluation, not proof that Singular subsequently dispatched the spell.
+                LogTankDecision("shield:allow", $"shield=allow-evaluation target={target.Name}:{target.Guid}@{target.Location} firstBounces={firstBounces.Count} idleCount={idleHostiles.Count}");
             return safe;
         }
 

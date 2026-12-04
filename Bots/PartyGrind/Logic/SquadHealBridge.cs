@@ -350,6 +350,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return canCast("Lesser Heal") ? "Lesser Heal" : null;
         }
 
+        internal static bool CanDispatchSpiritHeal(bool valid, int currentHealth, bool ghost, bool spirit) =>
+            valid && currentHealth > 0 && !ghost && !spirit;
+
         internal static bool CanAttemptSpiritHeal(bool casting, bool channeling, bool moving, bool globalCooldown,
             long nowMs, long lastRequestMs) =>
             !casting && !channeling && !moving && !globalCooldown &&
@@ -402,13 +405,25 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         me.Name, candidates.Count(c => !c.IsSelf)));
                 return;
             }
+            // Recheck immediately before dispatch; the candidate may have died while we
+            // evaluated range, line of sight and spell availability. Keep this snapshot
+            // distinct from the post-dispatch health in the diagnostic.
+            if (!selectedUnit.IsValid)
+                return;
+            int healthBefore = selectedUnit.CurrentHealth;
+            int maxHealthBefore = selectedUnit.MaxHealth;
+            if (!CanDispatchSpiritHeal(selectedUnit.IsValid, healthBefore, selectedUnit.IsGhost,
+                    PartyGrindBot.IsSpiritOfRedemption(selectedUnit)))
+                return;
+
             if (SpellManager.Cast(selectedSpell, selectedUnit))
             {
                 _lastSpiritHealRequestMs = now;
                 SquadPartySyncService.LogAction("Spirit healing " + selectedUnit.Name + " with " + selectedSpell);
                 DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
-                    "[PartyGrind Spirit] heal-request owner={0} target={1}:{2} health={3:F1} distance={4:F1} spell={5}",
-                    me.Name, selectedUnit.Name, selectedUnit.Guid, selectedUnit.HealthPercent, selectedUnit.Distance, selectedSpell));
+                    "[PartyGrind Spirit] heal-request owner={0} target={1}:{2} health={3:F1} distance={4:F1} spell={5} healthBefore={6} maxHealthBefore={7}",
+                    me.Name, selectedUnit.Name, selectedUnit.Guid, selectedUnit.HealthPercent, selectedUnit.Distance, selectedSpell,
+                    healthBefore, maxHealthBefore));
             }
         }
 

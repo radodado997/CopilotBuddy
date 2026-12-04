@@ -900,6 +900,38 @@ namespace Singular.Helpers
 
         #region CastOnGround - placeable spell casting
 
+        private static readonly GroundCastSafety _groundCastSafety = new GroundCastSafety();
+
+        // TreeSharp may stop a running sequence when a higher-priority behavior takes over.
+        // Only cancel a cursor that we dispatched and can still identify as this spell.
+        private sealed class GroundCastSequence : Sequence
+        {
+            private readonly string _spell;
+            public bool RequestDispatched;
+
+            public GroundCastSequence(string spell, params Composite[] children) : base(children)
+            {
+                _spell = spell;
+            }
+
+            public override void Stop(object context)
+            {
+                base.Stop(context);
+                if (!RequestDispatched)
+                    return;
+                RequestDispatched = false;
+                _groundCastSafety.RecordFailure(_spell, Environment.TickCount64);
+                if (!StyxWoW.IsInWorld)
+                    return;
+                var pending = StyxWoW.Me?.CurrentPendingCursorSpell;
+                if (pending != null && GroundCastSafety.IsOwnCursor(_spell, pending.Name))
+                {
+                    Lua.DoString("SpellStopTargeting()");
+                    Logger.WriteDebug("[GroundCast] spell={0} outcome=cancel-owned-cursor", _spell);
+                }
+            }
+        }
+
         /// <summary>
         ///   Creates a behavior to cast a spell by name, on the ground at the specified location. Returns
         ///   RunStatus.Success if successful, RunStatus.Failure otherwise.
@@ -928,10 +960,79 @@ namespace Singular.Helpers
         public static Composite CastOnGround(string spell, LocationRetriever onLocation, SimpleBooleanDelegate requirements)
         {
             WoWPoint cachedLoc = WoWPoint.Zero;
+            GroundCastSequence sequence = null;
+            sequence = new GroundCastSequence(spell,
+                new Action(ret =>
+                {
+                    if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
+                        return RunStatus.Failure;
+                    Logger.Write("Casting {0} at location {1}", spell, cachedLoc);
+                    if (!SpellManager.Cast(spell))
+                    {
+                        _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome=dispatch-failed", spell);
+                        return RunStatus.Failure;
+                    }
+                    sequence.RequestDispatched = true;
+                    return RunStatus.Success;
+                }),
+                new WaitContinue(1,
+                    ret => !StyxWoW.IsInWorld || StyxWoW.Me?.CurrentPendingCursorSpell != null,
+                    new ActionAlwaysSucceed()),
+                new Action(ret =>
+                {
+                    var me = StyxWoW.Me;
+                    if (!StyxWoW.IsInWorld || me == null)
+                        return RunStatus.Failure;
+                    var pending = me.CurrentPendingCursorSpell;
+                    if (pending == null || !GroundCastSafety.IsOwnCursor(spell, pending.Name))
+                    {
+                        _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome={1} pending={2}", spell,
+                            pending == null ? "cursor-timeout" : "foreign-cursor", pending?.Name ?? "none");
+                        return RunStatus.Failure;
+                    }
+                    if (requirements == null || !requirements(ret) ||
+                        (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc)))
+                    {
+                        _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome=conditions-changed", spell);
+                        return RunStatus.Failure;
+                    }
+                    bool clickResult = LegacySpellManager.ClickRemoteLocation(cachedLoc);
+                    Logger.WriteDebug("[GroundCast] spell={0} outcome=click-dispatched result={1} location={2}", spell, clickResult, cachedLoc);
+                    return RunStatus.Success;
+                }),
+                new WaitContinue(1,
+                    ret => !StyxWoW.IsInWorld || !GroundCastSafety.IsOwnCursor(spell, StyxWoW.Me?.CurrentPendingCursorSpell?.Name),
+                    new ActionAlwaysSucceed()),
+                new Action(ret =>
+                {
+                    var me = StyxWoW.Me;
+                    if (me == null || !StyxWoW.IsInWorld)
+                        return RunStatus.Failure;
+                    var pending = me.CurrentPendingCursorSpell;
+                    if (pending != null)
+                    {
+                        _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome={1} pending={2}", spell,
+                            GroundCastSafety.IsOwnCursor(spell, pending.Name) ? "cursor-not-cleared" : "cursor-replaced", pending.Name);
+                        return RunStatus.Failure;
+                    }
+                    // Cursor disappearance is only an acknowledgement of placement, not proof of effect.
+                    sequence.RequestDispatched = false;
+                    _groundCastSafety.ClearFailure(spell);
+                    Logger.WriteDebug("[GroundCast] spell={0} outcome=cursor-cleared", spell);
+                    return RunStatus.Success;
+                }));
+
             return new Decorator(
                 ret =>
                 {
-                    if (requirements == null || onLocation == null || !requirements(ret) || !SpellManager.CanCast(spell))
+                    var me = StyxWoW.Me;
+                    if (me == null || !StyxWoW.IsInWorld || requirements == null || onLocation == null || !requirements(ret) ||
+                        !_groundCastSafety.CanAttempt(spell, Environment.TickCount64) ||
+                        me.CurrentPendingCursorSpell != null || !SpellManager.CanCast(spell))
                         return false;
                     if (!SpellManager.Spells.TryGetValue(spell, out var sp))
                         return false;
@@ -940,33 +1041,8 @@ namespace Singular.Helpers
                         return false;
                     float safeRange = sp.MaxRange > 5f ? sp.MaxRange - 1.5f : sp.MaxRange;
                     return cachedLoc != WoWPoint.Zero &&
-                           (StyxWoW.Me.Location.Distance(cachedLoc) <= safeRange || sp.MaxRange == 0);
-                },
-                new Sequence(
-                    new Action(ret =>
-                    {
-                        if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
-                            return RunStatus.Failure;
-                        Logger.Write("Casting {0} at location {1}", spell, cachedLoc);
-                        return RunStatus.Success;
-                    }),
-                    new Action(ret => SpellManager.Cast(spell)),
-                    new WaitContinue(
-                        1,
-                        ret => StyxWoW.Me.CurrentPendingCursorSpell != null &&
-                               StyxWoW.Me.CurrentPendingCursorSpell.Name == spell,
-                        new ActionAlwaysSucceed()),
-                    new Action(ret =>
-                    {
-                        if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
-                        {
-                            Lua.DoString("SpellStopTargeting()");
-                            return RunStatus.Failure;
-                        }
-                        LegacySpellManager.ClickRemoteLocation(cachedLoc);
-                        return RunStatus.Success;
-                    }))
-                );
+                           (me.Location.Distance(cachedLoc) <= safeRange || sp.MaxRange == 0);
+                }, sequence);
         }
 
         #endregion

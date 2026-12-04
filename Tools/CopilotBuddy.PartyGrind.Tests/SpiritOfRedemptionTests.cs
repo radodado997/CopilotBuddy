@@ -56,6 +56,20 @@ namespace CopilotBuddy.PartyGrind.Tests
                 casting, channeling, moving, cooldown, now, previous));
         }
 
+        [Theory]
+        [InlineData(true, 1, false, false, true)]
+        [InlineData(true, 100, false, false, true)]
+        [InlineData(true, 0, false, false, false)]
+        [InlineData(true, -1, false, false, false)]
+        [InlineData(false, 100, false, false, false)]
+        [InlineData(true, 100, true, false, false)]
+        [InlineData(true, 100, false, true, false)]
+        public void Spirit_RechecksLifeImmediatelyBeforeDispatch(
+            bool valid, int health, bool ghost, bool spirit, bool expected)
+        {
+            Assert.Equal(expected, SquadHealBridge.CanDispatchSpiritHeal(valid, health, ghost, spirit));
+        }
+
         [Fact]
         public void Spirit_SelectsAnEligibleAllyAndSkipsUncastableTargets()
         {
