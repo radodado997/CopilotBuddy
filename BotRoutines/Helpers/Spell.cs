@@ -902,6 +902,18 @@ namespace Singular.Helpers
 
         private static readonly GroundCastSafety _groundCastSafety = new GroundCastSafety();
 
+        // Diagnostic only: this says whether *a* spell is targeting, not who owns it.
+        private static string GroundTargetingState()
+        {
+            try
+            {
+                var state = Lua.GetReturnVal<string>(
+                    "if type(SpellIsTargeting) ~= 'function' then return 'unknown' end; if SpellIsTargeting() then return 'on' else return 'off' end", 0);
+                return state == "on" || state == "off" ? state : "unknown";
+            }
+            catch { return "unknown"; }
+        }
+
         // TreeSharp may stop a running sequence when a higher-priority behavior takes over.
         // Only cancel a cursor that we dispatched and can still identify as this spell.
         private sealed class GroundCastSequence : Sequence
@@ -966,6 +978,7 @@ namespace Singular.Helpers
                 {
                     if (spell == "Force of Nature" && !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowGroundSummon(spell, cachedLoc))
                         return RunStatus.Failure;
+                    Logger.WriteDebug("[GroundCast] spell={0} targeting-before={1}", spell, GroundTargetingState());
                     Logger.Write("Casting {0} at location {1}", spell, cachedLoc);
                     if (!SpellManager.Cast(spell))
                     {
@@ -974,6 +987,7 @@ namespace Singular.Helpers
                         return RunStatus.Failure;
                     }
                     sequence.RequestDispatched = true;
+                    Logger.WriteDebug("[GroundCast] spell={0} targeting-after-dispatch={1}", spell, GroundTargetingState());
                     return RunStatus.Success;
                 }),
                 new WaitContinue(1,
@@ -988,8 +1002,8 @@ namespace Singular.Helpers
                     if (pending == null || !GroundCastSafety.IsOwnCursor(spell, pending.Name))
                     {
                         _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
-                        Logger.WriteDebug("[GroundCast] spell={0} outcome={1} pending={2}", spell,
-                            pending == null ? "cursor-timeout" : "foreign-cursor", pending?.Name ?? "none");
+                        Logger.WriteDebug("[GroundCast] spell={0} outcome={1} pending={2} targeting={3}", spell,
+                            pending == null ? "cursor-timeout" : "foreign-cursor", pending?.Name ?? "none", GroundTargetingState());
                         return RunStatus.Failure;
                     }
                     if (requirements == null || !requirements(ret) ||

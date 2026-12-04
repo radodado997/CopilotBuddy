@@ -989,11 +989,10 @@ namespace Styx.WoWInternals.WoWObjects
                 if (string.IsNullOrEmpty(unitId))
                     return false;
 
-                // Check if the spell is interruptible via Lua UnitCastingInfo
-                // notInterruptible is the 8th return value
-                var result = Lua.GetReturnVal<int>(
-                    $"local n,_,_,_,_,_,_,notInterruptible = UnitCastingInfo('{unitId}'); return notInterruptible and 1 or 0", 0);
-                return result == 0;
+                // 3.3.5 UnitCastingInfo returns castID eighth and notInterruptible ninth.
+                // A missing cast or a failed Lua read must never be treated as interruptible.
+                var result = Lua.GetReturnVal<int>(CastInfoLua.Interruptible(unitId), 0);
+                return result == 1;
             }
         }
 
@@ -1016,7 +1015,7 @@ namespace Styx.WoWInternals.WoWObjects
                 try
                 {
                     var remaining = Lua.GetReturnVal<double>(
-                        $"local _,_,_,_,endTime = UnitCastingInfo('{unitId}'); if endTime then return (endTime/1000) - GetTime() else return 0 end", 0);
+                        CastInfoLua.CastTimeLeft(unitId), 0);
                     return remaining > 0 ? TimeSpan.FromSeconds(remaining) : TimeSpan.Zero;
                 }
                 catch { return TimeSpan.Zero; }
@@ -1060,7 +1059,7 @@ namespace Styx.WoWInternals.WoWObjects
                 try
                 {
                     var remaining = Lua.GetReturnVal<double>(
-                        $"local _,_,_,_,endTime = UnitChannelInfo('{unitId}'); if endTime then return (endTime/1000) - GetTime() else return 0 end", 0);
+                        CastInfoLua.ChannelTimeLeft(unitId), 0);
                     return remaining > 0 ? TimeSpan.FromSeconds(remaining) : TimeSpan.Zero;
                 }
                 catch { return TimeSpan.Zero; }
