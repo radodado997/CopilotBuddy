@@ -3,9 +3,9 @@ using System.Collections.Generic;
 
 namespace Styx.Logic.Combat
 {
-    /// <summary>Conservative cursor ownership and bounded retry policy for ground spells.</summary>
     public sealed class GroundCastSafety
     {
+        public static GroundCastSafety Shared { get; } = new();
         private const long FailureRetryMs = 3000;
         private readonly Dictionary<string, long> _retryAfter = new(StringComparer.OrdinalIgnoreCase);
 
@@ -15,6 +15,11 @@ namespace Styx.Logic.Combat
         public static bool ConfirmsOwnedTargetingTransition(string? stateBefore, string? stateAfter) =>
             CanDispatchWithTargetingState(stateBefore) &&
             string.Equals(stateAfter, "on", StringComparison.Ordinal);
+
+        public static bool ShouldCancelOwnedCursor(
+            bool requestDispatched, bool ownTargetingConfirmed, bool isInWorld, string? targetingState) =>
+            requestDispatched && ownTargetingConfirmed && isInWorld &&
+            string.Equals(targetingState, "on", StringComparison.Ordinal);
 
         public bool CanAttempt(string spell, long nowMs) =>
             !string.IsNullOrEmpty(spell) &&
@@ -31,5 +36,7 @@ namespace Styx.Logic.Combat
             if (!string.IsNullOrEmpty(spell))
                 _retryAfter.Remove(spell);
         }
+
+        public void Reset() => _retryAfter.Clear();
     }
 }

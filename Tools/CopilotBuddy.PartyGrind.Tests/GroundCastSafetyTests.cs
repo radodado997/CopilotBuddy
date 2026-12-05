@@ -51,5 +51,28 @@ namespace CopilotBuddy.PartyGrind.Tests
             gate.RecordFailure("", 1000);
             Assert.False(gate.CanAttempt("", 5000));
         }
+
+        [Theory]
+        [InlineData(true, true, true, "on", true)]
+        [InlineData(true, true, true, "off", false)]
+        [InlineData(true, false, true, "on", false)]
+        [InlineData(false, true, true, "on", false)]
+        [InlineData(true, true, false, "on", false)]
+        public void CancelOwnedCursorRequiresConfirmedOwnershipAndActiveCursor(
+            bool requestDispatched, bool ownConfirmed, bool inWorld, string? state, bool expected)
+        {
+            Assert.Equal(expected, GroundCastSafety.ShouldCancelOwnedCursor(
+                requestDispatched, ownConfirmed, inWorld, state));
+        }
+
+        [Fact]
+        public void ResetClearsAllRecordedSpellBackoffs()
+        {
+            var gate = new GroundCastSafety();
+            gate.RecordFailure("Blizzard", 1000);
+            Assert.False(gate.CanAttempt("Blizzard", 1500));
+            gate.Reset();
+            Assert.True(gate.CanAttempt("Blizzard", 1500));
+        }
     }
 }

@@ -922,16 +922,6 @@ namespace Styx.WoWInternals.WoWObjects
                 List<WoWPetSpell> petSpells = new List<WoWPetSpell>();
                 try
                 {
-                    if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active)
-                    {
-                        if (!Lua.GetReturnVal<bool>("return HasPetUI()", 0)) return petSpells;
-                        for (int index = 1; index <= 10; ++index)
-                        {
-                            var id = Lua.GetReturnVal<int>($"local name,_,_,_,_,_,spellId = GetPetActionInfo({index}); return spellId or 0", 0);
-                            petSpells.Add(new WoWPetSpell((uint)id, index - 1));
-                        }
-                        return petSpells;
-                    }
                     var hasPet = Lua.GetReturnVal<string>("if HasPetUI() then return '1' else return '0' end", 0);
                     if (hasPet != "1") return petSpells;
                     

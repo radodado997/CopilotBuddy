@@ -127,7 +127,8 @@ namespace Singular.Managers
                         WoWPetControl.Attack(target);
                     return;
                 }
-                if (target != null && target.Attackable && !target.IsFriendly &&
+                if (!WoWPetControl.IsControlOrWithdrawalAction(action) &&
+                    target != null && target.Attackable && !target.IsFriendly &&
                     !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(target))
                     return;
             }

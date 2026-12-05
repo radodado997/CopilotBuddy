@@ -405,9 +405,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         me.Name, candidates.Count(c => !c.IsSelf)));
                 return;
             }
-            // Recheck immediately before dispatch; the candidate may have died while we
-            // evaluated range, line of sight and spell availability. Keep this snapshot
-            // distinct from the post-dispatch health in the diagnostic.
             if (!selectedUnit.IsValid)
                 return;
             int healthBefore = selectedUnit.CurrentHealth;
@@ -608,8 +605,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             };
 
 
-        // Resolve by spell name rather than a single spell ID: the cast may use any rank.
-        // A channel (or an unidentified cast) is never evidence that a res started.
         internal static bool IsPostCombatResurrectionCast(WoWClass playerClass, string? castSpellName, bool channeling)
         {
             string? resSpell = GetResurrectionSpell(playerClass);

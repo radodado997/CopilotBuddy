@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using CopilotBuddy.Bots.PartyGrind;
 using CopilotBuddy.Bots.PartyGrind.Logic;
+using Styx;
 using Styx.Combat.CombatRoutine;
 using Styx.Logic.Pathing;
 using Styx.PartyGrind;
@@ -107,6 +108,22 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             Assert.Equal(expected, PartyGrindBot.IsNonThreateningDungeonRestNpc(
                 dungeonMode, mapId, entry, isHorde, inCombat, targetingSquad));
+        }
+
+        [Theory]
+        [InlineData(true, false, false, NpcFlags.Gossip | NpcFlags.QuestGiver, WoWUnitReaction.Friendly, true)]
+        [InlineData(true, false, false, NpcFlags.QuestGiver, WoWUnitReaction.Neutral, true)]
+        [InlineData(true, false, false, NpcFlags.Vendor | NpcFlags.Repair, WoWUnitReaction.Friendly, true)]
+        [InlineData(true, false, false, NpcFlags.None, WoWUnitReaction.Neutral, false)]
+        [InlineData(true, false, false, NpcFlags.QuestGiver, WoWUnitReaction.Hostile, false)]
+        [InlineData(true, true, false, NpcFlags.Gossip | NpcFlags.QuestGiver, WoWUnitReaction.Friendly, false)]
+        [InlineData(true, false, true, NpcFlags.Gossip | NpcFlags.QuestGiver, WoWUnitReaction.Neutral, false)]
+        [InlineData(false, false, false, NpcFlags.Gossip | NpcFlags.QuestGiver, WoWUnitReaction.Friendly, false)]
+        public void Rest_IgnoresNonCombatInteractiveQuestAndVendorNpcsWhenNotHostile(
+            bool dungeonMode, bool inCombat, bool targetingSquad, NpcFlags npcFlags, WoWUnitReaction reaction, bool expected)
+        {
+            Assert.Equal(expected, PartyGrindBot.IsNonThreateningDungeonRestNpc(
+                dungeonMode, 575u, 99999u, false, inCombat, targetingSquad, npcFlags, reaction));
         }
 
         [Fact]

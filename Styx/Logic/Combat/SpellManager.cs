@@ -482,6 +482,7 @@ namespace Styx.Logic.Combat
 			if (checkMovement && (spell.CastTime != 0U || spell.IsFunnel) && me.IsMoving)
 				return false;
 
+			bool canCast;
 			// HB 4.3.4: Lag tolerance path
 			if (accountForLagTolerance && me.ChanneledCastingSpellId == 0)
 			{
@@ -501,24 +502,49 @@ namespace Styx.Logic.Combat
 				else if (spell.CooldownTimeLeft.TotalMilliseconds > lag)
 					return false;
 				else
-					return spell.CanCast;
+					canCast = spell.CanCast;
 			}
 			// HB 4.3.4: Non-lag-tolerance path
 			else if (!me.IsCasting)
 			{
 				if (!spell.Cooldown)
-					return spell.CanCast;
-				return false;
+					canCast = spell.CanCast;
+				else
+					return false;
 			}
 			else
 			{
 				// IsCasting = true
 				return false;
 			}
+
+			if (!canCast)
+				return false;
+
+			if (!_groundTargetedCastInProgress &&
+				CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.ShouldBlockSpellCast(spell.Id, target?.Guid ?? 0UL))
+				return false;
+
+			return true;
+		}
+
+		public static bool CanCastGroundTargetedSpell(string spellName)
+		{
+			bool previous = _groundTargetedCastInProgress;
+			_groundTargetedCastInProgress = true;
+			try
+			{
+				return CanCast(spellName);
+			}
+			finally
+			{
+				_groundTargetedCastInProgress = previous;
+			}
 		}
 
 		public static bool CastGroundTargetedSpell(string spellName)
 		{
+			bool previous = _groundTargetedCastInProgress;
 			_groundTargetedCastInProgress = true;
 			try
 			{
@@ -526,7 +552,7 @@ namespace Styx.Logic.Combat
 			}
 			finally
 			{
-				_groundTargetedCastInProgress = false;
+				_groundTargetedCastInProgress = previous;
 			}
 		}
 
@@ -573,8 +599,7 @@ namespace Styx.Logic.Combat
 					castTargetGuid = comboTarget.Guid;
 			}
 
-			CastSpellById(spell.Id, castTargetGuid);
-			return true;
+			return CastSpellByIdInternal(spell.Id, castTargetGuid);
 		}
 
 		/// <summary>Cast a spell by ID on the current target.</summary>
@@ -775,9 +800,14 @@ namespace Styx.Logic.Combat
 		/// </summary>
 		public static void CastSpellById(int spellId, ulong targetGuid)
 		{
+			_ = CastSpellByIdInternal(spellId, targetGuid);
+		}
+
+		private static bool CastSpellByIdInternal(int spellId, ulong targetGuid)
+		{
 			if (!_groundTargetedCastInProgress &&
 				CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.ShouldBlockSpellCast(spellId, targetGuid))
-				return;
+				return false;
 
 			StyxWoW.ResetAfk();
 
@@ -785,7 +815,7 @@ namespace Styx.Logic.Combat
 			if (executor == null)
 			{
 				Logging.WriteDebug("[SpellManager] Invalid executor for CastSpellById");
-				return;
+				return false;
 			}
 
 			// Split 64-bit GUID into two 32-bit halves (HB 4.3.4: Struct72.smethod_4)
@@ -813,10 +843,12 @@ namespace Styx.Logic.Combat
 					executor.AddLine("retn");
 					executor.Execute();
 				}
+				return true;
 			}
 			catch (Exception ex)
 			{
 				Logging.WriteException(ex);
+				return false;
 			}
 		}
 
@@ -934,7 +966,8 @@ namespace Styx.Logic.Combat
 			if (spell == null)
 				return false;
 
-			CastSpellById(spell.Id, targetGuid);
+			if (!CastSpellByIdInternal(spell.Id, targetGuid))
+				return false;
 
 			if (!returnImmediately)
 			{

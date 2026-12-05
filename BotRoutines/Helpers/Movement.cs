@@ -238,7 +238,9 @@ namespace Singular.Helpers
                             (StyxWoW.Me.CurrentTarget.CurrentTarget == null || 
                              StyxWoW.Me.CurrentTarget.CurrentTarget != StyxWoW.Me || 
                              StyxWoW.Me.CurrentTarget.Stunned),
-                    new Action(ret => { if (StyxWoW.Me.CurrentTarget != null) Navigator.MoveTo(CalculatePointBehindTarget()); }));
+                    new Action(ret => StyxWoW.Me.CurrentTarget != null
+                        ? MoveWithScopedGuardStatus(CalculatePointBehindTarget())
+                        : RunStatus.Success));
         }
 
         private static WoWPoint CalculatePointBehindTarget()
@@ -282,11 +284,16 @@ namespace Singular.Helpers
                                 new Action(ret => RunStatus.Success)
                                 )
                             ),
-                        new Action(ret => Navigator.MoveTo(location(ret)))
+                        new Action(ret => MoveWithScopedGuardStatus(location(ret)))
                         ));
         }
 
         #endregion
+
+        private static RunStatus MoveWithScopedGuardStatus(WoWPoint destination) =>
+            Navigator.ShouldFailWithScopedMoveGuard(Navigator.MoveTo(destination), Navigator.IsScopedMoveGuardActive)
+                ? RunStatus.Failure
+                : RunStatus.Success;
 
         public static Composite CreateMoveToLosBehavior(UnitSelectionDelegate toUnit)
         {
@@ -294,13 +301,7 @@ namespace Singular.Helpers
                 ret =>
                 !SingularSettings.Instance.DisableAllMovement && toUnit != null && toUnit(ret) != null && 
                 toUnit(ret) != StyxWoW.Me && !toUnit(ret).InLineOfSpellSight,
-                new Action(ret =>
-                {
-                    MoveResult result = Navigator.MoveTo(toUnit(ret).Location);
-                    return Navigator.IsScopedMoveGuardActive &&
-                           (result is MoveResult.Failed or MoveResult.PathGenerationFailed or MoveResult.ReachedDestination)
-                        ? RunStatus.Failure : RunStatus.Success;
-                }));
+                new Action(ret => MoveWithScopedGuardStatus(toUnit(ret).Location)));
         }
 
     }

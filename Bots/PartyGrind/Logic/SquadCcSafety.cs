@@ -22,18 +22,22 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 crowdControlled && ccIsInCurrentPull;
         }
 
+        internal static bool IsCenteredAoeBlocked(bool partyGrindActive, bool currentPullActive,
+            bool offensiveAoe, float aoeRadius, bool centerOverlapsPull, float distanceToCc,
+            float ccBoundingRadius, bool crowdControlled, bool ccIsInCurrentPull)
+        {
+            return IsProtectedAoeHit(partyGrindActive, currentPullActive, offensiveAoe, aoeRadius,
+                distanceToCc, ccBoundingRadius, crowdControlled,
+                ccIsInCurrentPull || (centerOverlapsPull && distanceToCc <= aoeRadius + Math.Max(0f, ccBoundingRadius)));
+        }
+
         public static bool ShouldBlockSpellCast(int spellId, ulong targetGuid)
         {
-            if (!SquadContext.IsActive || spellId <= 0 || targetGuid == 0)
+            if (!SquadContext.IsActive || spellId <= 0)
                 return false;
 
             var me = StyxWoW.Me;
-            var target = ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid);
-            if (me == null || target == null || !target.IsValid || target.Dead || !IsPullActive(me))
-                return false;
-
-            bool targetIsInPull = IsActivePullUnit(target);
-            if (!targetIsInPull)
+            if (me == null || !IsPullActive(me))
                 return false;
 
             var spell = WoWSpell.FromId(spellId);
@@ -43,16 +47,29 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (!TryGetOffensiveAoeRadius(spell, out float radius))
                 return false;
 
+            var target = targetGuid != 0
+                ? ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid)
+                : (!spell.IsSelfOnlySpell ? me.CurrentTarget : null);
+            bool selfCentered = target == null || target.IsMe || spell.IsSelfOnlySpell;
+            if (!selfCentered && (target == null || !target.IsValid || target.Dead || !IsActivePullUnit(target)))
+                return false;
+
+            WoWPoint center = selfCentered ? me.Location : target!.Location;
+            bool centerOverlapsPull = (target != null && IsActivePullUnit(target)) ||
+                ObjectManager.CachedUnits.Any(unit =>
+                    IsActivePullUnit(unit) &&
+                    unit.Location.Distance(center) <= radius + Math.Max(0f, unit.BoundingRadius));
+            if (!centerOverlapsPull)
+                return false;
+
             foreach (var unit in ObjectManager.CachedUnits)
             {
                 if (!IsHostileCcTarget(unit))
                     continue;
 
-                float distanceToCenter = unit.Location.Distance(target.Location);
-                bool inCurrentPull = IsActivePullUnit(unit) ||
-                    (targetIsInPull && distanceToCenter <= radius + Math.Max(0f, unit.BoundingRadius));
-                if (IsProtectedAoeHit(true, true, true, radius,
-                    distanceToCenter, unit.BoundingRadius, true, inCurrentPull))
+                float distanceToCenter = unit.Location.Distance(center);
+                if (IsCenteredAoeBlocked(true, true, true, radius, centerOverlapsPull,
+                    distanceToCenter, unit.BoundingRadius, true, IsActivePullUnit(unit)))
                 {
                     Logging.WriteDebug("[PartyGrind] Suppressed offensive AoE spell {0} ({1}) near active CC target {2}.",
                         spell.Name, spell.Id, unit.Name);
@@ -121,17 +138,24 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
              unit.Guid == SquadContext.ActivePullCommitGuid);
 
         private static bool IsHostileCcTarget(WoWUnit? unit) =>
-            unit != null && unit.IsValid && !unit.Dead && unit.IsCrowdControlled && unit.Attackable &&
+            unit != null && unit.IsValid && !unit.Dead &&
+            (unit.IsCrowdControlled ||
+             SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(unit.Guid) ||
+             SquadCombatCrowdControl.IsTargetReservedForCombatCc(unit.Guid)) &&
+            unit.Attackable &&
             !unit.IsFriendly && !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
             unit.ControllingPlayer == null;
 
         private static bool IsPullActive(LocalPlayer me)
         {
             if (SquadContext.ActivePullCommitGuid != 0 ||
-                (me.Combat && SquadPrePullCrowdControl.GetLocalControlledTargetGuid() == 0))
+                (me.Combat &&
+                 SquadPrePullCrowdControl.GetLocalControlledTargetGuid() == 0 &&
+                 SquadCombatCrowdControl.GetLocalControlledTargetGuid() == 0))
                 return true;
 
             return SquadContext.GetLeaderStateSnapshot()?.Members?.Any(member =>
+                member.IsConnected && !member.IsDead && !member.IsGhost &&
                 SquadPrePullCrowdControl.CountsAsActiveCombat(member.IsInCombat, member.PrePullCcTargetGuid)) == true;
         }
 
@@ -144,24 +168,49 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (effect == null || !IsOffensiveEffect(effect))
                     continue;
 
-                if (effect.RadiusIndex != 0)
-                {
-                    float effectRadius = GetRadius(effect.RadiusIndex);
-                    if (effectRadius > 0f)
-                    {
-                        isOffensiveAoe = true;
-                        radius = Math.Max(radius, effectRadius);
-                    }
-                }
-
-                if (effect.ChainTarget > 1)
-                {
+                if (AccumulateEffectRadius(effect, ref radius))
                     isOffensiveAoe = true;
-                    radius = Math.Max(radius, 10f);
+
+                if (effect.EffectType is WoWSpellEffectType.TriggerMissile or WoWSpellEffectType.TriggerSpell or
+                    WoWSpellEffectType.TriggerSpell2 or WoWSpellEffectType.TriggerSpellWithValue &&
+                    effect.TriggerSpell != 0)
+                {
+                    var triggeredSpell = WoWSpell.FromId((int)effect.TriggerSpell);
+                    if (triggeredSpell != null)
+                    {
+                        foreach (var triggeredEffect in triggeredSpell.SpellEffects)
+                        {
+                            if (triggeredEffect != null && IsDirectOffensiveEffect(triggeredEffect) &&
+                                AccumulateEffectRadius(triggeredEffect, ref radius))
+                                isOffensiveAoe = true;
+                        }
+                    }
                 }
             }
 
             return isOffensiveAoe && radius > 0f;
+        }
+
+        private static bool AccumulateEffectRadius(SpellEffect effect, ref float radius)
+        {
+            bool found = false;
+            if (effect.RadiusIndex != 0)
+            {
+                float effectRadius = GetRadius(effect.RadiusIndex);
+                if (effectRadius > 0f)
+                {
+                    found = true;
+                    radius = Math.Max(radius, effectRadius);
+                }
+            }
+
+            if (effect.ChainTarget > 1)
+            {
+                found = true;
+                radius = Math.Max(radius, 10f);
+            }
+
+            return found;
         }
 
         private static bool IsOffensiveEffect(SpellEffect effect)

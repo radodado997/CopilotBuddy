@@ -14,6 +14,7 @@ using Xunit;
 
 namespace CopilotBuddy.PartyGrind.Tests
 {
+    [Collection("DungeonBossManager")]
     public sealed class SquadDungeonModeTests : IDisposable
     {
         public SquadDungeonModeTests()

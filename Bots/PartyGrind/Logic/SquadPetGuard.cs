@@ -16,7 +16,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static long _lastPulse;
         private static readonly Dictionary<string, long> LastLogTimes = new();
         private static ulong _lastPet;
+        private static ulong _lastPetTargetGuid;
         private static long _lastSummonLog;
+
+        public static void Reset()
+        {
+            _lastPulse = 0;
+            LastLogTimes.Clear();
+            _lastPet = 0;
+            _lastPetTargetGuid = 0;
+            _lastSummonLog = 0;
+        }
 
         public static bool Active => SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(StyxWoW.Me);
 
@@ -43,7 +53,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
             }
             var leader = SquadContext.GetLeaderStateSnapshot();
-            bool valid = target != null && target.IsValid && !target.Dead && target.Attackable && !target.IsFriendly &&
+            ulong focusGuid = leader?.FocusTargetGuid ?? 0UL;
+            bool reservedForCc = target != null &&
+                (SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(target.Guid, focusGuid) ||
+                 SquadCombatCrowdControl.IsTargetReservedForCombatCc(target.Guid, focusGuid));
+            bool valid = target != null && target.IsValid && !target.Dead && !target.IsCrowdControlled &&
+                !reservedForCc && target.Attackable && !target.IsFriendly &&
                 !target.IsPlayer && !target.IsCritter && !target.IsNonCombatPet && target.ControllingPlayer == null;
             bool engaged = valid && (target!.Combat || target.IsTargetingMyPartyMember || target.IsTargetingMeOrPet);
             var (tankKnown, tankPosition) = PartyGrindBot.TryGetEffectiveTankPosition(leader, me.MapId);
@@ -82,10 +97,25 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static float GetTemporarySummonSafetyRadius(string? spell) =>
+            string.Equals(spell, "Shadowfiend", StringComparison.OrdinalIgnoreCase)
+                ? 12f
+                : SquadTankBridge.TankChaseClearance;
+
         internal static bool IsSafeTemporarySummon(bool validTarget, bool engaged, bool tankKnown,
             float tankDistance, float spawnToTarget, bool idleNearby) =>
             validTarget && engaged && tankKnown && tankDistance >= 0f && tankDistance <= 12f &&
             spawnToTarget >= 0f && spawnToTarget <= 30f && !idleNearby;
+
+        internal static bool IsIdleHostileBlockingSummon(
+            WoWPoint spawn, WoWPoint targetLocation, WoWPoint idleLocation, float clearance)
+        {
+            bool nearSpawn = MathF.Abs(idleLocation.Z - spawn.Z) <= SquadTankBridge.TankChaseHeight &&
+                             idleLocation.Distance2D(spawn) < clearance;
+            bool nearTarget = MathF.Abs(idleLocation.Z - targetLocation.Z) <= SquadTankBridge.TankChaseHeight &&
+                              idleLocation.Distance2D(targetLocation) < clearance;
+            return nearSpawn || nearTarget;
+        }
 
         public static bool AllowTemporarySummon(string spell, WoWUnit? target, WoWPoint spawn)
         {
@@ -94,7 +124,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var me = StyxWoW.Me;
             if (me == null)
                 return false;
-            bool valid = target != null && target.IsValid && !target.Dead && target.Attackable && !target.IsFriendly &&
+            bool valid = target != null && target.IsValid && !target.Dead && !target.IsCrowdControlled &&
+                target.Attackable && !target.IsFriendly &&
                 !target.IsPlayer && !target.IsCritter && !target.IsNonCombatPet && target.ControllingPlayer == null;
             bool engaged = valid && (target!.Combat || target.IsTargetingMyPartyMember || target.IsTargetingMeOrPet);
             var (tankKnown, tankPosition) = PartyGrindBot.TryGetEffectiveTankPosition(SquadContext.GetLeaderStateSnapshot(), me.MapId);
@@ -102,12 +133,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             float tankDistance = valid && tankKnown ? tankPosition.Distance(target!.Location) : -1f;
             float spawnToTarget = valid ? spawn.Distance(target!.Location) : float.MaxValue;
+            float clearance = GetTemporarySummonSafetyRadius(spell);
             bool idleNearby = !valid || spawn == WoWPoint.Zero || ObjectManager.CachedUnits.Any(u =>
                 u != null && u.IsValid && !u.Dead && u.Guid != target!.Guid && !u.Combat && u.Attackable &&
                 !u.IsFriendly && !u.IsPlayer && !u.IsCritter && !u.IsNonCombatPet && u.ControllingPlayer == null &&
                 !u.IsTargetingMeOrPet && !u.IsTargetingMyPartyMember &&
-                (u.Location.Distance(spawn) < SquadTankBridge.TankChaseClearance ||
-                 u.Location.Distance(target.Location) < SquadTankBridge.TankChaseClearance));
+                IsIdleHostileBlockingSummon(spawn, target.Location, u.Location, clearance));
             bool allowed = IsSafeTemporarySummon(valid, engaged, tankKnown, tankDistance, spawnToTarget, idleNearby);
             Log((allowed ? "temporary-summon-allowed:" : "temporary-summon-hold:") + spell,
                 target, tankKnown, tankDistance, !idleNearby);
@@ -125,7 +156,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (!Active)
                 return true;
             var target = ObjectManager.CachedUnits.Where(u => u != null && u.IsValid && !u.Dead &&
-                u.Attackable && !u.IsFriendly && u.Location.Distance(location) <= 5f &&
+                !u.IsCrowdControlled && u.Attackable && !u.IsFriendly && u.Location.Distance(location) <= 5f &&
                 (u.Combat || u.IsTargetingMyPartyMember || u.IsTargetingMeOrPet))
                 .OrderBy(u => u.Location.Distance(location)).FirstOrDefault();
             return AllowTemporarySummon(spell, target, location);
@@ -136,6 +167,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         internal static bool? DecodePassiveState(string? value) =>
             value == "1" ? true : value == "0" ? false : null;
+
+        internal static bool ShouldRunPetPulse(
+            ulong petGuid, ulong lastPetGuid, ulong petTargetGuid, ulong lastPetTargetGuid, long elapsedMs) =>
+            petGuid != 0 &&
+            (petGuid != lastPetGuid ||
+             petTargetGuid != lastPetTargetGuid ||
+             petTargetGuid != 0 && elapsedMs >= 300L ||
+             elapsedMs >= 2000L);
 
         public static void Pulse()
         {
@@ -157,11 +196,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (pet == null || !pet.IsValid || pet.Dead)
             {
                 _lastPet = 0;
+                _lastPetTargetGuid = 0;
                 return;
             }
-            if (_lastPet == pet.Guid && now - _lastPulse < 2000)
+            ulong petTargetGuid = pet.CurrentTargetGuid;
+            if (!ShouldRunPetPulse(pet.Guid, _lastPet, petTargetGuid, _lastPetTargetGuid, now - _lastPulse))
                 return;
             _lastPet = pet.Guid;
+            _lastPetTargetGuid = petTargetGuid;
             _lastPulse = now;
             string passiveResult = Lua.GetReturnVal<string>("for i=1,10 do local n,_,_,_,a=GetPetActionInfo(i); if n == 'PET_MODE_PASSIVE' or (n and n == PET_MODE_PASSIVE) then if a then return '1' else return '0' end end end return 'unknown'", 0);
             bool? passive = DecodePassiveState(passiveResult);
@@ -171,18 +213,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 Lua.DoString($"local n,_,_,token,_,allowed,enabled=GetPetActionInfo({cleaveSlot}); if not token and n==GetSpellInfo(30213) and allowed and enabled then TogglePetAutocast({cleaveSlot}) end");
                 Log("cleave-autocast-disable-requested", pet.CurrentTarget, false, -1f, false);
             }
-            bool mustFollow = pet.CurrentTargetGuid == 0 || !CanAttack(pet.CurrentTarget);
+            bool mustFollow = petTargetGuid == 0 || !CanAttack(pet.CurrentTarget);
             DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
                 "[Dungeon Pet Decision] observed owner={0}:{1}@{2} pet={3}:{4}@{5} petTarget={6} passiveBefore={7} followRequested={8}",
-                me.Name, me.Guid, me.Location, pet.Name, pet.Guid, pet.Location, pet.CurrentTargetGuid, passive?.ToString() ?? "unknown", mustFollow));
-            if (mustFollow)
+                me.Name, me.Guid, me.Location, pet.Name, pet.Guid, pet.Location, petTargetGuid, passive?.ToString() ?? "unknown", mustFollow));
+            if (passive != true)
                 Lua.DoString("PetPassiveMode()");
             if (mustFollow)
             {
                 Lua.DoString("PetFollow()");
                 Log("passive-follow-requested", pet.CurrentTarget, false, -1f, false);
             }
-            else
+            else if (passive != true)
                 Log("passive-requested", pet.CurrentTarget, false, -1f, true);
         }
 

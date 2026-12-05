@@ -74,6 +74,15 @@ namespace Styx.WoWInternals
             return petAction != null && Lua.GetReturnVal<bool>(string.Format("return GetPetActionInfo({0})", petAction.ActionBarIndex + 1), 4U);
         }
 
+        public static bool IsControlOrWithdrawalAction(string action) =>
+            string.Equals(action, "Follow", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(action, "Passive", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(action, "Wait", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(action, "Stay", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(action, "Move To", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(action, "Dismiss", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(action, "Dismiss Pet", StringComparison.OrdinalIgnoreCase);
+
         public static bool CanPetBeDismissed
         {
             get { return StyxWoW.Me.GotAlivePet && Lua.GetReturnVal<bool>("return PetCanBeDismissed()", 0U); }

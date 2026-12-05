@@ -5,11 +5,10 @@ namespace CopilotBuddy.PartyGrind.Tests
 {
     public sealed class CastInfoLuaTests
     {
-        // WotLK's CastingBarFrame consumes castID in slot 8 and notInterruptible in slot 9.
         [Fact]
         public void InterruptibilityReadsTheNinthSlotAndRequiresACast()
         {
-            Assert.Equal("local n,_,_,_,_,_,_,_,blocked = UnitCastingInfo('target'); if n and not blocked then return 1 else return 0 end",
+            Assert.Equal("local n,_,_,_,_,_,_,_,blocked = UnitCastingInfo('target'); if n then if not blocked then return 1 else return 0 end end; local cn,_,_,_,_,_,_,cblocked = UnitChannelInfo('target'); if cn and not cblocked then return 1 else return 0 end",
                 CastInfoLua.Interruptible("target"));
         }
 

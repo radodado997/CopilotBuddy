@@ -44,9 +44,22 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             Assert.True(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, false, SquadTankBridge.DungeonPullAction.Approach));
             Assert.True(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, false, SquadTankBridge.DungeonPullAction.CastOpener));
+            Assert.False(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, false, hasWaitablePullSpell: false, SquadTankBridge.DungeonPullAction.Approach));
+            Assert.False(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, false, hasWaitablePullSpell: false, SquadTankBridge.DungeonPullAction.CastOpener));
             Assert.False(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, true, SquadTankBridge.DungeonPullAction.Approach));
             Assert.False(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Paladin, false, SquadTankBridge.DungeonPullAction.AbandonAndBlacklist));
             Assert.False(SquadTankBridge.ShouldHoldPaladinDungeonPull(WoWClass.Warrior, false, SquadTankBridge.DungeonPullAction.Approach));
+        }
+
+        [Fact]
+        public void PostGraceAdvanceHoldEscalatesAfterStallTimeout()
+        {
+            long holdStarted = 0;
+            Assert.False(PartyGrindBot.IsPostGraceAdvanceHoldStalled(ref holdStarted, 1000L, 4000L));
+            Assert.Equal(1000L, holdStarted);
+            Assert.False(PartyGrindBot.IsPostGraceAdvanceHoldStalled(ref holdStarted, 4999L, 4000L));
+            Assert.True(PartyGrindBot.IsPostGraceAdvanceHoldStalled(ref holdStarted, 5000L, 4000L));
+            Assert.Equal(0L, holdStarted);
         }
 
         [Fact]
@@ -100,17 +113,23 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(SquadTankBridge.IsTankChasePathSafe(from,
                 new[] { new WoWPoint(130f, 100f, 0f) }, new[] { hostile }));
             Assert.False(SquadTankBridge.IsTankChasePathSafe(from,
-                new[] { new WoWPoint(130f, 100f, 0f), new WoWPoint(100f, 130f, 0f) }, new[] { hostile }));
+                new[] { new WoWPoint(100f, 130f, 0f), new WoWPoint(130f, 100f, 0f) }, new[] { hostile }));
             Assert.True(SquadTankBridge.IsTankChasePathSafe(from,
                 new[] { new WoWPoint(100f, 130f, 0f) }, new[] { hostile }));
             Assert.True(SquadTankBridge.IsTankChasePathSafe(new WoWPoint(125f, 100f, 0f),
                 new[] { new WoWPoint(110f, 100f, 0f) }, new[] { hostile }));
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(new WoWPoint(140f, 100f, 20f),
+                new[] { new WoWPoint(110f, 100f, 0f), new WoWPoint(130f, 100f, 0f) }, new[] { hostile }));
             Assert.False(SquadTankBridge.IsTankChasePathSafe(new WoWPoint(125f, 100f, 0f),
                 new[] { new WoWPoint(130f, 100f, 0f) }, new[] { hostile }));
             Assert.True(SquadTankBridge.IsTankChasePathSafe(from,
                 new[] { new WoWPoint(140f, 100f, 0f) }, new[] { new WoWPoint(140f, 100f, 30f) }));
             Assert.True(SquadTankBridge.IsTankChasePathSafe(from,
                 new[] { new WoWPoint(140f, 100f, 0f) }, Array.Empty<WoWPoint>()));
+            Assert.False(SquadTankBridge.IsTankChasePathSafe(
+                new WoWPoint(110f, 100f, 0f),
+                new[] { new WoWPoint(130f, 100f, 0f), new WoWPoint(111f, 100f, 0f) },
+                new[] { hostile }));
         }
 
         [Fact]
@@ -304,7 +323,7 @@ namespace CopilotBuddy.PartyGrind.Tests
         public void DungeonPullOpener_PrefersSingleTargetSpellWhenTheTargetHasPackNeighbours()
         {
             string[] packed = SquadTankBridge.GetPullSpellPriority(WoWClass.Paladin, isolatedTarget: false);
-            Assert.Equal(new[] { "Exorcism", "Hand of Reckoning" }, packed);
+            Assert.Equal(new[] { "Hand of Reckoning", "Exorcism" }, packed);
 
             string[] packedUndead = SquadTankBridge.GetPullSpellPriority(
                 WoWClass.Paladin, isolatedTarget: false, targetIsUndeadOrDemon: true);

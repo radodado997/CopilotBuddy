@@ -989,8 +989,6 @@ namespace Styx.WoWInternals.WoWObjects
                 if (string.IsNullOrEmpty(unitId))
                     return false;
 
-                // 3.3.5 UnitCastingInfo returns castID eighth and notInterruptible ninth.
-                // A missing cast or a failed Lua read must never be treated as interruptible.
                 var result = Lua.GetReturnVal<int>(CastInfoLua.Interruptible(unitId), 0);
                 return result == 1;
             }

@@ -473,6 +473,10 @@ namespace Styx.Logic.Pathing
 		internal static Func<WoWPoint, bool>? ScopedMoveGuard;
 		public static bool IsScopedMoveGuardActive => ScopedMoveGuard != null;
 
+		public static bool ShouldFailWithScopedMoveGuard(MoveResult result, bool scopedMoveGuardActive) =>
+			scopedMoveGuardActive &&
+			(result is MoveResult.Failed or MoveResult.PathGenerationFailed or MoveResult.ReachedDestination);
+
 		public static MoveResult MoveTo(WoWPoint destination, float precision, string destinationName)
 		{
 			if (ScopedMoveGuard != null && !ScopedMoveGuard(destination))

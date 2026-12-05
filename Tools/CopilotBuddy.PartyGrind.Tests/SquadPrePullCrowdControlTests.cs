@@ -31,14 +31,14 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Theory]
-        [InlineData(0f, 0f, 0f, 20f, 0f, 0f, true)]
+        [InlineData(0f, 0f, 0f, 55f, 0f, 0f, true)]
         [InlineData(0f, 0f, 0f, 10f, 0f, 7f, false)]
-        [InlineData(0f, 0f, 0f, 24f, 0f, 5f, true)]
-        [InlineData(0f, 0f, 0f, 26f, 0f, 0f, false)]
-        public void CcCandidatesMustBeNearbyAndOnTheSameLevel(
+        [InlineData(0f, 0f, 0f, 59f, 0f, 5f, true)]
+        [InlineData(0f, 0f, 0f, 61f, 0f, 0f, false)]
+        public void CcCandidatesMustBeApproachableAndOnTheSameLevel(
             float memberX, float memberY, float memberZ, float unitX, float unitY, float unitZ, bool expected)
         {
-            Assert.Equal(expected, SquadPrePullCrowdControl.IsSameLevelAndNear(
+            Assert.Equal(expected, SquadPrePullCrowdControl.IsCcTargetApproachable(
                 new WoWPoint(memberX, memberY, memberZ), new WoWPoint(unitX, unitY, unitZ)));
         }
 
@@ -47,8 +47,10 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             Assert.True(SquadPrePullCrowdControl.IsCcTargetInPullPack(
                 new WoWPoint(9f, 0f, 0f), new WoWPoint(0f, 0f, 0f)));
+            Assert.True(SquadPrePullCrowdControl.IsCcTargetInPullPack(
+                new WoWPoint(14f, 0f, 0f), new WoWPoint(0f, 0f, 0f)));
             Assert.False(SquadPrePullCrowdControl.IsCcTargetInPullPack(
-                new WoWPoint(11f, 0f, 0f), new WoWPoint(0f, 0f, 0f)));
+                new WoWPoint(15f, 0f, 0f), new WoWPoint(0f, 0f, 0f)));
             Assert.True(SquadPrePullCrowdControl.IsCcTargetApproachable(
                 new WoWPoint(0f, 0f, 0f), new WoWPoint(60f, 0f, 0f)));
             Assert.False(SquadPrePullCrowdControl.IsCcTargetApproachable(
@@ -58,17 +60,6 @@ namespace CopilotBuddy.PartyGrind.Tests
                 new WoWPoint(0f, 0f, 0f), new WoWPoint(40f, 0f, 0f), "Polymorph");
             Assert.Equal(28f, step.Distance(new WoWPoint(40f, 0f, 0f)), 2);
             Assert.True(step.X > 0f && step.X < 40f);
-        }
-
-        [Fact]
-        public void SpellRangeAllowsTargetsOutsideTheFormerTwentyFiveYardCutoff()
-        {
-            var caster = new WoWPoint(0f, 0f, 0f);
-            var target = new WoWPoint(26f, 0f, 0f);
-
-            Assert.False(SquadPrePullCrowdControl.IsSameLevelAndNear(caster, target));
-            Assert.True(SquadPrePullCrowdControl.IsSameLevelAndNear(caster, target,
-                SquadPrePullCrowdControl.GetCcAssignmentRange("Polymorph")));
         }
 
         [Theory]
@@ -82,10 +73,6 @@ namespace CopilotBuddy.PartyGrind.Tests
         public void CcAssignmentUsesStableSpellRange(string spellName, float expectedRange)
         {
             Assert.Equal(expectedRange, SquadPrePullCrowdControl.GetCcAssignmentRange(spellName));
-            Assert.Equal(expectedRange > 0f,
-                SquadPrePullCrowdControl.IsSameLevelAndNear(
-                    new WoWPoint(0f, 0f, 0f), new WoWPoint(expectedRange > 0f ? expectedRange : 1f, 0f, 0f),
-                    SquadPrePullCrowdControl.GetCcAssignmentRange(spellName)));
         }
 
         [Theory]
@@ -109,16 +96,18 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Theory]
-        [InlineData(false, false, false, false, false)]
-        [InlineData(true, false, false, false, true)]
-        [InlineData(true, false, false, true, false)]
-        [InlineData(true, true, false, true, true)]
-        [InlineData(true, true, true, true, false)]
+        [InlineData(false, false, false, false, false, false)]
+        [InlineData(true, false, false, false, false, true)]
+        [InlineData(true, false, false, true, false, false)]
+        [InlineData(true, true, false, true, false, true)]
+        [InlineData(true, true, false, true, true, false)]
+        [InlineData(true, true, true, true, false, false)]
         public void ActiveCcIsNotReleasedByBarrierTimeout(
-            bool hasAssignments, bool anyControlled, bool allControlled, bool barrierExpired, bool expected)
+            bool hasAssignments, bool anyControlled, bool allControlled,
+            bool barrierExpired, bool hardBarrierExpired, bool expected)
         {
             Assert.Equal(expected, SquadPrePullCrowdControl.ShouldHoldForPrePullAssignments(
-                hasAssignments, anyControlled, allControlled, barrierExpired));
+                hasAssignments, anyControlled, allControlled, barrierExpired, hardBarrierExpired));
         }
 
         [Theory]
@@ -129,6 +118,96 @@ namespace CopilotBuddy.PartyGrind.Tests
         public void PrePullMarkerBarrierHasBoundedFallback(long started, long now, bool expected)
         {
             Assert.Equal(expected, SquadPrePullCrowdControl.HasPrePullBarrierExpired(started, now));
+        }
+
+        [Theory]
+        [InlineData(1000L, 15999L, false)]
+        [InlineData(1000L, 16000L, true)]
+        public void PartialPrePullBarrierAlsoHasHardCeiling(long started, long now, bool expected)
+        {
+            Assert.Equal(expected, SquadPrePullCrowdControl.HasPrePullHardBarrierExpired(started, now));
+        }
+
+        [Theory]
+        [InlineData(true, true, SquadPhase.DungeonClearing, true)]
+        [InlineData(true, false, SquadPhase.Grinding, false)]
+        [InlineData(true, true, SquadPhase.Grinding, false)]
+        [InlineData(false, true, SquadPhase.DungeonClearing, false)]
+        [InlineData(true, true, null, false)]
+        public void PrePullCcIsRestrictedToDungeonClearingMode(
+            bool squadActive, bool dungeonModeActive, SquadPhase? phase, bool expected)
+        {
+            Assert.Equal(expected, SquadPrePullCrowdControl.IsFeatureActive(squadActive, dungeonModeActive, phase));
+        }
+
+        [Theory]
+        [InlineData(false, 1000L, 1000L, false, false, 1200L, "NotInProgress")]
+        [InlineData(true, 1000L, 1000L, false, true, 1400L, "HoldDuringCastOrGrace")]
+        [InlineData(true, 1000L, 1000L, false, false, 1400L, "HoldDuringCastOrGrace")]
+        [InlineData(true, 1000L, 2500L, false, false, 3100L, "HoldDuringCastOrGrace")]
+        [InlineData(true, 1000L, 2500L, true, false, 2600L, "Succeeded")]
+        [InlineData(true, 1000L, 2500L, false, false, 3500L, "FailedOrTimedOut")]
+        public void EvaluateLocalCastOutcomeHoldsDuringCastAndAuraGraceThenBacksOff(
+            bool matchesTarget, long castStarted, long lastActive, bool crowdControlled,
+            bool isCasting, long now, string expected)
+        {
+            Assert.Equal(expected, SquadPrePullCrowdControl.EvaluateLocalCastOutcome(
+                matchesTarget, castStarted, lastActive, crowdControlled, isCasting, now).ToString());
+        }
+
+        [Theory]
+        [InlineData(true, 1000L, 1000L, false, false, 1942L, 1500L, "HoldDuringCastOrGrace")]
+        [InlineData(true, 1000L, 1000L, false, false, 3399L, 1500L, "HoldDuringCastOrGrace")]
+        [InlineData(true, 1000L, 1000L, true, false, 2500L, 1500L, "Succeeded")]
+        [InlineData(true, 1000L, 1000L, false, false, 3401L, 1500L, "FailedOrTimedOut")]
+        public void EvaluateLocalCastOutcomeAccountsForLongSpellCastTime(
+            bool matchesTarget, long castStarted, long lastActive, bool crowdControlled,
+            bool isCasting, long now, long expectedCastMs, string expected)
+        {
+            Assert.Equal(expected, SquadPrePullCrowdControl.EvaluateLocalCastOutcome(
+                matchesTarget, castStarted, lastActive, crowdControlled, isCasting, now, expectedCastMs).ToString());
+        }
+
+        [Fact]
+        public void EvaluateLocalCastOutcomeFailsFastAndUsesShortRetryWhenCastNeverStarted()
+        {
+            Assert.Equal(
+                SquadPrePullCrowdControl.LocalCcCastOutcome.HoldDuringCastOrGrace,
+                SquadPrePullCrowdControl.EvaluateLocalCastOutcome(
+                    true, 1000L, 1000L, false, false, 1500L, 1500L, castObservedActive: false));
+            Assert.Equal(
+                SquadPrePullCrowdControl.LocalCcCastOutcome.FailedOrTimedOut,
+                SquadPrePullCrowdControl.EvaluateLocalCastOutcome(
+                    true, 1000L, 1000L, false, false, 1700L, 1500L, castObservedActive: false));
+
+            long unstartedStamp = SquadPrePullCrowdControl.ComputeRetryAttemptStamp(10_000L, castObservedActive: false);
+            long observedStamp = SquadPrePullCrowdControl.ComputeRetryAttemptStamp(10_000L, castObservedActive: true);
+            Assert.True(unstartedStamp < observedStamp);
+            Assert.Equal(10_000L, observedStamp);
+        }
+
+        [Theory]
+        [InlineData(0d, true)]
+        [InlineData(1500d, true)]
+        [InlineData(2000d, true)]
+        [InlineData(2001d, false)]
+        [InlineData(60000d, false)]
+        public void CrowdControlCooldownReadinessRejectsLongCooldowns(double cooldownMs, bool expected)
+        {
+            Assert.Equal(expected, SquadPrePullCrowdControl.IsCrowdControlCooldownReady(cooldownMs));
+        }
+
+        [Theory]
+        [InlineData(false, true, false, 0UL, 0UL, true)]
+        [InlineData(true, true, false, 100UL, 100UL, false)]
+        [InlineData(true, true, true, 100UL, 100UL, true)]
+        [InlineData(true, false, false, 200UL, 100UL, false)]
+        [InlineData(true, false, false, 100UL, 100UL, true)]
+        public void MarkerAuthorityRequiresLeaderRightsWhenInGroup(
+            bool isInGroup, bool isCoordinator, bool localCanMark, ulong groupLeader, ulong coordinator, bool expected)
+        {
+            Assert.Equal(expected, SquadPrePullCrowdControl.ResolveMarkerAuthority(
+                isInGroup, isCoordinator, localCanMark, groupLeader, coordinator));
         }
     }
 }

@@ -25,20 +25,171 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             public int Marker;
         }
 
+        internal enum LocalCcCastOutcome
+        {
+            NotInProgress,
+            HoldDuringCastOrGrace,
+            Succeeded,
+            FailedOrTimedOut
+        }
+
         private static readonly Dictionary<ulong, (int Marker, long ExpiresUtcMs)> MarkerCache = new();
         private static readonly Dictionary<ulong, (int Marker, long SinceUtcMs)> OwnMarkers = new();
         private static readonly Dictionary<ulong, long> CastAttemptUtcMs = new();
+        private static readonly Dictionary<ulong, long> MarkerWaitStartedUtcMs = new();
+        private static readonly HashSet<(ulong FocusGuid, ulong TargetGuid)> ExpiredMarkerBarrierKeys = new();
         private static readonly Dictionary<ulong, long> PullWaitStartedUtcMs = new();
+        private static readonly HashSet<ulong> ExpiredPullBarrierGuids = new();
         private static readonly Dictionary<string, long> DecisionLogTimes = new(StringComparer.Ordinal);
+        private static (bool CanMark, long ExpiresUtcMs) _markerAuthorityCache;
         private static ulong _localCcTargetGuid;
+        private static string _localCcSpellName = string.Empty;
         private static long _localCcCastUtcMs;
+        private static long _localCcCastLastSeenActiveUtcMs;
+        private static long _localCcExpectedCastMs;
+        private static bool _localCcCastObservedActive;
         private static bool _localCcAuraObserved;
+        private static readonly HashSet<ulong> LastReservedTargetGuids = new();
+        private static long _lastReservedUpdatedUtcMs;
+        private static ulong _lastBarrierFocusGuid;
         private const long MarkerCacheMs = 250L;
+        private const long MarkerAuthorityCacheMs = 500L;
         private const long FailedCastRetryMs = 8000L;
+        private const long ShortFailedCastRetryMs = 600L;
+        private const long CastStartGraceMs = 600L;
+        private const long AuraAppearGraceMs = 900L;
+        private const long ReservedTargetTtlMs = 2000L;
         private const long CcCombatGraceMs = 6000L;
         private const long PullBarrierTimeoutMs = 10000L;
+        private const long PartialPullBarrierTimeoutMs = 15000L;
+        private const long WaitEntryRetentionMs = 60000L;
         private const float CcCandidateApproachRange = 60f;
-        private const float CcTargetPackRadius = 10f;
+        private const float CcTargetPackRadius = 14f;
+
+        public static void Reset()
+        {
+            MarkerCache.Clear();
+            OwnMarkers.Clear();
+            CastAttemptUtcMs.Clear();
+            MarkerWaitStartedUtcMs.Clear();
+            ExpiredMarkerBarrierKeys.Clear();
+            PullWaitStartedUtcMs.Clear();
+            ExpiredPullBarrierGuids.Clear();
+            DecisionLogTimes.Clear();
+            LastReservedTargetGuids.Clear();
+            _lastReservedUpdatedUtcMs = 0;
+            _lastBarrierFocusGuid = 0;
+            _markerAuthorityCache = default;
+            ClearLocalCastState();
+        }
+
+        internal static bool IsFeatureActive(bool squadActive, bool dungeonModeActive, SquadPhase? phase) =>
+            squadActive && dungeonModeActive && phase == SquadPhase.DungeonClearing;
+
+        internal static bool IsCrowdControlCooldownReady(double cooldownTimeLeftMs) =>
+            cooldownTimeLeftMs <= 2000d;
+
+        internal static bool IsLocalCrowdControlSpellReady(string spellName)
+        {
+            if (string.IsNullOrEmpty(spellName) || !SpellManager.HasSpell(spellName))
+                return false;
+
+            WoWSpell? spell = SpellManager.GetSpellByName(spellName);
+            return spell != null && IsCrowdControlCooldownReady(spell.CooldownTimeLeft.TotalMilliseconds);
+        }
+
+        internal static bool ShouldAdvertiseLocalCrowdControlSpell(string spellName)
+        {
+            if (string.IsNullOrEmpty(spellName) || !SpellManager.HasSpell(spellName))
+                return false;
+
+            if ((_localCcTargetGuid != 0 && string.Equals(spellName, _localCcSpellName, StringComparison.OrdinalIgnoreCase)) ||
+                SquadCombatCrowdControl.IsCastingLocalCrowdControlSpell(spellName))
+                return true;
+
+            return IsLocalCrowdControlSpellReady(spellName);
+        }
+
+        internal static LocalCcCastOutcome EvaluateLocalCastOutcome(
+            bool matchesActiveTarget, long castStartedUtcMs, long lastSeenActiveUtcMs,
+            bool targetCrowdControlled, bool isCastingAssignedSpell, long nowUtcMs,
+            long expectedCastDurationMs = 0L, bool castObservedActive = true)
+        {
+            if (!matchesActiveTarget || castStartedUtcMs <= 0)
+                return LocalCcCastOutcome.NotInProgress;
+
+            if (targetCrowdControlled)
+                return LocalCcCastOutcome.Succeeded;
+
+            if (isCastingAssignedSpell)
+                return LocalCcCastOutcome.HoldDuringCastOrGrace;
+
+            if (castObservedActive && expectedCastDurationMs > 0 && nowUtcMs >= castStartedUtcMs &&
+                nowUtcMs - castStartedUtcMs <= expectedCastDurationMs + AuraAppearGraceMs)
+                return LocalCcCastOutcome.HoldDuringCastOrGrace;
+
+            if (nowUtcMs - castStartedUtcMs <= CastStartGraceMs ||
+                (castObservedActive && lastSeenActiveUtcMs > 0 && nowUtcMs - lastSeenActiveUtcMs <= AuraAppearGraceMs))
+                return LocalCcCastOutcome.HoldDuringCastOrGrace;
+
+            return LocalCcCastOutcome.FailedOrTimedOut;
+        }
+
+        internal static long ComputeRetryAttemptStamp(long nowUtcMs, bool castObservedActive) =>
+            castObservedActive ? nowUtcMs : nowUtcMs - FailedCastRetryMs + ShortFailedCastRetryMs;
+
+        internal static bool TryPrepareAndDispatchCcCast(
+            LocalPlayer me,
+            WoWUnit target,
+            string spellName,
+            long nowUtcMs,
+            Dictionary<ulong, long> castAttemptUtcMs,
+            out bool holdTick,
+            out long expectedCastMs)
+        {
+            if (me.IsMoving)
+            {
+                Navigator.Clear();
+                WoWMovement.MoveStop();
+                holdTick = true;
+                expectedCastMs = 0;
+                return false;
+            }
+
+            if (!me.IsSafelyFacing(target, 70f))
+                target.Face();
+
+            if (!IsLocalCrowdControlSpellReady(spellName) || !SpellManager.CanCast(spellName, target, true, false))
+            {
+                holdTick = false;
+                expectedCastMs = 0;
+                return false;
+            }
+
+            if (!SpellManager.Cast(spellName, target))
+            {
+                castAttemptUtcMs[target.Guid] = ComputeRetryAttemptStamp(nowUtcMs, castObservedActive: false);
+                holdTick = false;
+                expectedCastMs = 0;
+                return false;
+            }
+
+            holdTick = true;
+            expectedCastMs = SpellManager.GetSpellByName(spellName)?.CastTime ?? 1500U;
+            SquadPartySyncService.MarkActivity();
+            return true;
+        }
+
+        private static void ClearLocalCastState()
+        {
+            _localCcTargetGuid = 0;
+            _localCcSpellName = string.Empty;
+            _localCcCastUtcMs = 0;
+            _localCcCastLastSeenActiveUtcMs = 0;
+            _localCcExpectedCastMs = 0;
+            _localCcCastObservedActive = false;
+            _localCcAuraObserved = false;
+        }
 
         internal static bool CountsAsActiveCombat(bool isInCombat, ulong prePullCcTargetGuid) =>
             isInCombat && prePullCcTargetGuid == 0;
@@ -71,18 +222,21 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (pullFocus != null && pullFocus.Guid != guid &&
                 (pullFocus.Combat || pullFocus.IsTargetingMyPartyMember || pullFocus.IsTargetingMeOrPet))
             {
-                _localCcTargetGuid = 0;
-                _localCcCastUtcMs = 0;
-                _localCcAuraObserved = false;
+                ClearLocalCastState();
+                return 0;
+            }
+
+            var me = StyxWoW.Me;
+            if (me != null && HasUnrelatedHostileTargetingMe(me, guid, leader?.FocusTargetGuid ?? 0UL))
+            {
+                ClearLocalCastState();
                 return 0;
             }
 
             var target = ObjectManager.GetObjectByGuid<WoWUnit>(guid);
             if (target == null || !target.IsValid || target.Dead)
             {
-                _localCcTargetGuid = 0;
-                _localCcCastUtcMs = 0;
-                _localCcAuraObserved = false;
+                ClearLocalCastState();
                 return 0;
             }
 
@@ -94,39 +248,63 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (_localCcAuraObserved || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _localCcCastUtcMs > CcCombatGraceMs)
             {
-                _localCcTargetGuid = 0;
-                _localCcCastUtcMs = 0;
-                _localCcAuraObserved = false;
+                ClearLocalCastState();
                 return 0;
             }
 
             return guid;
         }
 
+        internal static bool HasUnrelatedHostileTargetingMe(LocalPlayer me, ulong ccTargetGuid, ulong focusGuid)
+        {
+            foreach (var unit in ObjectManager.CachedUnits)
+            {
+                if (unit == null || !unit.IsValid || unit.Dead || !unit.Attackable || unit.IsFriendly ||
+                    unit.IsPlayer || unit.IsPet || unit.IsNonCombatPet || unit.IsCritter ||
+                    unit.ControllingPlayer != null || unit.IsCrowdControlled)
+                    continue;
+
+                if (unit.Guid == ccTargetGuid || unit.Guid == focusGuid)
+                    continue;
+
+                if (unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember)
+                    return true;
+            }
+
+            return false;
+        }
+
         public static bool TryRunLocalTick(ulong focusGuid)
         {
             var me = StyxWoW.Me;
             var leader = SquadContext.GetLeaderStateSnapshot();
+            if (!IsFeatureActive(SquadContext.IsActive, SquadContext.IsDungeonModeActive, leader?.Phase) ||
+                me == null || me.Dead || me.IsGhost)
+            {
+                ClearLocalCastState();
+                return false;
+            }
+
             ulong localCcTargetGuid = GetLocalControlledTargetGuid();
             bool localCcSetupActive = localCcTargetGuid != 0;
             bool partyAlreadyEngaged = leader?.Members?.Any(member =>
                 CountsAsActiveCombat(member.IsInCombat, member.PrePullCcTargetGuid)) == true;
-            if (!SquadContext.IsActive || me == null || me.Dead || me.IsGhost ||
-                (me.Combat && !localCcSetupActive) || SquadContext.ActivePullCommitGuid != 0 || partyAlreadyEngaged ||
-                (leader?.Phase != SquadPhase.Grinding && leader?.Phase != SquadPhase.DungeonClearing))
+            if ((me.Combat && !localCcSetupActive) || SquadContext.ActivePullCommitGuid != 0 || partyAlreadyEngaged)
                 return false;
 
-            CleanupExpiredMarkers();
             if (focusGuid == 0)
                 focusGuid = ResolvePullFocus(leader);
             if (focusGuid == 0)
             {
+                CleanupExpiredMarkers(null);
                 Trace("no-focus:" + me.Guid, "member={0} action=skip reason=no-pull-focus", me.Name);
                 return false;
             }
 
             List<Assignment> plan = BuildPlan(focusGuid, leader);
-            if (SquadContext.IsCoordinator)
+            CleanupExpiredMarkers(plan.Select(a => a.TargetGuid).ToHashSet());
+            bool coordinatorCanMark = CoordinatorHasMarkerAuthority(leader);
+            if (SquadContext.IsCoordinator && coordinatorCanMark)
                 EnsurePlannedMarkers(plan);
             Assignment? local = plan.FirstOrDefault(a => a.MemberGuid == me.Guid);
             if (local == null)
@@ -155,94 +333,127 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 me.Name, me.Class, target.Name + ":" + target.Guid, local.Marker, local.SpellName, focusGuid,
                 me.Location, target.Location);
 
-            int marker = ReadMarker(target, fresh: false);
-            if (marker != local.Marker)
+            bool isCastingAssigned = me.IsCasting &&
+                (me.CastingSpell == null ||
+                 string.Equals(me.CastingSpell.Name, local.SpellName, StringComparison.OrdinalIgnoreCase));
+            if (isCastingAssigned && _localCcTargetGuid == target.Guid)
             {
-                _localCcTargetGuid = target.Guid;
-                _localCcCastUtcMs = now;
-                _localCcAuraObserved = false;
-                bool barrierExpired = IsBarrierExpired(focusGuid, now);
-                if (marker != 0)
+                _localCcCastLastSeenActiveUtcMs = now;
+                _localCcCastObservedActive = true;
+            }
+
+            LocalCcCastOutcome activeOutcome = EvaluateLocalCastOutcome(
+                _localCcTargetGuid == target.Guid,
+                _localCcCastUtcMs,
+                _localCcCastLastSeenActiveUtcMs,
+                target.IsCrowdControlled,
+                isCastingAssigned,
+                now,
+                _localCcExpectedCastMs,
+                _localCcCastObservedActive);
+            switch (activeOutcome)
+            {
+                case LocalCcCastOutcome.HoldDuringCastOrGrace:
+                    return true;
+                case LocalCcCastOutcome.Succeeded:
+                    CastAttemptUtcMs.Remove(target.Guid);
+                    _localCcAuraObserved = true;
+                    _localCcCastLastSeenActiveUtcMs = now;
+                    return false;
+                case LocalCcCastOutcome.FailedOrTimedOut:
+                    bool observed = _localCcCastObservedActive;
+                    CastAttemptUtcMs[target.Guid] = ComputeRetryAttemptStamp(now, observed);
+                    ClearLocalCastState();
+                    Trace("cast-timeout:" + me.Guid,
+                        "member={0} action=backoff reason=cc-aura-not-observed spell={1} target={2}:{3} castObserved={4}",
+                        me.Name, local.SpellName, target.Name, target.Guid, observed);
+                    return false;
+            }
+
+            var markerBarrierKey = (focusGuid, target.Guid);
+            if (coordinatorCanMark)
+            {
+                int marker = ReadMarker(target, fresh: false);
+                if (marker != local.Marker)
                 {
-                    Trace("marker-conflict:" + me.Guid,
-                        "member={0} action=hold reason=marker-conflict target={1}:{2} currentMarker={3} wantedMarker={4}",
-                        me.Name, target.Name, target.Guid, marker, local.Marker);
-                    if (!barrierExpired)
-                        return true;
-                }
-                else if (!SquadContext.IsCoordinator)
-                {
-                    Trace("marker-await:" + me.Guid,
-                        "member={0} action=hold reason=await-coordinator-marker target={1}:{2} wantedMarker={3}",
-                        me.Name, target.Name, target.Guid, local.Marker);
-                    if (!barrierExpired)
-                        return true;
-                }
-                else
-                {
-                    if (!SetMarker(target, local.Marker))
+                    bool barrierExpired = ExpiredMarkerBarrierKeys.Contains(markerBarrierKey) ||
+                        IsWaitBarrierExpired(MarkerWaitStartedUtcMs, focusGuid, now);
+                    if (marker != 0)
                     {
-                        Trace("marker-failed:" + me.Guid,
-                            "member={0} action=hold reason=marker-set-failed target={1}:{2} wantedMarker={3}",
+                        Trace("marker-conflict:" + me.Guid,
+                            "member={0} action=hold reason=marker-conflict target={1}:{2} currentMarker={3} wantedMarker={4}",
+                            me.Name, target.Name, target.Guid, marker, local.Marker);
+                        if (!barrierExpired)
+                            return true;
+                    }
+                    else if (!SquadContext.IsCoordinator)
+                    {
+                        Trace("marker-await:" + me.Guid,
+                            "member={0} action=hold reason=await-coordinator-marker target={1}:{2} wantedMarker={3}",
                             me.Name, target.Name, target.Guid, local.Marker);
                         if (!barrierExpired)
                             return true;
                     }
                     else
                     {
-                        OwnMarkers[target.Guid] = (local.Marker, now);
-                        Trace("marker-set:" + me.Guid,
-                            "member={0} action=marker-set target={1}:{2} marker={3}",
-                            me.Name, target.Name, target.Guid, local.Marker);
-                        return true;
+                        if (!SetMarker(target, local.Marker))
+                        {
+                            Trace("marker-failed:" + me.Guid,
+                                "member={0} action=hold reason=marker-set-failed target={1}:{2} wantedMarker={3}",
+                                me.Name, target.Name, target.Guid, local.Marker);
+                            if (!barrierExpired)
+                                return true;
+                        }
+                        else
+                        {
+                            OwnMarkers[target.Guid] = (local.Marker, now);
+                            MarkerWaitStartedUtcMs.Remove(focusGuid);
+                            ExpiredMarkerBarrierKeys.Remove(markerBarrierKey);
+                            Trace("marker-set:" + me.Guid,
+                                "member={0} action=marker-set target={1}:{2} marker={3}",
+                                me.Name, target.Name, target.Guid, local.Marker);
+                            return true;
+                        }
                     }
+
+                    ExpiredMarkerBarrierKeys.Add(markerBarrierKey);
+                    Trace("marker-timeout-continue:" + me.Guid,
+                        "member={0} action=continue reason=marker-timeout-without-assignment-icon target={1}:{2}",
+                        me.Name, target.Name, target.Guid);
                 }
-
-                Trace("marker-timeout-continue:" + me.Guid,
-                    "member={0} action=continue reason=marker-timeout-without-assignment-icon target={1}:{2}",
-                    me.Name, target.Name, target.Guid);
+                else
+                {
+                    ExpiredMarkerBarrierKeys.Remove(markerBarrierKey);
+                }
             }
-
-            if (_localCcTargetGuid != target.Guid)
-            {
-                _localCcTargetGuid = target.Guid;
-                _localCcCastUtcMs = now;
-                _localCcAuraObserved = false;
-            }
-            else
-            {
-                _localCcCastUtcMs = now;
-            }
-            if (!AllAssignmentsReserved(plan, leader, me.Guid, _localCcTargetGuid))
-            {
-                if (!IsBarrierExpired(focusGuid, now))
-                    return true;
-                Trace("marker-barrier-fallback:" + me.Guid,
-                    "member={0} action=continue reason=marker-barrier-timeout focus={1}", me.Name, focusGuid);
-            }
-            PullWaitStartedUtcMs.Remove(focusGuid);
+            MarkerWaitStartedUtcMs.Remove(focusGuid);
 
             if (target.IsCrowdControlled)
             {
-                _localCcTargetGuid = target.Guid;
-                _localCcCastUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                _localCcAuraObserved = true;
+                CastAttemptUtcMs.Remove(target.Guid);
                 return false;
             }
 
             float castRange = GetCcAssignmentRange(local.SpellName);
-            if (target.Location.Distance(me.Location) > Math.Max(1f, castRange - 2f))
+            float distToTarget = target.Location.Distance(me.Location);
+            bool withinSpellRangeWithLos = distToTarget <= castRange && target.InLineOfSpellSight;
+            if (!withinSpellRangeWithLos && distToTarget > Math.Max(1f, castRange - 2f))
             {
                 WoWPoint approachPoint = GetCcApproachPoint(me.Location, target.Location, local.SpellName);
-                _localCcCastUtcMs = now;
-                if (approachPoint.Distance(me.Location) <= Navigator.PathPrecision)
+                if (approachPoint.Distance(me.Location) <= 0.5f)
                 {
                     Trace("approach-standoff:" + me.Guid,
                         "member={0} action=wait reason=cc-standoff-too-close spell={1} target={2}:{3} distance={4:F1} range={5:F1}",
                         me.Name, local.SpellName, target.Name, target.Guid, target.Distance, castRange);
                     return true;
                 }
-                if (!SquadTankBridge.IsSafeTankMove(approachPoint, target.Guid, "prepull-cc"))
+                WoWUnit? pullFocus = focusGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid) : null;
+                if (!SquadTankBridge.IsSafeTankMove(
+                        approachPoint,
+                        pullFocus?.Guid ?? target.Guid,
+                        "prepull-cc",
+                        pullFocus,
+                        target.Guid))
                 {
                     Trace("approach-unsafe:" + me.Guid,
                         "member={0} action=wait reason=cc-approach-path-unsafe spell={1} target={2}:{3} destination={4}",
@@ -251,7 +462,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
 
                 MoveResult moveResult = Navigator.MoveTo(approachPoint, "Approaching pre-pull CC target");
-                if (moveResult == MoveResult.PathGenerationFailed || moveResult == MoveResult.Failed)
+                if (moveResult == MoveResult.ReachedDestination)
+                {
+                    Trace("approach-reached:" + me.Guid,
+                        "member={0} action=continue reason=cc-approach-reached-without-los spell={1} target={2}:{3} distance={4:F1}",
+                        me.Name, local.SpellName, target.Name, target.Guid, target.Distance);
+                }
+                else if (moveResult == MoveResult.PathGenerationFailed || moveResult == MoveResult.Failed)
                     Trace("approach-failed:" + me.Guid,
                         "member={0} action=wait reason=cc-approach-failed spell={1} target={2}:{3} destination={4}",
                         me.Name, local.SpellName, target.Name, target.Guid, approachPoint);
@@ -259,28 +476,30 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     Trace("approach-issued:" + me.Guid,
                         "member={0} action=move reason=prepull-cc-approach spell={1} target={2}:{3} distance={4:F1} destination={5}",
                         me.Name, local.SpellName, target.Name, target.Guid, target.Distance, approachPoint);
-                return true;
+                return moveResult != MoveResult.ReachedDestination;
             }
 
             if (CastAttemptUtcMs.TryGetValue(target.Guid, out long lastAttempt) && now - lastAttempt < FailedCastRetryMs)
                 return false;
-            if (!SpellManager.HasSpell(local.SpellName) || !SpellManager.CanCast(local.SpellName, target, true, false))
-            {
-                Trace("not-castable:" + me.Guid, "member={0} action=wait reason=spell-not-castable spell={1} target={2}:{3} distance={4:F1} lineOfSight={5}",
-                    me.Name, local.SpellName, target.Name, target.Guid, target.Distance, target.InLineOfSpellSight);
-                return false;
-            }
 
-            CastAttemptUtcMs[target.Guid] = now;
-            if (!SpellManager.Cast(local.SpellName, target))
+            if (!TryPrepareAndDispatchCcCast(me, target, local.SpellName, now, CastAttemptUtcMs,
+                out bool holdTick, out long expectedCastMs))
             {
-                Trace("cast-failed:" + me.Guid, "member={0} action=wait reason=cast-dispatch-failed spell={1} target={2}:{3}",
-                    me.Name, local.SpellName, target.Name, target.Guid);
-                return false;
+                if (!holdTick)
+                {
+                    Trace("not-castable:" + me.Guid,
+                        "member={0} action=wait reason=spell-not-castable spell={1} target={2}:{3} distance={4:F1} lineOfSight={5}",
+                        me.Name, local.SpellName, target.Name, target.Guid, target.Distance, target.InLineOfSpellSight);
+                }
+                return holdTick;
             }
 
             _localCcTargetGuid = target.Guid;
+            _localCcSpellName = local.SpellName;
             _localCcCastUtcMs = now;
+            _localCcCastLastSeenActiveUtcMs = now;
+            _localCcExpectedCastMs = expectedCastMs;
+            _localCcCastObservedActive = false;
             _localCcAuraObserved = false;
             Trace("cast-sent:" + me.Guid, "member={0} action=cc-cast spell={1} target={2}:{3}",
                 me.Name, local.SpellName, target.Name, target.Guid);
@@ -289,15 +508,41 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool ShouldHoldPull(ulong pullTargetGuid, long nowUtcMs)
         {
-            if (!SquadContext.IsActive || pullTargetGuid == 0)
+            var leader = SquadContext.GetLeaderStateSnapshot();
+            if (!IsFeatureActive(SquadContext.IsActive, SquadContext.IsDungeonModeActive, leader?.Phase) ||
+                pullTargetGuid == 0)
                 return false;
 
-            var leader = SquadContext.GetLeaderStateSnapshot();
+            if (_lastBarrierFocusGuid != 0 && _lastBarrierFocusGuid != pullTargetGuid)
+                ExpiredPullBarrierGuids.Clear();
+            _lastBarrierFocusGuid = pullTargetGuid;
+
+            if (ExpiredPullBarrierGuids.Contains(pullTargetGuid))
+                return false;
+
             List<Assignment> plan = BuildPlan(pullTargetGuid, leader);
             if (plan.Count == 0)
             {
-                PullWaitStartedUtcMs.Remove(pullTargetGuid);
-                return false;
+                if (!HasActiveUncontrolledReservation(pullTargetGuid, leader))
+                {
+                    PullWaitStartedUtcMs.Remove(pullTargetGuid);
+                    return false;
+                }
+
+                if (!PullWaitStartedUtcMs.TryGetValue(pullTargetGuid, out long pendingStarted))
+                {
+                    PullWaitStartedUtcMs[pullTargetGuid] = nowUtcMs;
+                    pendingStarted = nowUtcMs;
+                }
+
+                bool pendingExpired = HasPrePullBarrierExpired(pendingStarted, nowUtcMs);
+                if (pendingExpired)
+                {
+                    PullWaitStartedUtcMs.Remove(pullTargetGuid);
+                    ExpiredPullBarrierGuids.Add(pullTargetGuid);
+                    return false;
+                }
+                return true;
             }
 
             bool anyAssignmentControlled = HasAnyAssignmentControlled(plan);
@@ -308,26 +553,73 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
             }
 
-            bool barrierExpired = IsBarrierExpired(pullTargetGuid, nowUtcMs);
+            if (!PullWaitStartedUtcMs.TryGetValue(pullTargetGuid, out long started))
+            {
+                PullWaitStartedUtcMs[pullTargetGuid] = nowUtcMs;
+                started = nowUtcMs;
+            }
+
+            bool barrierExpired = HasPrePullBarrierExpired(started, nowUtcMs);
+            bool hardExpired = HasPrePullHardBarrierExpired(started, nowUtcMs);
             bool shouldHold = ShouldHoldForPrePullAssignments(
-                true, anyAssignmentControlled, allAssignmentsControlled, barrierExpired);
+                true, anyAssignmentControlled, allAssignmentsControlled, barrierExpired, hardExpired);
             if (!shouldHold)
+            {
                 PullWaitStartedUtcMs.Remove(pullTargetGuid);
+                ExpiredPullBarrierGuids.Add(pullTargetGuid);
+            }
             return shouldHold;
         }
 
+        private static bool HasActiveUncontrolledReservation(ulong pullTargetGuid, SquadLeaderState? leader)
+        {
+            WoWUnit? pullFocus = pullTargetGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(pullTargetGuid) : null;
+            if (pullFocus == null || !pullFocus.IsValid || pullFocus.Dead)
+                return false;
+
+            if (_localCcTargetGuid != 0 && _localCcTargetGuid != pullTargetGuid && _localCcCastUtcMs > 0)
+            {
+                WoWUnit? localTarget = ObjectManager.GetObjectByGuid<WoWUnit>(_localCcTargetGuid);
+                if (localTarget != null && localTarget.IsValid && !localTarget.Dead && !localTarget.IsCrowdControlled &&
+                    IsCcTargetInPullPack(localTarget.Location, pullFocus.Location))
+                    return true;
+            }
+
+            if (leader?.Members == null)
+                return false;
+
+            foreach (SquadMemberSummary member in leader.Members)
+            {
+                if (!member.IsConnected || member.IsDead || member.IsGhost || member.PrePullCcTargetGuid == 0 ||
+                    member.PrePullCcTargetGuid == pullTargetGuid)
+                    continue;
+
+                WoWUnit? unit = ObjectManager.GetObjectByGuid<WoWUnit>(member.PrePullCcTargetGuid);
+                if (unit != null && unit.IsValid && !unit.Dead && !unit.IsCrowdControlled &&
+                    IsCcTargetInPullPack(unit.Location, pullFocus.Location))
+                    return true;
+            }
+
+            return false;
+        }
+
         internal static bool ShouldHoldForPrePullAssignments(
-            bool hasAssignments, bool anyAssignmentControlled, bool allAssignmentsControlled, bool barrierExpired) =>
-            hasAssignments && !allAssignmentsControlled && (anyAssignmentControlled || !barrierExpired);
+            bool hasAssignments, bool anyAssignmentControlled, bool allAssignmentsControlled,
+            bool barrierExpired, bool hardBarrierExpired = false) =>
+            hasAssignments && !allAssignmentsControlled && !hardBarrierExpired &&
+            (anyAssignmentControlled || !barrierExpired);
 
         internal static bool HasPrePullBarrierExpired(long startedUtcMs, long nowUtcMs) =>
             startedUtcMs > 0 && nowUtcMs >= startedUtcMs && nowUtcMs - startedUtcMs >= PullBarrierTimeoutMs;
 
-        private static bool IsBarrierExpired(ulong pullTargetGuid, long nowUtcMs)
+        internal static bool HasPrePullHardBarrierExpired(long startedUtcMs, long nowUtcMs) =>
+            startedUtcMs > 0 && nowUtcMs >= startedUtcMs && nowUtcMs - startedUtcMs >= PartialPullBarrierTimeoutMs;
+
+        private static bool IsWaitBarrierExpired(Dictionary<ulong, long> waitStarted, ulong focusGuid, long nowUtcMs)
         {
-            if (!PullWaitStartedUtcMs.TryGetValue(pullTargetGuid, out long started))
+            if (!waitStarted.TryGetValue(focusGuid, out long started))
             {
-                PullWaitStartedUtcMs[pullTargetGuid] = nowUtcMs;
+                waitStarted[focusGuid] = nowUtcMs;
                 return false;
             }
 
@@ -364,11 +656,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var actors = leader.Members.Where(member => member.IsConnected && member.HasTelemetry &&
                     !member.IsDead && !member.IsGhost && member.Guid != 0 &&
                     (member.Guid == me.Guid || member.MapId == me.MapId) &&
-                    CanActAsPrePullCcCaster(member.Role) && member.KnownCrowdControlSpells != null)
+                    CanActAsPrePullCcCaster(member.Role) &&
+                    (member.KnownCrowdControlSpells != null || member.PrePullCcTargetGuid != 0))
                 .Select(member => new
                 {
                     Member = member,
-                    Spell = ResolveSpell(member.Class, member.KnownCrowdControlSpells)
+                    Spell = ResolveSpell(member.Class, member.KnownCrowdControlSpells, member.PrePullCcTargetGuid != 0)
                 })
                 .Where(actor => actor.Spell.Length > 0)
                 .OrderBy(actor => ClassOrder(actor.Member.Class))
@@ -378,7 +671,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var freeMarkers = new List<int> { 2, 3, 4, 5, 7 };
             var usedMarkers = new HashSet<int>();
             var assignedTargets = new HashSet<ulong>();
-            var plan = new List<Assignment>();
+            var planByMember = new Dictionary<ulong, Assignment>();
+            var memberMarkers = new Dictionary<ulong, int>();
 
             foreach (var actor in actors)
             {
@@ -389,8 +683,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (marker == 0)
                     continue;
                 usedMarkers.Add(marker);
+                memberMarkers[actor.Member.Guid] = marker;
 
-                WoWPoint actorLocation = GetMemberLocation(actor.Member, me);
                 ulong reservedGuid = actor.Member.PrePullCcTargetGuid;
                 if (reservedGuid != 0 && !assignedTargets.Contains(reservedGuid))
                 {
@@ -401,16 +695,23 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         IsCcTargetInPullPack(reservedTarget.Location, pullFocus.Location))
                     {
                         assignedTargets.Add(reservedGuid);
-                        plan.Add(new Assignment
+                        planByMember[actor.Member.Guid] = new Assignment
                         {
                             MemberGuid = actor.Member.Guid,
                             SpellName = actor.Spell,
                             TargetGuid = reservedGuid,
                             Marker = marker
-                        });
-                        continue;
+                        };
                     }
                 }
+            }
+
+            foreach (var actor in actors)
+            {
+                if (planByMember.ContainsKey(actor.Member.Guid) || !memberMarkers.TryGetValue(actor.Member.Guid, out int marker))
+                    continue;
+
+                WoWPoint actorLocation = GetMemberLocation(actor.Member, me);
 
                 WoWUnit? candidate = null;
                 float candidateDistance = float.MaxValue;
@@ -461,16 +762,51 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
 
                 assignedTargets.Add(candidate.Guid);
-                plan.Add(new Assignment
+                planByMember[actor.Member.Guid] = new Assignment
                 {
                     MemberGuid = actor.Member.Guid,
                     SpellName = actor.Spell,
                     TargetGuid = candidate.Guid,
                     Marker = marker
-                });
+                };
             }
 
-            return plan;
+            List<Assignment> result = actors.Where(actor => planByMember.ContainsKey(actor.Member.Guid))
+                .Select(actor => planByMember[actor.Member.Guid])
+                .ToList();
+
+            LastReservedTargetGuids.Clear();
+            foreach (Assignment item in result)
+                LastReservedTargetGuids.Add(item.TargetGuid);
+            _lastReservedUpdatedUtcMs = Environment.TickCount64;
+            return result;
+        }
+
+        internal static bool IsTargetReservedForPrePullCc(ulong targetGuid, ulong excludedFocusGuid = 0UL)
+        {
+            if (targetGuid == 0 || targetGuid == excludedFocusGuid)
+                return false;
+            if (_localCcTargetGuid == targetGuid && _localCcCastUtcMs > 0)
+                return true;
+
+            SquadLeaderState? leader = SquadContext.GetLeaderStateSnapshot();
+            if (leader?.Members != null)
+            {
+                foreach (SquadMemberSummary member in leader.Members)
+                {
+                    if (member.IsConnected && !member.IsDead && member.PrePullCcTargetGuid == targetGuid)
+                        return true;
+                }
+            }
+
+            if (_lastReservedUpdatedUtcMs > 0 &&
+                Environment.TickCount64 - _lastReservedUpdatedUtcMs <= ReservedTargetTtlMs &&
+                LastReservedTargetGuids.Contains(targetGuid))
+            {
+                return true;
+            }
+
+            return false;
         }
 
         private static void EnsurePlannedMarkers(List<Assignment> plan)
@@ -523,7 +859,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 !unit.IsTargetingMeOrPet && !unit.IsCrowdControlled;
         }
 
-        private static WoWPoint GetMemberLocation(SquadMemberSummary member, LocalPlayer me) =>
+        internal static WoWPoint GetMemberLocation(SquadMemberSummary member, LocalPlayer me) =>
             member.Guid == me.Guid ? me.Location : new WoWPoint(member.X, member.Y, member.Z);
 
         internal static bool IsCcTargetInPullPack(WoWPoint targetLocation, WoWPoint focusLocation) =>
@@ -557,12 +893,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _ => 0f
         };
 
-        internal static bool IsSameLevelAndNear(WoWPoint memberLocation, WoWPoint unitLocation,
-            float maxDistance = 25f, float maxVerticalDifference = 6f) =>
-            Math.Abs(memberLocation.Z - unitLocation.Z) <= maxVerticalDifference &&
-            memberLocation.Distance(unitLocation) <= maxDistance;
-
-        private static string ResolveSpell(WoWClass actorClass, IReadOnlyCollection<string>? knownSpells)
+        internal static string ResolveSpell(WoWClass actorClass, IReadOnlyCollection<string>? knownSpells, bool allowReservedFallback = false)
         {
             string? spell = actorClass switch
             {
@@ -573,12 +904,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 WoWClass.Priest => "Shackle Undead",
                 _ => null
             };
-            return spell != null && knownSpells?.Any(known => string.Equals(known, spell, StringComparison.OrdinalIgnoreCase)) == true
-                ? spell
-                : string.Empty;
+            if (spell == null)
+                return string.Empty;
+            if (knownSpells?.Any(known => string.Equals(known, spell, StringComparison.OrdinalIgnoreCase)) == true)
+                return spell;
+            return allowReservedFallback ? spell : string.Empty;
         }
 
-        private static int ClassOrder(WoWClass actorClass) => actorClass switch
+        internal static int ClassOrder(WoWClass actorClass) => actorClass switch
         {
             WoWClass.Warlock => 0,
             WoWClass.Mage => 1,
@@ -597,17 +930,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             WoWClass.Priest => 7,
             _ => 0
         };
-
-        private static bool AllAssignmentsReserved(List<Assignment> plan, SquadLeaderState? leader,
-            ulong localMemberGuid, ulong localTargetGuid)
-        {
-            if (plan.Count == 0 || leader?.Members == null)
-                return false;
-
-            return plan.All(assignment => assignment.MemberGuid == localMemberGuid
-                ? localTargetGuid == assignment.TargetGuid
-                : leader.Members.FirstOrDefault(member => member.Guid == assignment.MemberGuid)?.PrePullCcTargetGuid == assignment.TargetGuid);
-        }
 
         private static bool AllAssignmentsControlled(List<Assignment> plan) =>
             plan.Count > 0 && plan.All(IsAssignmentControlled);
@@ -630,6 +952,54 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             Logging.WriteDebug("[PartyGrind PrePull CC] " + format, args);
         }
 
+        internal static bool ResolveMarkerAuthority(
+            bool isInGroup, bool isCoordinator, bool localCanSetMarkers, ulong groupLeaderGuid, ulong coordinatorGuid)
+        {
+            if (!isInGroup)
+                return true;
+            if (isCoordinator)
+                return localCanSetMarkers;
+            if (groupLeaderGuid != 0 && coordinatorGuid != 0)
+                return groupLeaderGuid == coordinatorGuid;
+            return true;
+        }
+
+        private static bool CoordinatorHasMarkerAuthority(SquadLeaderState? leader)
+        {
+            var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
+            if (!settings.SetRaidTargetMarkers)
+                return false;
+
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (_markerAuthorityCache.ExpiresUtcMs >= now)
+                return _markerAuthorityCache.CanMark;
+
+            bool canMark = true;
+            try
+            {
+                var groupInfo = WoWGroupInfo.Instance;
+                bool isInGroup = groupInfo.IsInGroup;
+                bool localCanMark = !SquadContext.IsCoordinator || Lua.GetReturnVal<int>(
+                    "if GetNumRaidMembers() > 0 then return (IsRaidLeader() or IsRaidOfficer()) and 1 or 0 end; " +
+                    "if GetNumPartyMembers() > 0 then return IsPartyLeader() and 1 or 0 end; " +
+                    "return 1", 0) == 1;
+                ulong groupLeaderGuid = isInGroup && !SquadContext.IsCoordinator ? groupInfo.GroupLeaderGuid : 0UL;
+                canMark = ResolveMarkerAuthority(
+                    isInGroup,
+                    SquadContext.IsCoordinator,
+                    localCanMark,
+                    groupLeaderGuid,
+                    leader?.LeaderGuid ?? 0UL);
+            }
+            catch
+            {
+                canMark = true;
+            }
+
+            _markerAuthorityCache = (canMark, now + MarkerAuthorityCacheMs);
+            return canMark;
+        }
+
         private static int ReadMarker(WoWUnit unit, bool fresh)
         {
             if (!IsMarkableHostile(unit))
@@ -647,11 +1017,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             int marker = 0;
             try
             {
-                if (previousTargetGuid != unit.Guid)
-                    unit.Target();
-                if (me.CurrentTargetGuid != unit.Guid)
-                    return 0;
-                marker = Lua.GetReturnVal<int>("return GetRaidTargetIndex('target') or 0", 0);
+                using (StyxWoW.Memory.AcquireFrame(true))
+                {
+                    if (previousTargetGuid != unit.Guid)
+                        unit.Target();
+                    string expectedGuid = "0X" + unit.Guid.ToString("X16");
+                    marker = Lua.GetReturnVal<int>(
+                        "if string.upper(UnitGUID('target') or '') ~= '" + expectedGuid + "' then return 0 end; " +
+                        "return GetRaidTargetIndex('target') or 0", 0);
+                }
             }
             catch
             {
@@ -672,11 +1046,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (!IsMarkableHostile(unit))
                 return false;
 
-            int current = ReadMarker(unit, fresh: true);
-            if (current != 0 && marker != 0 && current != marker)
-                return false;
-            if (current == marker)
-                return true;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (MarkerCache.TryGetValue(unit.Guid, out var cached) && cached.ExpiresUtcMs >= now)
+            {
+                if (cached.Marker == marker)
+                    return true;
+                if (cached.Marker != 0 && marker != 0)
+                    return false;
+            }
 
             var me = StyxWoW.Me;
             if (me == null)
@@ -685,16 +1062,30 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ulong previousTargetGuid = me.CurrentTargetGuid;
             try
             {
-                if (previousTargetGuid != unit.Guid)
-                    unit.Target();
-                if (me.CurrentTargetGuid != unit.Guid)
-                    return false;
-                string expectedGuid = "0X" + unit.Guid.ToString("X16");
-                int appliedMarker = Lua.GetReturnVal<int>(
-                    "if string.upper(UnitGUID('target') or '') == '" + expectedGuid + "' then " +
-                    "SetRaidTarget('target', " + marker + "); return GetRaidTargetIndex('target') or 0 end; return 0", 0);
-                MarkerCache[unit.Guid] = (appliedMarker, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + MarkerCacheMs);
-                return appliedMarker == marker;
+                using (StyxWoW.Memory.AcquireFrame(true))
+                {
+                    if (previousTargetGuid != unit.Guid)
+                        unit.Target();
+                    string expectedGuid = "0X" + unit.Guid.ToString("X16");
+                    int result = Lua.GetReturnVal<int>(
+                        "if string.upper(UnitGUID('target') or '') ~= '" + expectedGuid + "' then return -99 end; " +
+                        "local cur = GetRaidTargetIndex('target') or 0; " +
+                        "if cur == " + marker + " then return cur end; " +
+                        "if cur ~= 0 and " + marker + " ~= 0 then return -cur end; " +
+                        "SetRaidTarget('target', " + marker + "); " +
+                        "return GetRaidTargetIndex('target') or 0", 0);
+                    long cacheExpires = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + MarkerCacheMs;
+                    if (result == -99)
+                        return false;
+                    if (result < 0)
+                    {
+                        MarkerCache[unit.Guid] = (-result, cacheExpires);
+                        return false;
+                    }
+
+                    MarkerCache[unit.Guid] = (result, cacheExpires);
+                    return result == marker;
+                }
             }
             catch
             {
@@ -724,22 +1115,75 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
             catch
             {
-                // Target restoration is best-effort; marker inspection must not break the bot tick.
             }
         }
 
-        private static void CleanupExpiredMarkers()
+        private static bool ClearOwnedMarker(WoWUnit unit, int expectedMarker)
+        {
+            if (!IsMarkableHostile(unit) || expectedMarker <= 0)
+                return true;
+
+            var me = StyxWoW.Me;
+            if (me == null)
+                return false;
+
+            ulong previousTargetGuid = me.CurrentTargetGuid;
+            try
+            {
+                using (StyxWoW.Memory.AcquireFrame(true))
+                {
+                    if (previousTargetGuid != unit.Guid)
+                        unit.Target();
+                    string expectedGuid = "0X" + unit.Guid.ToString("X16");
+                    int result = Lua.GetReturnVal<int>(
+                        "if string.upper(UnitGUID('target') or '') ~= '" + expectedGuid + "' then return 0 end; " +
+                        "local cur = GetRaidTargetIndex('target') or 0; " +
+                        "if cur == " + expectedMarker + " then SetRaidTarget('target', 0); return 1 end; " +
+                        "return 2", 0);
+                    if (result == 1)
+                        MarkerCache[unit.Guid] = (0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + MarkerCacheMs);
+                    return result != 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (previousTargetGuid != unit.Guid)
+                    RestoreTarget(previousTargetGuid);
+            }
+        }
+
+        private static void CleanupExpiredMarkers(HashSet<ulong>? activePlannedTargets = null)
         {
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (ulong guid in MarkerCache.Where(entry => entry.Value.ExpiresUtcMs < now).Select(entry => entry.Key).ToArray())
                 MarkerCache.Remove(guid);
-            foreach (ulong guid in CastAttemptUtcMs.Where(entry => now >= entry.Value && now - entry.Value > 60000L)
+            foreach (ulong guid in CastAttemptUtcMs.Where(entry => now >= entry.Value && now - entry.Value > WaitEntryRetentionMs)
                 .Select(entry => entry.Key).ToArray())
                 CastAttemptUtcMs.Remove(guid);
+            foreach (ulong guid in MarkerWaitStartedUtcMs.Where(entry => now >= entry.Value && now - entry.Value > WaitEntryRetentionMs)
+                .Select(entry => entry.Key).ToArray())
+                MarkerWaitStartedUtcMs.Remove(guid);
+            foreach (ulong guid in PullWaitStartedUtcMs.Where(entry => now >= entry.Value && now - entry.Value > WaitEntryRetentionMs)
+                .Select(entry => entry.Key).ToArray())
+                PullWaitStartedUtcMs.Remove(guid);
+            if (ExpiredPullBarrierGuids.Count > 32)
+                ExpiredPullBarrierGuids.Clear();
+            if (ExpiredMarkerBarrierKeys.Count > 32)
+                ExpiredMarkerBarrierKeys.Clear();
+            long tickNow = Environment.TickCount64;
+            foreach (string key in DecisionLogTimes.Where(entry => tickNow >= entry.Value && tickNow - entry.Value > WaitEntryRetentionMs)
+                .Select(entry => entry.Key).ToArray())
+                DecisionLogTimes.Remove(key);
 
             foreach (var entry in OwnMarkers.ToArray())
             {
                 if (now - entry.Value.SinceUtcMs < CcCombatGraceMs)
+                    continue;
+                if (activePlannedTargets != null && activePlannedTargets.Contains(entry.Key))
                     continue;
 
                 var target = ObjectManager.GetObjectByGuid<WoWUnit>(entry.Key);
@@ -751,9 +1195,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (target.Combat || target.IsCrowdControlled)
                     continue;
 
-                if (ReadMarker(target, fresh: true) == entry.Value.Marker)
-                    SetMarker(target, 0);
-                OwnMarkers.Remove(entry.Key);
+                if (ClearOwnedMarker(target, entry.Value.Marker))
+                    OwnMarkers.Remove(entry.Key);
             }
         }
     }

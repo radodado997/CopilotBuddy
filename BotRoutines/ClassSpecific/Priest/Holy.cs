@@ -21,9 +21,11 @@ namespace Singular.ClassSpecific.Priest
         {
             return Unit.NearbyUnfriendlyUnits
                 .Where(u => u.Combat &&
+                            !u.IsCrowdControlled &&
                             u.InLineOfSpellSight &&
                             u.DistanceSqr <= 30 * 30 &&
-                            (u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember || u.IsTargetingMeOrPet))
+                            (u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember || u.IsTargetingMeOrPet) &&
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon("Shadowfiend", u, u.Location))
                 .OrderByDescending(u => u.CurrentHealth)
                 .FirstOrDefault();
         }

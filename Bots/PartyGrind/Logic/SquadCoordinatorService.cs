@@ -1612,6 +1612,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 KnownBlessings = m.KnownBlessings,
                 KnownCrowdControlSpells = m.KnownCrowdControlSpells,
                 PrePullCcTargetGuid = m.PrePullCcTargetGuid,
+                CombatCcTargetGuid = m.CombatCcTargetGuid,
                 CanMount = m.CanMount,
                 CanFly = m.CanFly,
                 IsMounted = m.IsMounted,

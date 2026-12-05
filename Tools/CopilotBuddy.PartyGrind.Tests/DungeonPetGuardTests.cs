@@ -100,5 +100,63 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             Assert.Equal(expected, SquadTankBridge.ExpectedPullCastEnd(start, castTime));
         }
+
+        [Theory]
+        [InlineData("Shadowfiend", 12f)]
+        [InlineData("Army of the Dead", 25f)]
+        [InlineData("Mirror Image", 25f)]
+        public void TemporarySummonSafetyRadiusAccountsForSingleVsMultiSummons(string spell, float expected)
+        {
+            Assert.Equal(expected, SquadPetGuard.GetTemporarySummonSafetyRadius(spell));
+        }
+
+        [Theory]
+        [InlineData(5f, 12f, 10f, 0f, false)]
+        [InlineData(50f, 0f, 10f, 0f, false)]
+        [InlineData(5f, 2f, 10f, 0f, true)]
+        public void TemporarySummonHostileCheckRespectsHeightSeparation(
+            float idleX, float idleZ, float targetX, float targetZ, bool expectedBlocked)
+        {
+            var spawn = new Styx.Logic.Pathing.WoWPoint(0f, 0f, 0f);
+            var target = new Styx.Logic.Pathing.WoWPoint(targetX, 0f, targetZ);
+            var idle = new Styx.Logic.Pathing.WoWPoint(idleX, 0f, idleZ);
+            Assert.Equal(expectedBlocked, SquadPetGuard.IsIdleHostileBlockingSummon(spawn, target, idle, 12f));
+        }
+
+        [Theory]
+        [InlineData(10UL, 0UL, 0UL, 0UL, 0L, true)]
+        [InlineData(10UL, 10UL, 0UL, 99UL, 100L, true)]
+        [InlineData(10UL, 10UL, 0UL, 0UL, 500L, false)]
+        [InlineData(10UL, 10UL, 55UL, 55UL, 300L, true)]
+        [InlineData(10UL, 10UL, 0UL, 0UL, 2000L, true)]
+        public void PetPulseBypassesTwoSecondThrottleOnTargetTransitionOrActiveChase(
+            ulong petGuid, ulong lastPetGuid, ulong targetGuid, ulong lastTargetGuid, long elapsed, bool expected)
+        {
+            Assert.Equal(expected, SquadPetGuard.ShouldRunPetPulse(
+                petGuid, lastPetGuid, targetGuid, lastTargetGuid, elapsed));
+        }
+
+        [Theory]
+        [InlineData("Follow", true)]
+        [InlineData("Passive", true)]
+        [InlineData("Wait", true)]
+        [InlineData("Dismiss Pet", true)]
+        [InlineData("Attack", false)]
+        [InlineData("Firebolt", false)]
+        public void PetManagerPermitsWithdrawalActionsRegardlessOfTargetState(string action, bool expected)
+        {
+            Assert.Equal(expected, Styx.WoWInternals.WoWPetControl.IsControlOrWithdrawalAction(action));
+        }
+
+        [Theory]
+        [InlineData(Styx.Logic.Pathing.MoveResult.Failed, true, true)]
+        [InlineData(Styx.Logic.Pathing.MoveResult.PathGenerationFailed, true, true)]
+        [InlineData(Styx.Logic.Pathing.MoveResult.Moved, true, false)]
+        [InlineData(Styx.Logic.Pathing.MoveResult.Failed, false, false)]
+        public void ScopedMoveGuardMapsNavigationFailuresConsistently(
+            Styx.Logic.Pathing.MoveResult moveResult, bool guardActive, bool expectedFailure)
+        {
+            Assert.Equal(expectedFailure, Styx.Logic.Pathing.Navigator.ShouldFailWithScopedMoveGuard(moveResult, guardActive));
+        }
     }
 }

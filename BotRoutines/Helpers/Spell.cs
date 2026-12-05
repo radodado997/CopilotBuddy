@@ -335,7 +335,8 @@ namespace Singular.Helpers
                                 return RunStatus.Failure;
 
                             Logger.Write("Casting " + name + " on " + unit.SafeName());
-                            SpellManager.Cast(name, unit);
+                            if (!SpellManager.Cast(name, unit))
+                                return RunStatus.Failure;
 
                             //WoWSpell spell;
                             //if (SpellManager.Spells.TryGetValue(name, out spell))
@@ -442,7 +443,8 @@ namespace Singular.Helpers
                                 return RunStatus.Failure;
 
                             Logger.Write("Casting " + spellId + " on " + unit.SafeName());
-                            SpellManager.Cast(spellId, unit);
+                            if (!SpellManager.Cast(spellId, unit))
+                                return RunStatus.Failure;
                             return RunStatus.Success;
                         }))
                 );
@@ -900,7 +902,7 @@ namespace Singular.Helpers
 
         #region CastOnGround - placeable spell casting
 
-        private static readonly GroundCastSafety _groundCastSafety = new GroundCastSafety();
+        private static readonly GroundCastSafety _groundCastSafety = GroundCastSafety.Shared;
 
         private static string GroundTargetingState()
         {
@@ -936,8 +938,8 @@ namespace Singular.Helpers
 
             public void CancelOwnedCursorIfActive()
             {
-                if (!RequestDispatched || !OwnTargetingTransitionConfirmed || !StyxWoW.IsInWorld ||
-                    !string.Equals(GroundTargetingState(), "on", StringComparison.Ordinal))
+                if (!GroundCastSafety.ShouldCancelOwnedCursor(
+                        RequestDispatched, OwnTargetingTransitionConfirmed, StyxWoW.IsInWorld, GroundTargetingState()))
                     return;
 
                 Lua.DoString("SpellStopTargeting()");
@@ -1039,8 +1041,15 @@ namespace Singular.Helpers
                         _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
                         Logger.WriteDebug("[GroundCast] spell={0} outcome=cursor-not-active-before-click targeting={1}",
                             spell, targetingBeforeClick);
-                        sequence.RequestDispatched = false;
-                        sequence.OwnTargetingTransitionConfirmed = false;
+                        if (string.Equals(targetingBeforeClick, "off", StringComparison.Ordinal))
+                        {
+                            sequence.RequestDispatched = false;
+                            sequence.OwnTargetingTransitionConfirmed = false;
+                        }
+                        else
+                        {
+                            sequence.CancelOwnedCursorIfActive();
+                        }
                         return RunStatus.Failure;
                     }
 
@@ -1055,7 +1064,6 @@ namespace Singular.Helpers
                         return RunStatus.Failure;
                     }
 
-                    sequence.OwnTargetingTransitionConfirmed = false;
                     nextClearProbeAt = 0;
                     return RunStatus.Success;
                 }),
@@ -1079,10 +1087,15 @@ namespace Singular.Helpers
                     var targetingAfterClick = GroundTargetingState();
                     if (!string.Equals(targetingAfterClick, "off", StringComparison.Ordinal))
                     {
+                        sequence.CancelOwnedCursorIfActive();
                         _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
                         Logger.WriteDebug("[GroundCast] spell={0} outcome=cursor-clear-unconfirmed targeting={1}",
                             spell, targetingAfterClick);
-                        sequence.RequestDispatched = false;
+                        if (!string.Equals(GroundTargetingState(), "on", StringComparison.Ordinal))
+                        {
+                            sequence.RequestDispatched = false;
+                            sequence.OwnTargetingTransitionConfirmed = false;
+                        }
                         return RunStatus.Failure;
                     }
 
@@ -1099,7 +1112,7 @@ namespace Singular.Helpers
                     var me = StyxWoW.Me;
                     if (me == null || !StyxWoW.IsInWorld || requirements == null || onLocation == null || !requirements(ret) ||
                         !_groundCastSafety.CanAttempt(spell, Environment.TickCount64) ||
-                        !SpellManager.CanCast(spell))
+                        !SpellManager.CanCastGroundTargetedSpell(spell))
                         return false;
                     if (!SpellManager.Spells.TryGetValue(spell, out var sp))
                         return false;

@@ -23,5 +23,20 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(expected, SquadCcSafety.IsProtectedAoeHit(partyGrindActive, currentPullActive,
                 offensiveAoe, aoeRadius, distanceToCc, ccBoundingRadius, crowdControlled, ccIsInCurrentPull));
         }
+
+        [Theory]
+        [InlineData(true, true, true, 8f, true, 7f, 0.5f, true, false, true)]
+        [InlineData(true, true, true, 8f, false, 7f, 0.5f, true, false, false)]
+        [InlineData(true, true, true, 8f, true, 9f, 0.5f, true, false, false)]
+        [InlineData(true, true, true, 8f, false, 7f, 0.5f, true, true, true)]
+        public void BlocksSelfCenteredOrZeroTargetAoeWhenCenterOverlapsPullAndCc(
+            bool partyGrindActive, bool currentPullActive, bool offensiveAoe, float aoeRadius,
+            bool centerOverlapsPull, float distanceToCc, float ccBoundingRadius,
+            bool crowdControlled, bool ccIsInCurrentPull, bool expected)
+        {
+            Assert.Equal(expected, SquadCcSafety.IsCenteredAoeBlocked(partyGrindActive, currentPullActive,
+                offensiveAoe, aoeRadius, centerOverlapsPull, distanceToCc, ccBoundingRadius,
+                crowdControlled, ccIsInCurrentPull));
+        }
     }
 }
