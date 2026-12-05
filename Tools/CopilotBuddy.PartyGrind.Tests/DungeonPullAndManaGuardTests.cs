@@ -934,5 +934,109 @@ namespace CopilotBuddy.PartyGrind.Tests
                 locatedBoss, firstCrumb, ref locatedBreadcrumbIndex));
             Assert.Equal(2, locatedBreadcrumbIndex);
         }
+
+        [Fact]
+        public void TankBonusPrioritizesEngagedBossOverAddsAndIgnoresPriorityTrapForTankWhileDpsAllowsIt()
+        {
+            double healerPeelAdd = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: true,
+                isTargetingHealer: true,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 4f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: false);
+            double engagedDistantBoss = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: false,
+                isTargetingHealer: false,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 16f,
+                tankInCombat: true,
+                isBoss: true,
+                isPriorityTrap: false);
+            double engagedTrapForTank = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: false,
+                isTargetingHealer: false,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 18f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: true);
+
+            Assert.True(engagedDistantBoss > healerPeelAdd);
+            Assert.True(engagedTrapForTank < 0.0);
+
+            var leader = new SquadLeaderState { FocusTargetGuid = 100UL, SecondaryTargetGuid = 0UL };
+            Assert.True(SquadTankBridge.IsAllowedDpsTarget(
+                unitGuid: 500UL,
+                unitInCombat: true,
+                targetingMeOrPet: false,
+                targetingPartyMember: false,
+                myAggroGuid: 0UL,
+                leader: leader,
+                distanceToTank: 18f,
+                tankAlive: true,
+                isPriorityTrap: true));
+            Assert.False(SquadTankBridge.IsAllowedDpsTarget(
+                unitGuid: 500UL,
+                unitInCombat: true,
+                targetingMeOrPet: false,
+                targetingPartyMember: false,
+                myAggroGuid: 0UL,
+                leader: leader,
+                distanceToTank: 18f,
+                tankAlive: true,
+                isPriorityTrap: false));
+        }
+
+        [Fact]
+        public void ShouldRetainCombatFocusSwitchesToBossOverAddAndHoldsBossFocus()
+        {
+            long now = 50000L;
+            Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 100UL,
+                candidateFocusGuid: 200UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: true,
+                currentIsBoss: false,
+                focusChangedUtcMs: now - 100L,
+                nowUtcMs: now));
+
+            Assert.True(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 200UL,
+                candidateFocusGuid: 100UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: true,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: true,
+                focusChangedUtcMs: now - 20000L,
+                nowUtcMs: now));
+        }
+
+        [Fact]
+        public void LiveAuraAndTableGuardsRejectWorldTransitionsAndCorruptAuraCounts()
+        {
+            Assert.False(PartyGrindBot.CanReadLiveUnitAuras(isInWorld: false, inWorldTransition: false));
+            Assert.False(PartyGrindBot.CanReadLiveUnitAuras(isInWorld: true, inWorldTransition: true));
+            Assert.True(PartyGrindBot.CanReadLiveUnitAuras(isInWorld: true, inWorldTransition: false));
+
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWUnit.IsPlausibleAuraTable(0x1000U, -1));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWUnit.IsPlausibleAuraTable(0x1000U, 0));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWUnit.IsPlausibleAuraTable(0x1000U, 500000));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWUnit.IsPlausibleAuraTable(0U, 12));
+            Assert.True(Styx.WoWInternals.WoWObjects.WoWUnit.IsPlausibleAuraTable(0x1000U, 24));
+        }
+
+        [Fact]
+        public void HealCancellationIncludesShackleUndeadAndRangedAssist()
+        {
+            Assert.True(SquadHealBridge.IsCancellableCastForHeal("Shackle Undead"));
+            Assert.True(SquadHealBridge.IsCancellableCastForHeal("Smite"));
+            Assert.False(SquadHealBridge.IsCancellableCastForHeal("Flash Heal"));
+            Assert.False(SquadHealBridge.IsCancellableCastForHeal(null));
+        }
     }
 }

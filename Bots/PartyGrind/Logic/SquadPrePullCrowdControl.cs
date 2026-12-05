@@ -852,7 +852,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == focusGuid ||
                 assignedTargets.Contains(unit.Guid) || !unit.Attackable || unit.IsFriendly || unit.IsPlayer ||
                 unit.IsPet || unit.IsNonCombatPet || unit.IsCritter || unit.ControllingPlayer != null ||
-                unit.IsBoss)
+                SquadDungeonService.IsKnownBossUnit(unit))
                 return false;
 
             return !unit.Combat && unit.CurrentTargetGuid == 0 && !unit.IsTargetingMyPartyMember &&

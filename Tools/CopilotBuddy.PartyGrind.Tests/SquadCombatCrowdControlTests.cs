@@ -117,5 +117,29 @@ namespace CopilotBuddy.PartyGrind.Tests
                     pullFailureCount: 1,
                     distanceToTarget: 20f));
         }
+
+        [Fact]
+        public void BossEncounterGateDisablesExcessCombatCcAndHealerCannotCastCombatCc()
+        {
+            Assert.False(SquadCombatCrowdControl.CanActAsCombatCcCaster(SquadRole.TankLeader));
+            Assert.False(SquadCombatCrowdControl.CanActAsCombatCcCaster(SquadRole.Healer));
+            Assert.True(SquadCombatCrowdControl.CanActAsCombatCcCaster(SquadRole.DpsRanged));
+            Assert.True(SquadCombatCrowdControl.CanActAsCombatCcCaster(SquadRole.DpsMelee));
+            Assert.True(SquadCombatCrowdControl.CanActAsCombatCcCaster(SquadRole.HybridOffHeal));
+            Assert.True(SquadPrePullCrowdControl.CanActAsPrePullCcCaster(SquadRole.Healer));
+
+            Assert.Equal(5, SquadCombatCrowdControl.ComputeEffectiveExcessCcCount(6, 2, bossEncounterActive: false));
+            Assert.Equal(0, SquadCombatCrowdControl.ComputeEffectiveExcessCcCount(6, 2, bossEncounterActive: true));
+        }
+
+        [Fact]
+        public void DungeonBossCatalogRecognizesSubSkullInstanceBosses()
+        {
+            Assert.True(SquadDungeonService.IsKnownBoss(unitIsBoss: false, entry: 23953U, knownInDungeonProfileOrManager: false));
+            Assert.True(SquadDungeonService.IsKnownBoss(unitIsBoss: false, entry: 23954U, knownInDungeonProfileOrManager: false));
+            Assert.True(SquadDungeonService.IsKnownBoss(unitIsBoss: false, entry: 24079U, knownInDungeonProfileOrManager: true));
+            Assert.True(SquadDungeonService.IsKnownBoss(unitIsBoss: true, entry: 999999U, knownInDungeonProfileOrManager: false));
+            Assert.False(SquadDungeonService.IsKnownBoss(unitIsBoss: false, entry: 31146U, knownInDungeonProfileOrManager: false));
+        }
     }
 }

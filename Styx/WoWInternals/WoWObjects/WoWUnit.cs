@@ -2081,10 +2081,13 @@ namespace Styx.WoWInternals.WoWObjects
             return dict;
         }
 
+        internal static bool IsPlausibleAuraTable(uint auraBase, int auraCount) =>
+            auraBase != 0 && auraCount > 0 && auraCount <= 256;
+
         public unsafe WoWAuraCollection GetAllAuras()
         {
             Memory? wow = ObjectManager.Wow;
-            if (wow == null)
+            if (wow == null || !IsValid || BaseAddress == 0)
                 return new WoWAuraCollection(0);
 
             uint auraBase = BaseAddress + 3152;
@@ -2096,6 +2099,9 @@ namespace Styx.WoWInternals.WoWObjects
                 auraBase = wow.Read<uint>(BaseAddress + 3160);
                 auraCount = wow.Read<int>(BaseAddress + 3156);
             }
+
+            if (!IsPlausibleAuraTable(auraBase, auraCount))
+                return new WoWAuraCollection(0);
 
             WoWAura.AuraInfo[] auraInfos = new WoWAura.AuraInfo[auraCount];
 

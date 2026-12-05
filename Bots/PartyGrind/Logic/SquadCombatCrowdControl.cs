@@ -60,6 +60,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             int configuredThreshold) =>
             squadActive && dungeonModeActive && enableCombatCc && ResolveActiveMobThreshold(configuredThreshold) >= 2;
 
+        internal static bool CanActAsCombatCcCaster(SquadRole role) =>
+            role != SquadRole.TankLeader && role != SquadRole.Healer;
+
         internal static int ComputeExcessCcCount(int activeEngagedCount, int configuredThreshold)
         {
             int threshold = ResolveActiveMobThreshold(configuredThreshold);
@@ -67,6 +70,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return 0;
             return activeEngagedCount - ResolveMaxActiveTargetsAllowed(configuredThreshold);
         }
+
+        internal static int ComputeEffectiveExcessCcCount(
+            int activeEngagedCount,
+            int configuredThreshold,
+            bool bossEncounterActive) =>
+            bossEncounterActive ? 0 : ComputeExcessCcCount(activeEngagedCount, configuredThreshold);
 
         internal static bool DoesDamageBreakCrowdControl(string spellName) =>
             !string.Equals(spellName, "Banish", StringComparison.OrdinalIgnoreCase);
@@ -140,7 +149,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     settings.EnableDungeonCombatCc,
                     settings.DungeonCombatCcActiveMobThreshold) ||
                 !SquadDungeonService.IsInDungeonMap(me) ||
-                !SquadPrePullCrowdControl.CanActAsPrePullCcCaster(settings.Role))
+                !CanActAsCombatCcCaster(settings.Role))
             {
                 LastReservedTargetGuids.Clear();
                 ClearLocalCastState();
@@ -158,17 +167,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             List<WoWUnit> activeEnemies = CollectEngagedActiveEnemies(me, leader, focusGuid);
-            int excessNeeded = ComputeExcessCcCount(activeEnemies.Count, settings.DungeonCombatCcActiveMobThreshold);
+            WoWUnit? activeFocusUnit = focusGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid) : null;
+            bool bossEncounterActive = SquadDungeonService.IsKnownBossUnit(activeFocusUnit) ||
+                                       activeEnemies.Any(SquadDungeonService.IsKnownBossUnit);
+            int excessNeeded = ComputeEffectiveExcessCcCount(
+                activeEnemies.Count,
+                settings.DungeonCombatCcActiveMobThreshold,
+                bossEncounterActive);
             if (excessNeeded <= 0)
             {
-                if (_localCcTargetGuid != 0 &&
-                    me.IsCasting &&
-                    (me.CastingSpell == null ||
-                     string.Equals(me.CastingSpell.Name, _localCcSpellName, StringComparison.OrdinalIgnoreCase)))
-                {
-                    SpellManager.StopCasting();
-                }
-
+                StopLocalCcCastIfActive(me);
                 LastReservedTargetGuids.Clear();
                 ClearLocalCastState();
                 return false;
@@ -176,6 +184,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (_localCcTargetGuid != 0)
             {
+                if (focusGuid != 0 && _localCcTargetGuid == focusGuid)
+                {
+                    StopLocalCcCastIfActive(me);
+                    LastReservedTargetGuids.Remove(_localCcTargetGuid);
+                    ClearLocalCastState();
+                    return false;
+                }
+
                 var castingTarget = ObjectManager.GetObjectByGuid<WoWUnit>(_localCcTargetGuid);
                 bool castingAssigned = me.IsCasting &&
                     (me.CastingSpell == null ||
@@ -316,14 +332,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (unit.Location.Distance(anchor) > CombatScanRadius && unit.Location.Distance(me.Location) > CombatScanRadius)
                     continue;
 
-                bool engaged = unit.Combat || unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
+                bool engaged = unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
                                (unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid)) ||
                                unit.Guid == focusGuid ||
-                               (SquadContext.ActivePullCommitGuid != 0 && unit.Guid == SquadContext.ActivePullCommitGuid);
+                               (SquadContext.ActivePullCommitGuid != 0 && unit.Guid == SquadContext.ActivePullCommitGuid) ||
+                               (unit.Combat && (unit.CurrentTargetGuid == 0 || unit.TaggedByMe));
                 if (!engaged)
                     continue;
 
-                if (unit.Combat || unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet)
+                if (unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
+                    (unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid)) ||
+                    (unit.Combat && (unit.CurrentTargetGuid == 0 || unit.TaggedByMe)))
                     anySquadCombat = true;
 
                 result.Add(unit);
@@ -345,6 +364,26 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (excessNeeded <= 0)
                 return new List<CombatAssignment>();
 
+            var actors = (leader.Members ?? new List<SquadMemberSummary>())
+                .Where(member => member.IsConnected && !member.IsDead && !member.IsGhost &&
+                                 member.MapId == me.MapId &&
+                                 CanActAsCombatCcCaster(member.Role))
+                .Select(member => new
+                {
+                    Member = member,
+                    Spell = SquadPrePullCrowdControl.ResolveSpell(
+                        member.Class,
+                        member.KnownCrowdControlSpells,
+                        allowReservedFallback: false)
+                })
+                .Where(item => !string.IsNullOrEmpty(item.Spell) &&
+                               !IsCasterAlreadyMaintainingCc(item.Member.Guid, item.Spell))
+                .OrderBy(item => SquadPrePullCrowdControl.ClassOrder(item.Member.Class))
+                .ThenBy(item => item.Member.Guid)
+                .ToList();
+            if (actors.Count == 0)
+                return new List<CombatAssignment>();
+
             WoWPoint tankPos = leader.LeaderGuid != 0 ? new WoWPoint(leader.X, leader.Y, leader.Z) : me.Location;
             var keptGuids = new HashSet<ulong>();
             if (focusGuid != 0 && activeEnemies.Any(u => u.Guid == focusGuid))
@@ -352,8 +391,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             foreach (WoWUnit enemy in activeEnemies
                 .Where(u => !keptGuids.Contains(u.Guid))
-                .OrderByDescending(u => u.IsBoss)
+                .OrderByDescending(SquadDungeonService.IsKnownBossUnit)
                 .ThenByDescending(u => u.Guid == leader.SecondaryTargetGuid)
+                .ThenByDescending(u => actors.Any(a =>
+                    SquadPrePullCrowdControl.IsCompatibleTarget(a.Member.Class, a.Spell, u.CreatureType)) ? 0 : 1)
                 .ThenByDescending(HasActiveDamagingDot)
                 .ThenBy(u => u.HealthPercent)
                 .ThenBy(u => u.Location.Distance(tankPos))
@@ -365,7 +406,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             List<WoWUnit> excessCandidates = activeEnemies
-                .Where(u => !keptGuids.Contains(u.Guid) && !u.IsBoss)
+                .Where(u => !keptGuids.Contains(u.Guid) && !SquadDungeonService.IsKnownBossUnit(u))
                 .OrderByDescending(u => u.HealthPercent)
                 .ThenByDescending(u => u.Location.Distance(tankPos))
                 .ThenBy(u => u.Guid)
@@ -373,25 +414,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (excessCandidates.Count == 0)
                 return new List<CombatAssignment>();
-
-            var actors = (leader.Members ?? new List<SquadMemberSummary>())
-                .Where(member => member.IsConnected && !member.IsDead && !member.IsGhost &&
-                                 member.MapId == me.MapId &&
-                                 SquadPrePullCrowdControl.CanActAsPrePullCcCaster(member.Role))
-                .Select(member => new
-                {
-                    Member = member,
-                    Spell = SquadPrePullCrowdControl.ResolveSpell(
-                        member.Class,
-                        member.KnownCrowdControlSpells,
-                        allowReservedFallback: false)
-                })
-                .Where(item => !string.IsNullOrEmpty(item.Spell) &&
-                               !IsCasterAlreadyMaintainingCc(item.Member.Guid, item.Spell))
-                .OrderBy(item => item.Member.Role == SquadRole.Healer ? 1 : 0)
-                .ThenBy(item => SquadPrePullCrowdControl.ClassOrder(item.Member.Class))
-                .ThenBy(item => item.Member.Guid)
-                .ToList();
 
             var assignedTargets = new HashSet<ulong>();
             var plan = new List<CombatAssignment>();
@@ -449,7 +471,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             unit.Guid,
                             focusGuid,
                             isAliveAttackableHostile: true,
-                            isBoss: unit.IsBoss,
+                            isBoss: SquadDungeonService.IsKnownBossUnit(unit),
                             isCrowdControlled: unit.IsCrowdControlled,
                             isEngagedWithSquad: true,
                             hasActiveDamagingDot: hasDot,
@@ -564,6 +586,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             return false;
+        }
+
+        private static void StopLocalCcCastIfActive(LocalPlayer me)
+        {
+            if (_localCcTargetGuid != 0 &&
+                me.IsCasting &&
+                (me.CastingSpell == null ||
+                 string.Equals(me.CastingSpell.Name, _localCcSpellName, StringComparison.OrdinalIgnoreCase)))
+            {
+                SpellManager.StopCasting();
+            }
         }
 
         private static void ClearLocalCastState()

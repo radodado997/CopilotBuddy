@@ -67,6 +67,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             "Wrath", "Moonfire", "Starfire",
             "Exorcism", "Judgement of Light", "Judgement of Wisdom"
         };
+
+        internal static bool IsCancellableCastForHeal(string? spellName) =>
+            !string.IsNullOrEmpty(spellName) &&
+            (RangedAssistSpellSet.Contains(spellName) ||
+             string.Equals(spellName, "Shackle Undead", StringComparison.OrdinalIgnoreCase));
         private static readonly string[] RangedAssistSpells =
         {
             "Smite", "Holy Fire", "Shadow Word: Pain",
@@ -460,7 +465,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 string? castingName = me.CastingSpell?.Name;
                 double cancelThreshold = Math.Min(75.0, threshold);
-                if (!string.IsNullOrEmpty(castingName) && RangedAssistSpellSet.Contains(castingName) &&
+                if (IsCancellableCastForHeal(castingName) &&
                     SelectPriorityHealTarget(candidates, cancelThreshold, prioritizeSelfCritical: settings.UseEmergencySelfHealBeforeParty) != null)
                 {
                     SpellManager.StopCasting();

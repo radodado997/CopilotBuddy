@@ -363,8 +363,44 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             float distanceToTank,
             bool tankAlive)
         {
+            return IsAllowedDpsTarget(
+                unitGuid,
+                unitInCombat,
+                targetingMeOrPet,
+                targetingPartyMember,
+                myAggroGuid,
+                leader,
+                distanceToTank,
+                tankAlive,
+                isPriorityTrap: false);
+        }
+
+        internal static bool IsPriorityEncounterTrap(uint entry) => entry == 23965U;
+
+        public static bool IsPriorityEncounterTrapUnit(WoWUnit? unit) =>
+            unit != null && unit.IsValid && !unit.Dead && IsPriorityEncounterTrap(unit.Entry);
+
+        private static bool IsBossOrTrapEngagedWithSquad(WoWUnit unit, bool squadEngaged) =>
+            unit.Combat &&
+            (squadEngaged || unit.TaggedByMe) &&
+            (SquadDungeonService.IsKnownBossUnit(unit) || IsPriorityEncounterTrapUnit(unit));
+
+        public static bool IsAllowedDpsTarget(
+            ulong unitGuid,
+            bool unitInCombat,
+            bool targetingMeOrPet,
+            bool targetingPartyMember,
+            ulong myAggroGuid,
+            SquadLeaderState? leader,
+            float distanceToTank,
+            bool tankAlive,
+            bool isPriorityTrap)
+        {
             if (unitGuid == 0)
                 return false;
+
+            if (isPriorityTrap && unitInCombat)
+                return true;
 
             if (leader != null)
             {
@@ -404,6 +440,36 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             float distanceToTank,
             bool tankInCombat)
         {
+            return ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember,
+                isTargetingHealer,
+                alreadyInCombatWithSquad,
+                distanceToTank,
+                tankInCombat,
+                isBoss: false,
+                isPriorityTrap: false);
+        }
+
+        public static double ComputeTankTargetBonus(
+            bool isTargetingNonTankPartyMember,
+            bool isTargetingHealer,
+            bool alreadyInCombatWithSquad,
+            float distanceToTank,
+            bool tankInCombat,
+            bool isBoss,
+            bool isPriorityTrap)
+        {
+            if (isPriorityTrap)
+                return tankInCombat ? -2000.0 : 0.0;
+
+            if (isBoss && alreadyInCombatWithSquad)
+            {
+                double bossBonus = 12000.0;
+                if (tankInCombat && distanceToTank > 10f)
+                    bossBonus -= Math.Min(1500.0, (distanceToTank - 10f) * 20.0);
+                return bossBonus;
+            }
+
             double bonus = 0.0;
             if (isTargetingNonTankPartyMember)
                 bonus = isTargetingHealer ? 10500.0 : 10000.0;
@@ -448,8 +514,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         if (unit.IsFriendly || unit.IsPlayer || unit.IsPet || unit.IsCritter || unit.IsNonCombatPet || unit.ControllingPlayer != null)
                             continue;
 
+                        bool squadEngaged = StyxWoW.Me.Combat || leader?.InCombat == true;
                         bool partyThreat = unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
-                                           (unit.Combat && unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid));
+                                           (unit.Combat && unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid)) ||
+                                           IsBossOrTrapEngagedWithSquad(unit, squadEngaged);
 
                         if (partyThreat && unit.Location.Distance(meLoc) <= 60f)
                         {
@@ -537,9 +605,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         continue;
                     }
 
+                    bool squadEngaged = StyxWoW.Me.Combat || leader?.InCombat == true;
                     if (unit.Combat &&
                         (unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
-                         (unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid))))
+                         (unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid))) ||
+                        IsBossOrTrapEngagedWithSquad(unit, squadEngaged))
                     {
                         outgoingUnits.Add(unit);
                     }
@@ -580,6 +650,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             ulong pugTankTargetGuid = GetPugTankTargetGuid(leader);
             ulong leaderFocusGuid = leader?.FocusTargetGuid ?? 0UL;
+            bool squadEngaged = StyxWoW.Me.Combat || leader?.InCombat == true;
             units.RemoveAll(obj =>
             {
                 if (obj is not WoWUnit unit || !unit.IsValid || unit.Dead)
@@ -595,16 +666,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                 bool targetingParty = unit.IsTargetingMyPartyMember ||
                     (unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid));
+                bool bossOrTrapEngaged = IsBossOrTrapEngagedWithSquad(unit, squadEngaged);
 
-                return unit.Guid != pugTankTargetGuid && !IsAllowedDpsTarget(
-                    unit.Guid,
-                    unit.Combat,
-                    unit.IsTargetingMeOrPet,
-                    targetingParty,
-                    myAggroGuid,
-                    leader,
-                    distToTank,
-                    tankAlive);
+                return unit.Guid != pugTankTargetGuid &&
+                    !bossOrTrapEngaged &&
+                    !IsAllowedDpsTarget(
+                        unit.Guid,
+                        unit.Combat,
+                        unit.IsTargetingMeOrPet,
+                        targetingParty,
+                        myAggroGuid,
+                        leader,
+                        distToTank,
+                        tankAlive,
+                        IsPriorityEncounterTrapUnit(unit));
             });
         }
 
@@ -635,10 +710,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     bool targetingOtherParty = targetGuid != 0 && targetGuid != myGuid &&
                         (unit.IsTargetingMyPartyMember || memberGuids.Contains(targetGuid));
                     bool targetingHealer = targetingOtherParty && SquadContext.IsMemberRole(targetGuid, SquadRole.Healer);
-                    bool inCombatWithSquad = unit.Combat && (unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember || unit.TaggedByMe);
+                    bool isBoss = SquadDungeonService.IsKnownBossUnit(unit);
+                    bool isPriorityTrap = IsPriorityEncounterTrapUnit(unit);
+                    bool inCombatWithSquad = unit.Combat && (unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember || unit.TaggedByMe ||
+                                                             (isBoss && tankInCombat && unit.Distance <= 60f));
                     float distToTank = (float)unit.Location.Distance(meLoc);
 
-                    tp.Score += ComputeTankTargetBonus(targetingOtherParty, targetingHealer, inCombatWithSquad, distToTank, tankInCombat);
+                    tp.Score += ComputeTankTargetBonus(
+                        targetingOtherParty,
+                        targetingHealer,
+                        inCombatWithSquad,
+                        distToTank,
+                        tankInCombat,
+                        isBoss,
+                        isPriorityTrap);
                     if (isDungeon && !tankInCombat)
                     {
                         tp.Score -= unit.Distance * 2.0;
@@ -653,8 +738,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (tp.Object is not WoWUnit unit || !unit.IsValid)
                         continue;
 
-                    if (unit.Guid == leader.FocusTargetGuid)
+                    if (unit.Combat && IsPriorityEncounterTrapUnit(unit))
+                        tp.Score += 60000.0;
+                    else if (unit.Guid == leader.FocusTargetGuid)
                         tp.Score += 50000.0;
+                    else if (unit.Combat && SquadDungeonService.IsKnownBossUnit(unit))
+                        tp.Score += 25000.0;
                     else if (leader.SecondaryTargetGuid != 0 && unit.Guid == leader.SecondaryTargetGuid)
                         tp.Score += 10000.0;
                 }

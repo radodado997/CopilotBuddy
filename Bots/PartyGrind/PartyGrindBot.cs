@@ -1000,13 +1000,23 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return;
             }
 
+            WoWUnit? engagedBoss = Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                IsEligiblePullTarget(unit) && !unit!.IsCrowdControlled &&
+                !IsTargetProtectedForPullFocus(unit.Guid, _currentFocusGuid) &&
+                unit.Combat &&
+                SquadDungeonService.IsKnownBossUnit(unit));
+
             WoWUnit? focus = me.CurrentTarget;
             if (!IsEligiblePullTarget(focus) || focus!.IsCrowdControlled ||
                 IsTargetProtectedForPullFocus(focus.Guid, _currentFocusGuid))
             {
-                focus = Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                focus = engagedBoss ?? Targeting.Instance.TargetList.FirstOrDefault(unit =>
                     IsEligiblePullTarget(unit) && !unit!.IsCrowdControlled &&
                     !IsTargetProtectedForPullFocus(unit.Guid, _currentFocusGuid));
+            }
+            else if (engagedBoss != null && !SquadDungeonService.IsKnownBossUnit(focus))
+            {
+                focus = engagedBoss;
             }
 
             if (focus != null && !focus.Combat && !focus.IsTargetingMyPartyMember &&
@@ -1071,12 +1081,16 @@ namespace CopilotBuddy.Bots.PartyGrind
                                         SquadContext.IsMemberRole(focus.CurrentTargetGuid, SquadRole.Healer);
                 bool prevTargetsHealer = prevUnit != null && prevUnit.CurrentTargetGuid != 0 &&
                                          SquadContext.IsMemberRole(prevUnit.CurrentTargetGuid, SquadRole.Healer);
+                bool candidateIsBoss = SquadDungeonService.IsKnownBossUnit(focus);
+                bool prevIsBoss = SquadDungeonService.IsKnownBossUnit(prevUnit);
                 bool retainFocus = ShouldRetainCombatFocus(
                         _currentFocusGuid,
                         newFocusGuid,
                         prevStillActiveInCombat,
                         newTargetsHealer,
                         prevTargetsHealer,
+                        candidateIsBoss,
+                        prevIsBoss,
                         _focusChangedUtcMs,
                         now);
                 if (decision.BotMode == SquadBotMode.Dungeon &&
@@ -1121,11 +1135,15 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             var memberGuids = SquadContext.GetKnownMemberGuids();
             WoWUnit? secondary = Targeting.Instance.TargetList
-                .FirstOrDefault(u => IsEligiblePullTarget(u) && u!.CanSelect && u.Guid != _currentFocusGuid &&
+                .Where(u => IsEligiblePullTarget(u) && u!.CanSelect && u.Guid != _currentFocusGuid &&
                     !u.IsCrowdControlled && !IsTargetProtectedForPullFocus(u.Guid, _currentFocusGuid) &&
                     u.Combat &&
                     (u.IsTargetingMyPartyMember || u.IsTargetingMeOrPet || u.TaggedByMe ||
-                     (u.CurrentTargetGuid != 0 && memberGuids.Contains(u.CurrentTargetGuid))));
+                     SquadDungeonService.IsKnownBossUnit(u) || SquadTankBridge.IsPriorityEncounterTrapUnit(u) ||
+                     (u.CurrentTargetGuid != 0 && memberGuids.Contains(u.CurrentTargetGuid))))
+                .OrderByDescending(u => SquadTankBridge.IsPriorityEncounterTrapUnit(u) ? 1 : 0)
+                .ThenByDescending(u => SquadDungeonService.IsKnownBossUnit(u) ? 1 : 0)
+                .FirstOrDefault();
             _currentSecondaryGuid = secondary?.Guid ?? 0UL;
         }
 
@@ -1796,6 +1814,9 @@ namespace CopilotBuddy.Bots.PartyGrind
         internal static bool IsTransientWorldTransition(bool isInWorld, long mapChangeUtcMs, long nowUtcMs) =>
             !isInWorld || (mapChangeUtcMs > 0 && nowUtcMs - mapChangeUtcMs < WorldTransitionGraceMs);
 
+        internal static bool CanReadLiveUnitAuras(bool isInWorld, bool inWorldTransition) =>
+            isInWorld && !inWorldTransition;
+
         internal static bool IsSameMapForNavigation(uint localMapId, uint targetMapId) =>
             localMapId == targetMapId;
 
@@ -2079,10 +2100,37 @@ namespace CopilotBuddy.Bots.PartyGrind
             long focusChangedUtcMs,
             long nowUtcMs)
         {
+            return ShouldRetainCombatFocus(
+                currentFocusGuid,
+                candidateFocusGuid,
+                currentFocusActiveInCombat,
+                candidateTargetsHealer,
+                currentTargetsHealer,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs,
+                nowUtcMs);
+        }
+
+        internal static bool ShouldRetainCombatFocus(
+            ulong currentFocusGuid,
+            ulong candidateFocusGuid,
+            bool currentFocusActiveInCombat,
+            bool candidateTargetsHealer,
+            bool currentTargetsHealer,
+            bool candidateIsBoss,
+            bool currentIsBoss,
+            long focusChangedUtcMs,
+            long nowUtcMs)
+        {
             if (currentFocusGuid == 0 || candidateFocusGuid == 0 || currentFocusGuid == candidateFocusGuid)
                 return false;
             if (!currentFocusActiveInCombat)
                 return false;
+            if (candidateIsBoss && !currentIsBoss)
+                return false;
+            if (currentIsBoss && !candidateIsBoss)
+                return true;
             if (candidateTargetsHealer && !currentTargetsHealer)
                 return false;
             return focusChangedUtcMs > 0 && (nowUtcMs - focusChangedUtcMs) < CombatFocusStickyMs;
@@ -2260,7 +2308,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 }
             }
             bool inWorldTransition = IsTransientWorldTransition(StyxWoW.IsInWorld, _lastMapChangeUtcMs, now);
-            bool spiritOfRedemption = IsSpiritOfRedemption(me);
+            bool canReadAuras = CanReadLiveUnitAuras(StyxWoW.IsInWorld, inWorldTransition);
+            bool spiritOfRedemption = canReadAuras && IsSpiritOfRedemption(me);
             var (isDead, isGhost) = GetMemberLifeState(me.Dead, me.IsGhost, spiritOfRedemption, inWorldTransition);
             bool insideDungeon = SquadDungeonService.IsInDungeonMap(me);
             if (isDead)
@@ -2394,10 +2443,11 @@ namespace CopilotBuddy.Bots.PartyGrind
             }
 
             var currentSub = ProfileManager.CurrentOuterProfile != null ? ProfileManager.CurrentProfile : null;
-            bool isResting = !isDead && !isGhost && !me.Combat && (me.HasAura("Food") || me.HasAura("Drink") || _localWasNeedingRest);
-            bool isLooting = me.FreeNormalBagSlots > 0 && !me.Combat && !isDead && !isGhost &&
+            bool isResting = !isDead && !isGhost && !me.Combat &&
+                (_localWasNeedingRest || (canReadAuras && (me.HasAura("Food") || me.HasAura("Drink"))));
+            bool isLooting = canReadAuras && me.FreeNormalBagSlots > 0 && !me.Combat && !isDead && !isGhost &&
                 (LootFrame.Instance.IsVisible || FindEligibleLoot() != null);
-            bool hasPendingDungeonLoot = insideDungeon && !me.Combat && !isDead && !isGhost &&
+            bool hasPendingDungeonLoot = canReadAuras && insideDungeon && !me.Combat && !isDead && !isGhost &&
                 me.FreeNormalBagSlots > 0 && HasPendingLocalDungeonLoot(me);
             uint telemetryDungeonId = SquadContext.IsDungeonModeActive
                 ? (leader != null && leader.ActiveDungeonId != 0U
@@ -3548,8 +3598,10 @@ namespace CopilotBuddy.Bots.PartyGrind
             // Resolve the leader's focus first, then the secondary target when the
             // focus unit is missing, dead, unattackable or friendly; fall back to
             // ordinary targeting only when neither leader target is usable.
-            WoWUnit? focus = null;
-            if (leader != null)
+            WoWUnit? focus = Targeting.Instance.TargetList.FirstOrDefault(u =>
+                u != null && u.IsValid && !u.Dead && u.Combat && u.Attackable && !u.IsFriendly &&
+                SquadTankBridge.IsPriorityEncounterTrapUnit(u) && u.Distance <= 40.0);
+            if (focus == null && leader != null)
             {
                 foreach (ulong guid in new[] { leader.FocusTargetGuid, leader.SecondaryTargetGuid })
                 {
@@ -3614,7 +3666,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                     {
                         var memberGuids = SquadContext.GetKnownMemberGuids();
                         WoWUnit? currentUnit = me.CurrentTarget;
-                        bool keepCurrentEngagedAdd = currentUnit != null &&
+                        bool keepCurrentEngagedAdd = !SquadTankBridge.IsPriorityEncounterTrapUnit(focus) &&
+                                                     currentUnit != null &&
                                                      currentUnit.IsValid &&
                                                      !currentUnit.Dead &&
                                                      currentUnit.CanSelect &&
@@ -3642,6 +3695,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         float meleeGateReach = GetTrueDungeonMeleeReach(me.CombatReach, combatTarget.CombatReach, combatTarget.IsPlayer);
                         bool inTrueMelee = IsDungeonMeleeInTrueSpellRange((float)combatTarget.Distance, me.CombatReach, combatTarget.CombatReach, combatTarget.IsPlayer);
                         if (!inTrueMelee && tankKnown && combatTarget.Guid == focus.Guid &&
+                            !SquadTankBridge.IsPriorityEncounterTrapUnit(combatTarget) &&
                             TrySelectNearbyEngagedDungeonAdd(
                                 me,
                                 tankKnown,
@@ -3841,7 +3895,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 }
                 else
                 {
-                    if (me.CurrentTargetGuid != focus.Guid && !currentTargetIsValidAdd)
+                    if (me.CurrentTargetGuid != focus.Guid &&
+                        (!currentTargetIsValidAdd || SquadTankBridge.IsPriorityEncounterTrapUnit(focus)))
                         focus.Target();
 
                     if (me.GotAlivePet)
