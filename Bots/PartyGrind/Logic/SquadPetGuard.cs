@@ -124,11 +124,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var me = StyxWoW.Me;
             if (me == null)
                 return false;
+            var leader = SquadContext.GetLeaderStateSnapshot();
+            ulong focusGuid = leader?.FocusTargetGuid ?? 0UL;
+            bool reservedForCc = target != null &&
+                (SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(target.Guid, focusGuid) ||
+                 SquadCombatCrowdControl.IsTargetReservedForCombatCc(target.Guid, focusGuid));
             bool valid = target != null && target.IsValid && !target.Dead && !target.IsCrowdControlled &&
-                target.Attackable && !target.IsFriendly &&
+                !reservedForCc && target.Attackable && !target.IsFriendly &&
                 !target.IsPlayer && !target.IsCritter && !target.IsNonCombatPet && target.ControllingPlayer == null;
             bool engaged = valid && (target!.Combat || target.IsTargetingMyPartyMember || target.IsTargetingMeOrPet);
-            var (tankKnown, tankPosition) = PartyGrindBot.TryGetEffectiveTankPosition(SquadContext.GetLeaderStateSnapshot(), me.MapId);
+            var (tankKnown, tankPosition) = PartyGrindBot.TryGetEffectiveTankPosition(leader, me.MapId);
             tankKnown &= IsLeaderStateFresh(SquadContext.IsCoordinator, SquadContext.LastSyncTimestampUtcMs,
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             float tankDistance = valid && tankKnown ? tankPosition.Distance(target!.Location) : -1f;

@@ -272,6 +272,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (CastAttemptUtcMs.TryGetValue(target.Guid, out long lastAttempt) && now - lastAttempt < FailedCastRetryMs)
                 return false;
 
+            if (IsTargetReservedByOtherCaster(leader, me.Guid, target.Guid))
+                return false;
+
             if (!SquadPrePullCrowdControl.TryPrepareAndDispatchCcCast(
                 me,
                 target,
@@ -392,12 +395,39 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             var assignedTargets = new HashSet<ulong>();
             var plan = new List<CombatAssignment>();
+            var planByMember = new Dictionary<ulong, CombatAssignment>();
+
+            foreach (var actor in actors)
+            {
+                if (planByMember.Count >= excessNeeded)
+                    break;
+
+                ulong advertisedGuid = actor.Member.CombatCcTargetGuid;
+                if (advertisedGuid == 0 || assignedTargets.Contains(advertisedGuid))
+                    continue;
+
+                WoWUnit? reservedUnit = excessCandidates.FirstOrDefault(u => u.Guid == advertisedGuid);
+                if (reservedUnit == null ||
+                    !SquadPrePullCrowdControl.IsCompatibleTarget(actor.Member.Class, actor.Spell, reservedUnit.CreatureType))
+                    continue;
+
+                assignedTargets.Add(advertisedGuid);
+                planByMember[actor.Member.Guid] = new CombatAssignment
+                {
+                    MemberGuid = actor.Member.Guid,
+                    SpellName = actor.Spell,
+                    TargetGuid = advertisedGuid
+                };
+            }
+
             for (int actorIndex = 0; actorIndex < actors.Count; actorIndex++)
             {
-                if (plan.Count >= excessNeeded)
+                if (planByMember.Count >= excessNeeded)
                     break;
 
                 var actor = actors[actorIndex];
+                if (planByMember.ContainsKey(actor.Member.Guid))
+                    continue;
                 WoWPoint actorLocation = SquadPrePullCrowdControl.GetMemberLocation(actor.Member, me);
                 WoWUnit? chosen = null;
                 int chosenCompatCount = int.MaxValue;
@@ -405,6 +435,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 foreach (WoWUnit unit in excessCandidates)
                 {
                     if (assignedTargets.Contains(unit.Guid))
+                        continue;
+                    if (actor.Member.Guid == me.Guid &&
+                        CastAttemptUtcMs.TryGetValue(unit.Guid, out long lastFail) &&
+                        nowUtcMs - lastFail < FailedCastRetryMs)
                         continue;
                     if (!SquadPrePullCrowdControl.IsCompatibleTarget(actor.Member.Class, actor.Spell, unit.CreatureType))
                         continue;
@@ -431,7 +465,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     for (int otherIndex = actorIndex + 1; otherIndex < actors.Count; otherIndex++)
                     {
                         var other = actors[otherIndex];
-                        if (SquadPrePullCrowdControl.IsCompatibleTarget(other.Member.Class, other.Spell, unit.CreatureType))
+                        if (!planByMember.ContainsKey(other.Member.Guid) &&
+                            SquadPrePullCrowdControl.IsCompatibleTarget(other.Member.Class, other.Spell, unit.CreatureType))
                             compatibleActors++;
                     }
 
@@ -453,15 +488,35 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
 
                 assignedTargets.Add(chosen.Guid);
-                plan.Add(new CombatAssignment
+                planByMember[actor.Member.Guid] = new CombatAssignment
                 {
                     MemberGuid = actor.Member.Guid,
                     SpellName = actor.Spell,
                     TargetGuid = chosen.Guid
-                });
+                };
+            }
+
+            foreach (var actor in actors)
+            {
+                if (planByMember.TryGetValue(actor.Member.Guid, out CombatAssignment? assignment))
+                    plan.Add(assignment);
             }
 
             return plan;
+        }
+
+        private static bool IsTargetReservedByOtherCaster(SquadLeaderState? leader, ulong localGuid, ulong targetGuid)
+        {
+            if (targetGuid == 0 || leader?.Members == null)
+                return false;
+
+            foreach (SquadMemberSummary member in leader.Members)
+            {
+                if (member.Guid != localGuid && member.IsConnected && !member.IsDead && member.CombatCcTargetGuid == targetGuid)
+                    return true;
+            }
+
+            return false;
         }
 
         private static bool IsHostileEnemy(WoWUnit unit) =>
