@@ -140,6 +140,7 @@ public static class Rest
         WoWItem food = Consumable.GetBestFood(false);
         if (food != null)
         {
+            NoFood = false;
             Logging.Write("Eating {0}", food.Name);
             food.Use();
         }
@@ -169,6 +170,7 @@ public static class Rest
         WoWItem drink = Consumable.GetBestDrink(false);
         if (drink != null)
         {
+            NoDrink = false;
             Logging.Write("Drinking {0}", drink.Name);
             drink.Use();
         }

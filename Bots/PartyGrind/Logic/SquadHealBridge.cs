@@ -41,6 +41,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static readonly Dictionary<ulong, long> _resPending = new();
         private static readonly Dictionary<ulong, long> _resCastRetry = new();
         private static readonly Dictionary<string, long> _healDiagRetry = new();
+        private static long _lastIdleDispelUtcMs;
         private static Composite? _activeHealBehavior;
 
         /// <summary>Stops a retained routine when healing is no longer being ticked.</summary>
@@ -67,6 +68,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             "Wrath", "Moonfire", "Starfire",
             "Exorcism", "Judgement of Light", "Judgement of Wisdom"
         };
+
+        internal static bool IsCancellableCastForHeal(string? spellName) =>
+            !string.IsNullOrEmpty(spellName) &&
+            (RangedAssistSpellSet.Contains(spellName) ||
+             string.Equals(spellName, "Shackle Undead", StringComparison.OrdinalIgnoreCase));
         private static readonly string[] RangedAssistSpells =
         {
             "Smite", "Holy Fire", "Shadow Word: Pain",
@@ -329,6 +335,101 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static SquadHealCandidate? SelectSpiritHealTarget(
+            IEnumerable<SquadHealCandidate> candidates, Func<SquadHealCandidate, bool> canHeal) =>
+            candidates.Where(c => !c.IsSelf && c.Guid != 0 && c.Distance <= 40.0 && c.HealthPercent < 95.0)
+                .OrderBy(c => c.HealthPercent - (c.IsTankLeader ? 15.0 : 0.0))
+                .ThenBy(c => c.HealthPercent)
+                .ThenBy(c => c.Distance)
+                .FirstOrDefault(canHeal);
+
+        internal static string? SelectSpiritHealSpell(double healthPercent, Func<string, bool> canCast)
+        {
+            if (healthPercent < 50.0 && canCast("Flash Heal"))
+                return "Flash Heal";
+            if (canCast("Greater Heal"))
+                return "Greater Heal";
+            if (healthPercent >= 50.0 && canCast("Flash Heal"))
+                return "Flash Heal";
+            if (canCast("Heal"))
+                return "Heal";
+            return canCast("Lesser Heal") ? "Lesser Heal" : null;
+        }
+
+        internal static bool CanDispatchSpiritHeal(bool valid, int currentHealth, bool ghost, bool spirit) =>
+            valid && currentHealth > 0 && !ghost && !spirit;
+
+        internal static bool CanAttemptSpiritHeal(bool casting, bool channeling, bool moving, bool globalCooldown,
+            long nowMs, long lastRequestMs) =>
+            !casting && !channeling && !moving && !globalCooldown &&
+            (lastRequestMs == 0 || nowMs - lastRequestMs >= 1000L);
+
+        private static long _lastSpiritHealRequestMs;
+        private static readonly DiagnosticThrottle SpiritDiagnostic = new(5000L);
+        private static readonly DiagnosticThrottle SpiritNoHealDiagnostic = new(5000L);
+
+        internal static void RunSpiritOfRedemptionTick(SquadLeaderState? leader)
+        {
+            var me = StyxWoW.Me;
+            if (me == null || !PartyGrindBot.IsSpiritOfRedemption(me))
+                return;
+
+            long now = Environment.TickCount64;
+            if (SpiritDiagnostic.TryAcquire(now))
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                    "[PartyGrind Spirit] owner={0} form={1} dead={2} ghost={3} casting={4} phase={5}",
+                    me.Name, me.Shapeshift, me.Dead, me.IsGhost, me.IsCasting || me.ChanneledCastingSpellId != 0,
+                    leader?.Phase.ToString() ?? "none"));
+
+            if (!CanAttemptSpiritHeal(me.IsCasting, me.ChanneledCastingSpellId != 0, me.IsMoving,
+                    SpellManager.GlobalCooldown, now, _lastSpiritHealRequestMs))
+                return;
+
+            WoWUnit? selectedUnit = null;
+            string? selectedSpell = null;
+            var candidates = CollectLiveHealCandidates(leader);
+            var candidate = SelectSpiritHealTarget(candidates, c =>
+            {
+                var unit = ObjectManager.GetObjectByGuid<WoWUnit>(c.Guid);
+                if (unit == null || !unit.IsValid || !unit.IsAlive || unit.IsGhost || !unit.InLineOfSpellSight ||
+                    PartyGrindBot.IsSpiritOfRedemption(unit))
+                    return false;
+                string? spell = SelectSpiritHealSpell(unit.HealthPercent,
+                    name => SpellManager.CanCast(name, unit, true, true));
+                if (spell == null)
+                    return false;
+                selectedUnit = unit;
+                selectedSpell = spell;
+                return true;
+            });
+
+            if (candidate == null || selectedUnit == null || selectedSpell == null)
+            {
+                if (SpiritNoHealDiagnostic.TryAcquire(now))
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                        "[PartyGrind Spirit] no-castable-heal owner={0} otherCandidates={1}",
+                        me.Name, candidates.Count(c => !c.IsSelf)));
+                return;
+            }
+            if (!selectedUnit.IsValid)
+                return;
+            int healthBefore = selectedUnit.CurrentHealth;
+            int maxHealthBefore = selectedUnit.MaxHealth;
+            if (!CanDispatchSpiritHeal(selectedUnit.IsValid, healthBefore, selectedUnit.IsGhost,
+                    PartyGrindBot.IsSpiritOfRedemption(selectedUnit)))
+                return;
+
+            if (SpellManager.Cast(selectedSpell, selectedUnit))
+            {
+                _lastSpiritHealRequestMs = now;
+                SquadPartySyncService.LogAction("Spirit healing " + selectedUnit.Name + " with " + selectedSpell);
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                    "[PartyGrind Spirit] heal-request owner={0} target={1}:{2} health={3:F1} distance={4:F1} spell={5} healthBefore={6} maxHealthBefore={7}",
+                    me.Name, selectedUnit.Name, selectedUnit.Guid, selectedUnit.HealthPercent, selectedUnit.Distance, selectedSpell,
+                    healthBefore, maxHealthBefore));
+            }
+        }
+
         public static bool RunHealerTick(bool emergencyOnly, SquadSettings settings, SquadLeaderState? leader)
         {
             var me = StyxWoW.Me;
@@ -365,7 +466,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 string? castingName = me.CastingSpell?.Name;
                 double cancelThreshold = Math.Min(75.0, threshold);
-                if (!string.IsNullOrEmpty(castingName) && RangedAssistSpellSet.Contains(castingName) &&
+                if (IsCancellableCastForHeal(castingName) &&
                     SelectPriorityHealTarget(candidates, cancelThreshold, prioritizeSelfCritical: settings.UseEmergencySelfHealBeforeParty) != null)
                 {
                     SpellManager.StopCasting();
@@ -389,7 +490,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     prioritizeSelfCritical: settings.UseEmergencySelfHealBeforeParty);
 
                 if (priorityCandidate == null)
-                    return false;
+                    return TryRunDungeonHealerIdleUtilities(me, candidates, anyCombat, emergencyOnly, nowUtcMs);
 
                 remaining.Remove(priorityCandidate);
                 WoWUnit? targetUnit = priorityCandidate.IsSelf
@@ -494,6 +595,92 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
 
             }
+            return TryRunDungeonHealerIdleUtilities(me, candidates, anyCombat, emergencyOnly, nowUtcMs);
+        }
+
+        private static bool TryRunDungeonHealerIdleUtilities(
+            LocalPlayer me,
+            IReadOnlyList<SquadHealCandidate> candidates,
+            bool anyCombat,
+            bool emergencyOnly,
+            long nowUtcMs)
+        {
+            if (emergencyOnly || !anyCombat || !SquadContext.IsDungeonModeActive || me.Level < 10 ||
+                me.Class != WoWClass.Priest || me.IsCasting || me.ChanneledCastingSpellId != 0 ||
+                SpellManager.GlobalCooldown)
+                return false;
+
+            if (SpellManager.HasSpell("Shadowfiend") && me.ManaPercent <= 50 &&
+                SpellManager.CanCast("Shadowfiend"))
+            {
+                WoWUnit? shadowfiendTarget = ObjectManager.CachedUnits
+                    .Where(u => u != null && u.IsValid && !u.Dead && u.Attackable && !u.IsFriendly &&
+                                !u.IsPlayer && !u.IsPet && u.Combat && !u.IsCrowdControlled &&
+                                u.InLineOfSpellSight && u.Location.DistanceSqr(me.Location) <= 30f * 30f &&
+                                (u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember || u.IsTargetingMeOrPet) &&
+                                SquadPetGuard.AllowTemporarySummon("Shadowfiend", u, u.Location))
+                    .OrderByDescending(u => u.CurrentHealth)
+                    .FirstOrDefault();
+                if (shadowfiendTarget != null && SpellManager.CanCast("Shadowfiend", shadowfiendTarget, true, false) &&
+                    SpellManager.Cast("Shadowfiend", shadowfiendTarget))
+                {
+                    SquadPartySyncService.LogAction("Casting Shadowfiend on " + shadowfiendTarget.Name);
+                    return true;
+                }
+            }
+
+            if (me.ManaPercent > 25 && candidates.All(c => c.HealthPercent >= 55) &&
+                nowUtcMs - _lastIdleDispelUtcMs >= 2000)
+            {
+                var squadMembers = SquadContext.GetKnownMemberGuids();
+                var friendlyUnits = ObjectManager.CachedUnits
+                    .OfType<WoWPlayer>()
+                    .Where(p => p.IsValid && p.IsAlive && !p.Dead && !p.IsGhost &&
+                                (p.IsMe || p.IsInMyPartyOrRaid || squadMembers.Contains(p.Guid)) &&
+                                p.Location.DistanceSqr(me.Location) <= 30f * 30f &&
+                                p.InLineOfSpellSight)
+                    .OrderByDescending(p => SquadContext.GetLeaderStateSnapshot()?.LeaderGuid == p.Guid)
+                    .ThenBy(p => p.HealthPercent)
+                    .ToList();
+
+                if (SpellManager.HasSpell("Dispel Magic"))
+                {
+                    WoWPlayer? magicTarget = friendlyUnits.FirstOrDefault(p =>
+                        HasDispellableDebuff(p, WoWDispelType.Magic));
+                    if (magicTarget != null && SpellManager.CanCast("Dispel Magic", magicTarget, true, false) &&
+                        SpellManager.Cast("Dispel Magic", magicTarget))
+                    {
+                        _lastIdleDispelUtcMs = nowUtcMs;
+                        return true;
+                    }
+                }
+
+                string? diseaseSpell = SpellManager.HasSpell("Abolish Disease")
+                    ? "Abolish Disease"
+                    : (SpellManager.HasSpell("Cure Disease") ? "Cure Disease" : null);
+                if (diseaseSpell != null)
+                {
+                    WoWPlayer? diseaseTarget = friendlyUnits.FirstOrDefault(p =>
+                        !p.HasAura("Abolish Disease") && HasDispellableDebuff(p, WoWDispelType.Disease));
+                    if (diseaseTarget != null && SpellManager.CanCast(diseaseSpell, diseaseTarget, true, false) &&
+                        SpellManager.Cast(diseaseSpell, diseaseTarget))
+                    {
+                        _lastIdleDispelUtcMs = nowUtcMs;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool HasDispellableDebuff(WoWPlayer player, WoWDispelType dispelType)
+        {
+            foreach (var aura in player.Debuffs.Values)
+            {
+                if (aura?.Spell != null && aura.Spell.DispelType == dispelType)
+                    return true;
+            }
             return false;
         }
 
@@ -510,26 +697,44 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             };
 
 
+        internal static bool IsPostCombatResurrectionCast(WoWClass playerClass, string? castSpellName, bool channeling)
+        {
+            string? resSpell = GetResurrectionSpell(playerClass);
+            return !channeling && !string.IsNullOrEmpty(resSpell) &&
+                   string.Equals(resSpell, castSpellName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsPendingResCastTimely(long dispatched, long now) =>
+            now >= dispatched && now - dispatched < 2000;
+
         public static bool RunPostCombatResurrectionTick()
         {
             var me = StyxWoW.Me;
             if (me == null || !me.IsAlive || me.Combat || me.Mounted)
                 return false;
 
-            if (me.IsCasting || me.ChanneledCastingSpellId != 0)
+            string? resSpell = GetResurrectionSpell(me.Class);
+            if (string.IsNullOrEmpty(resSpell) || !SpellManager.HasSpell(resSpell))
+                return false;
+
+            int channelId = me.ChanneledCastingSpellId;
+            int castId = me.NonChanneledCastingSpellId;
+            if (me.IsCasting || channelId != 0 || castId != 0)
             {
-                foreach (ulong guid in _resPending.Keys.ToList())
+                string? castName = castId != 0 && channelId == 0 ? WoWSpell.FromId(castId)?.Name : null;
+                if (!IsPostCombatResurrectionCast(me.Class, castName, channelId != 0))
+                    return false;
+
+                long castObservedAt = Environment.TickCount64;
+                foreach (var pending in _resPending.ToList())
                 {
-                    _resCastRetry[guid] = Environment.TickCount64 + 15000;
-                    _resPending.Remove(guid);
+                    if (!IsPendingResCastTimely(pending.Value, castObservedAt))
+                        continue;
+                    _resCastRetry[pending.Key] = castObservedAt + 15000;
+                    _resPending.Remove(pending.Key);
                 }
                 return true;
             }
-
-            string? resSpell = GetResurrectionSpell(me.Class);
-
-            if (string.IsNullOrEmpty(resSpell) || !SpellManager.HasSpell(resSpell))
-                return false;
 
             var memberGuids = SquadContext.GetKnownMemberGuids();
             long now = Environment.TickCount64;

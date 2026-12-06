@@ -361,6 +361,14 @@ namespace Styx.PartyGrind
         [Styx.Helpers.DefaultValueAttribute(5)]
         public int MaxInstancesPerHour { get; set; } = 5;
 
+        [Setting]
+        [Styx.Helpers.DefaultValueAttribute(true)]
+        public bool EnableDungeonCombatCc { get; set; } = true;
+
+        [Setting]
+        [Styx.Helpers.DefaultValueAttribute(2)]
+        public int DungeonCombatCcActiveMobThreshold { get; set; } = 2;
+
         #endregion
 
         public uint[] GetSelectedDungeonIds()

@@ -922,13 +922,15 @@ namespace Styx.WoWInternals.WoWObjects
                 List<WoWPetSpell> petSpells = new List<WoWPetSpell>();
                 try
                 {
-                    var hasPet = Lua.GetReturnVal<bool>("return HasPetUI()", 0);
-                    if (!hasPet) return petSpells;
+                    var hasPet = Lua.GetReturnVal<string>("if HasPetUI() then return '1' else return '0' end", 0);
+                    if (hasPet != "1") return petSpells;
                     
                     for (int index = 1; index <= 10; ++index)
                     {
-                        var spellId = Lua.GetReturnVal<int>($"local name,_,_,_,_,_,spellId = GetPetActionInfo({index}); return spellId or 0", 0);
-                        petSpells.Add(new WoWPetSpell((uint)spellId, index - 1));
+                        var action = Lua.GetReturnValues($"local n,r,_,t=GetPetActionInfo({index}); if not n then return '', '0' end; if t then return n, '0' end; for j=1,(HasPetSpells() or 0) do local sn,sr=GetSpellName(j,'pet'); if sn==n and (sr or '')==(r or '') then local link=GetSpellLink(j,'pet'); local id=link and string.match(link,'spell:(%d+)'); return '', id or '0' end end; return '', '0'");
+                        string token = action.Count > 0 ? action[0] : string.Empty;
+                        uint spellId = action.Count > 1 && uint.TryParse(action[1], out uint parsedId) ? parsedId : 0;
+                        petSpells.Add(WoWPetSpell.FromPetBar(token, spellId, index - 1));
                     }
                 }
                 catch { }

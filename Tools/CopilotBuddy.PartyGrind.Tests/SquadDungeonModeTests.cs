@@ -14,6 +14,7 @@ using Xunit;
 
 namespace CopilotBuddy.PartyGrind.Tests
 {
+    [Collection("DungeonBossManager")]
     public sealed class SquadDungeonModeTests : IDisposable
     {
         public SquadDungeonModeTests()
@@ -26,6 +27,66 @@ namespace CopilotBuddy.PartyGrind.Tests
             SquadContext.Reset();
             global::Bots.DungeonBuddy.BossManager.Reset();
             global::Bots.DungeonBuddy.Helpers.ScriptHelpers.RestoreMovement();
+        }
+
+        private sealed class ObjectBehaviorTestDungeon : global::Bots.DungeonBuddy.Dungeon
+        {
+            public override uint DungeonId => 999991U;
+            public override string Name => "Object behavior test";
+            public int AvoidanceFactories;
+            public int MechanismFactories;
+
+            [global::Bots.DungeonBuddy.Attributes.ObjectHandler(700001)]
+            [global::Bots.DungeonBuddy.Attributes.ObjectHandler(700002)]
+            public TreeSharp.Composite Avoidance()
+            {
+                AvoidanceFactories++;
+                return new TreeSharp.PrioritySelector(new global::Bots.DungeonBuddy.Helpers.RunAwayFromBadBehavior(
+                    _ => true, () => 5f, () => WoWPoint.Zero, () => Array.Empty<WoWPoint>(), point => point,
+                    _ => true, (_, _) => true, _ => MoveResult.Moved, () => { }, (_, _, _, _) => { }));
+            }
+
+            [global::Bots.DungeonBuddy.Attributes.ObjectHandler(700003)]
+            public TreeSharp.Composite Mechanism()
+            {
+                MechanismFactories++;
+                return new TreeSharp.Action(_ => TreeSharp.RunStatus.Success);
+            }
+        }
+
+        [Fact]
+        public void PartyGrindObjectBehaviorSplitsPureAvoidanceOnceAndResetsItsEntries()
+        {
+            var previous = global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon;
+            var dungeon = new ObjectBehaviorTestDungeon();
+            try
+            {
+                global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon = dungeon;
+                var avoidance = Assert.IsType<TreeSharp.PrioritySelector>(
+                    global::Bots.DungeonBuddy.DungeonManager.CurrentObjectAvoidanceHandlersBehavior);
+                var mechanisms = Assert.IsType<TreeSharp.PrioritySelector>(
+                    global::Bots.DungeonBuddy.DungeonManager.CurrentPartyGrindObjectHandlersBehavior);
+                Assert.Single(avoidance.Children);
+                Assert.Single(mechanisms.Children);
+                Assert.Equal(1, dungeon.AvoidanceFactories);
+                Assert.Equal(1, dungeon.MechanismFactories);
+                Assert.True(global::Bots.DungeonBuddy.DungeonManager.IsObjectAvoidanceEntry(700001));
+                Assert.True(global::Bots.DungeonBuddy.DungeonManager.IsObjectAvoidanceEntry(700002));
+                Assert.False(global::Bots.DungeonBuddy.DungeonManager.IsObjectAvoidanceEntry(700003));
+
+                var all = Assert.IsType<TreeSharp.PrioritySelector>(
+                    global::Bots.DungeonBuddy.DungeonManager.CurrentObjectHandlersBehavior);
+                Assert.Equal(2, all.Children.Count);
+                Assert.Equal(2, dungeon.AvoidanceFactories);
+                Assert.Equal(2, dungeon.MechanismFactories);
+
+                global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon = null;
+                Assert.False(global::Bots.DungeonBuddy.DungeonManager.IsObjectAvoidanceEntry(700001));
+            }
+            finally
+            {
+                global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon = previous;
+            }
         }
 
         private static SquadSettings CreateDungeonSettings(

@@ -347,7 +347,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             // 5. Evaluate combat, death/resurrection, looting, resting, provisioning, town run.
-            bool anyInCombat = rosterStates.Any(m => m.IsInCombat);
+            bool anyInCombat = rosterStates.Any(m => SquadPrePullCrowdControl.CountsAsActiveCombat(m.IsInCombat, m.PrePullCcTargetGuid));
             bool anyDead = rosterStates.Any(m => m.IsDead || m.IsGhost);
             bool allDead = rosterStates.Count > 0 && rosterStates.All(m => m.IsDead || m.IsGhost);
             bool hasLivingResCapable = rosterStates.Any(m =>
@@ -1610,6 +1610,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 NeedsTown = m.NeedsSell || m.NeedsRepair || m.NeedsBuy || m.NeedsTrain || m.NeedsMail,
                 TownTasksComplete = m.TownTasksComplete,
                 KnownBlessings = m.KnownBlessings,
+                KnownCrowdControlSpells = m.KnownCrowdControlSpells,
+                PrePullCcTargetGuid = m.PrePullCcTargetGuid,
+                CombatCcTargetGuid = m.CombatCcTargetGuid,
                 CanMount = m.CanMount,
                 CanFly = m.CanFly,
                 IsMounted = m.IsMounted,

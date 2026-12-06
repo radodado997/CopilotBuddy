@@ -241,6 +241,14 @@ namespace Singular.ClassSpecific.Mage
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
                 Spell.WaitForCastOrChannel(),
+                Spell.Cast("Counterspell", ret => StyxWoW.Me.CurrentTarget,
+                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive &&
+                           StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsValid &&
+                           !StyxWoW.Me.CurrentTarget.Dead && StyxWoW.Me.CurrentTarget.Attackable &&
+                           !StyxWoW.Me.CurrentTarget.IsFriendly && !StyxWoW.Me.CurrentTarget.IsCrowdControlled() &&
+                           (StyxWoW.Me.CurrentTarget.Combat || StyxWoW.Me.CurrentTarget.IsTargetingMeOrPet ||
+                            StyxWoW.Me.CurrentTarget.IsTargetingMyPartyMember) &&
+                           StyxWoW.Me.CurrentTarget.IsCasting && StyxWoW.Me.CurrentTarget.CanInterruptCurrentSpellCast),
                 Helpers.Common.CreatePetAttack(),
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),

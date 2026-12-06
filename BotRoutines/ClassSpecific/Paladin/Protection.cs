@@ -164,7 +164,8 @@ namespace Singular.ClassSpecific.Paladin
                         Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
                         Spell.Cast("Hammer of the Righteous"),
                         Spell.Cast("Consecration", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
-                        Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly),
+                        Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly &&
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(StyxWoW.Me.CurrentTarget)),
                         Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
                         CreateProtJudgementBehavior(),
                         Spell.Cast("Shield of Righteousness", ret => SpellManager.HasSpell("Shield of Righteousness")),
@@ -190,7 +191,8 @@ namespace Singular.ClassSpecific.Paladin
                            StyxWoW.Me.ManaPercent > 30 &&
                            (StyxWoW.Me.CurrentTarget.IsBoss() ||
                             Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount)),
-                Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly),
+                Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly &&
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(StyxWoW.Me.CurrentTarget)),
                 Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
                 Spell.Cast("Exorcism",
                     ret => StyxWoW.Me.CurrentTarget != null &&

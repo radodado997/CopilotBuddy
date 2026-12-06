@@ -989,11 +989,8 @@ namespace Styx.WoWInternals.WoWObjects
                 if (string.IsNullOrEmpty(unitId))
                     return false;
 
-                // Check if the spell is interruptible via Lua UnitCastingInfo
-                // notInterruptible is the 8th return value
-                var result = Lua.GetReturnVal<int>(
-                    $"local n,_,_,_,_,_,_,notInterruptible = UnitCastingInfo('{unitId}'); return notInterruptible and 1 or 0", 0);
-                return result == 0;
+                var result = Lua.GetReturnVal<int>(CastInfoLua.Interruptible(unitId), 0);
+                return result == 1;
             }
         }
 
@@ -1016,7 +1013,7 @@ namespace Styx.WoWInternals.WoWObjects
                 try
                 {
                     var remaining = Lua.GetReturnVal<double>(
-                        $"local _,_,_,_,endTime = UnitCastingInfo('{unitId}'); if endTime then return (endTime/1000) - GetTime() else return 0 end", 0);
+                        CastInfoLua.CastTimeLeft(unitId), 0);
                     return remaining > 0 ? TimeSpan.FromSeconds(remaining) : TimeSpan.Zero;
                 }
                 catch { return TimeSpan.Zero; }
@@ -1060,7 +1057,7 @@ namespace Styx.WoWInternals.WoWObjects
                 try
                 {
                     var remaining = Lua.GetReturnVal<double>(
-                        $"local _,_,_,_,endTime = UnitChannelInfo('{unitId}'); if endTime then return (endTime/1000) - GetTime() else return 0 end", 0);
+                        CastInfoLua.ChannelTimeLeft(unitId), 0);
                     return remaining > 0 ? TimeSpan.FromSeconds(remaining) : TimeSpan.Zero;
                 }
                 catch { return TimeSpan.Zero; }
@@ -1368,6 +1365,9 @@ namespace Styx.WoWInternals.WoWObjects
 
         public WoWUnitReaction GetReactionTowards(WoWUnit otherUnit)
         {
+            if (!StyxWoW.IsInWorld)
+                return WoWUnitReaction.Neutral;
+
             // Same unit = friendly
             if (this == otherUnit)
                 return WoWUnitReaction.Friendly;
@@ -1436,7 +1436,10 @@ namespace Styx.WoWInternals.WoWObjects
             }
 
             // Call the native GetReactionTowards function
-            WoWUnitReaction reaction = GetReactionTowardsNative(otherUnit);
+            WoWUnitReaction? result = GetReactionTowardsNative(otherUnit);
+            if (!result.HasValue || !StyxWoW.IsInWorld)
+                return WoWUnitReaction.Neutral;
+            WoWUnitReaction reaction = result.Value;
 
             // Cache the result
             if (entry != 0)
@@ -1450,45 +1453,47 @@ namespace Styx.WoWInternals.WoWObjects
         /// <summary>
         /// Calls the native GetReactionTowards function via ASM injection.
         /// </summary>
-        private WoWUnitReaction GetReactionTowardsNative(WoWUnit otherUnit)
+        private WoWUnitReaction? GetReactionTowardsNative(WoWUnit otherUnit)
         {
             ExecutorRand? executor = ObjectManager.Executor;
-            if (executor == null)
-                return WoWUnitReaction.Neutral;
+            if (executor == null || !StyxWoW.IsInWorld)
+                return null;
 
             try
             {
                 lock (executor.AssemblyLock)
                 {
+                    if (!StyxWoW.IsInWorld || BaseAddress == 0 || otherUnit.BaseAddress == 0)
+                        return null;
+
                     executor.Clear();
                     executor.AddLine($"push {otherUnit.BaseAddress}");
                     executor.AddLine($"mov ecx, {BaseAddress}");
                     executor.AddLine($"call {7492032}");
                     executor.AddLine("retn");
                     executor.Execute();
-                }
+                    Memory? memory = executor.Memory;
+                    if (memory == null || !StyxWoW.IsInWorld)
+                        return null;
 
-                Memory? memory = executor.Memory;
-                if (memory == null)
-                    return WoWUnitReaction.Neutral;
-
-                using (StyxWoW.Memory.TemporaryCacheState(false))
-                {
-                    return (WoWUnitReaction)memory.Read<uint>(executor.ReturnPointer);
+                    using (StyxWoW.Memory.TemporaryCacheState(false))
+                    {
+                        return (WoWUnitReaction)memory.Read<uint>(executor.ReturnPointer);
+                    }
                 }
             }
             catch (InjectionSEHException seh)
             {
                 // access violation inside injected code happens occasionally when the target
                 // process is unstable; treat as neutral instead of spewing a full stack trace
-                Logging.WriteDebug($"GetReactionTowardsNative VEH exception 0x{seh.ExceptionCode:X8} for {Name} vs {otherUnit.Name}");
-                return WoWUnitReaction.Neutral;
+                Logging.WriteDebug($"GetReactionTowardsNative VEH exception 0x{seh.ExceptionCode:X8}");
+                return null;
             }
             catch (Exception ex)
             {
-                Logging.WriteDebug($"GetReactionTowardsException: {Name} vs {otherUnit.Name}");
+                Logging.WriteDebug("GetReactionTowardsException");
                 Logging.WriteException(ex);
-                return WoWUnitReaction.Neutral;
+                return null;
             }
         }
 
@@ -1770,6 +1775,7 @@ namespace Styx.WoWInternals.WoWObjects
                     || HasAuraWithMechanic(WoWSpellMechanic.Frozen)
                     || HasAuraWithMechanic(WoWSpellMechanic.Incapacitated)
                     || HasAuraWithMechanic(WoWSpellMechanic.Sapped)
+                    || HasAuraWithMechanic(WoWSpellMechanic.Shackled)
                     || HasAuraWithMechanic(WoWSpellMechanic.Banished)
                     || HasAuraWithMechanic(WoWSpellMechanic.Horrified)
                     || HasAuraWithMechanic(WoWSpellMechanic.Fleeing)
@@ -2075,10 +2081,13 @@ namespace Styx.WoWInternals.WoWObjects
             return dict;
         }
 
+        internal static bool IsPlausibleAuraTable(uint auraBase, int auraCount) =>
+            auraBase != 0 && auraCount > 0 && auraCount <= 256;
+
         public unsafe WoWAuraCollection GetAllAuras()
         {
             Memory? wow = ObjectManager.Wow;
-            if (wow == null)
+            if (wow == null || !IsValid || BaseAddress == 0)
                 return new WoWAuraCollection(0);
 
             uint auraBase = BaseAddress + 3152;
@@ -2090,6 +2099,9 @@ namespace Styx.WoWInternals.WoWObjects
                 auraBase = wow.Read<uint>(BaseAddress + 3160);
                 auraCount = wow.Read<int>(BaseAddress + 3156);
             }
+
+            if (!IsPlausibleAuraTable(auraBase, auraCount))
+                return new WoWAuraCollection(0);
 
             WoWAura.AuraInfo[] auraInfos = new WoWAura.AuraInfo[auraCount];
 

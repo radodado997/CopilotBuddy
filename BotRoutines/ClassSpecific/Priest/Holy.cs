@@ -21,9 +21,11 @@ namespace Singular.ClassSpecific.Priest
         {
             return Unit.NearbyUnfriendlyUnits
                 .Where(u => u.Combat &&
+                            !u.IsCrowdControlled &&
                             u.InLineOfSpellSight &&
                             u.DistanceSqr <= 30 * 30 &&
-                            (u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember || u.IsTargetingMeOrPet))
+                            (u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember || u.IsTargetingMeOrPet) &&
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon("Shadowfiend", u, u.Location))
                 .OrderByDescending(u => u.CurrentHealth)
                 .FirstOrDefault();
         }
@@ -219,7 +221,25 @@ namespace Singular.ClassSpecific.Priest
                 // Desperate Prayer
                 // Prayer of Mending
                 // Prayer of Healing
-                        )));
+                        )),
+                    new Decorator(
+                        ret => !selfOnly && ret == null && Styx.PartyGrind.SquadContext.IsDungeonModeActive &&
+                               StyxWoW.Me.ManaPercent > 25 &&
+                               !HealerManager.Instance.HealList.Any(p => p.HealthPercent < 55),
+                        new PrioritySelector(
+                            Spell.WaitForCastOrChannel(),
+                            new Throttle(2, Spell.Cast("Dispel Magic", ret => GetDispelTarget(DispelCapabilities.Magic))),
+                            new Throttle(2, Spell.Cast("Abolish Disease", ret => GetDispelTarget(DispelCapabilities.Disease),
+                                ret => SpellManager.HasSpell("Abolish Disease"))),
+                            new Throttle(2, Spell.Cast("Cure Disease", ret => GetDispelTarget(DispelCapabilities.Disease),
+                                ret => !SpellManager.HasSpell("Abolish Disease"))))),
+                    new Decorator(
+                        ret => !selfOnly && ret == null && Styx.PartyGrind.SquadContext.IsDungeonModeActive,
+                        new PrioritySelector(
+                            Spell.WaitForCastOrChannel(),
+                            Spell.Cast("Shadowfiend", ret => GetShadowfiendTarget(),
+                                ret => SpellManager.HasSpell("Shadowfiend") &&
+                                       StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.ShadowfiendMana))));
         }
 
         [Class(WoWClass.Priest)]

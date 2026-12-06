@@ -252,6 +252,9 @@ namespace Styx.WoWInternals
 
 		public static void MoveStop()
 		{
+			if (!StyxWoW.IsInWorld)
+				return;
+
 			WoWUnit? activeMover = ActiveMover ?? ObjectManager.Me;
 			if ((activeMover == null || !activeMover.MovementInfo.IsMoving)
 				&& ClickToMoveInfo.Type == ClickToMoveType.None
@@ -271,6 +274,9 @@ namespace Styx.WoWInternals
 
 		public static void MoveStop(MovementDirection direction)
 		{
+			if (!StyxWoW.IsInWorld)
+				return;
+
 			// Do NOT mask against ActiveInputControl.Flags.
 			// Lua stop commands are idempotent — sending StrafeLeftStop() when not strafing is a no-op.
 			// Masking here caused strafe to never stop when the InputControl read returned 0.
@@ -351,6 +357,9 @@ namespace Styx.WoWInternals
 		// HB 3.3.5a style CTM execution
 		private static void CallClickToMove(ClickToMoveType clickToMoveType, ulong guid, WoWPoint clickPos, float facing)
 		{
+			if ((clickToMoveType == ClickToMoveType.Move || clickToMoveType == ClickToMoveType.AttackPosition) &&
+				Navigator.ScopedMoveGuard != null && !Navigator.ScopedMoveGuard(clickPos))
+				return;
 			StyxWoW.ResetAfk();
 
 			// HB 3.3.5a passes WoWPoint.Empty (NaN) for GUID-based ops (Face, LeftClick, etc.)
@@ -418,6 +427,9 @@ namespace Styx.WoWInternals
 		/// </summary>
 		public static void ClickToMoveStop()
 		{
+			if (!StyxWoW.IsInWorld)
+				return;
+
 			StyxWoW.ResetAfk();
 
 			ExecutorRand? executor = ObjectManager.Executor;
@@ -429,6 +441,9 @@ namespace Styx.WoWInternals
 
 			lock (executor.AssemblyLock)
 			{
+				if (!StyxWoW.IsInWorld || ObjectManager.Me?.BaseAddress != me.BaseAddress)
+					return;
+
 				executor.Clear();
 				executor.AddLine("mov ecx, {0}", me.BaseAddress);
 				executor.AddLine("call {0}", CTM_Stop_Function);
