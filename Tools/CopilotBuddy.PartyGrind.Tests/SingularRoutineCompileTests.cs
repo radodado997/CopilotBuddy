@@ -56,6 +56,16 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.NotNull(compiledAssembly.GetType("Singular.ClassSpecific.Warlock.Affliction"));
             Assert.NotNull(compiledAssembly.GetType("Singular.ClassSpecific.Warlock.Demonology"));
             Assert.NotNull(compiledAssembly.GetType("Singular.ClassSpecific.Warlock.Lowbie"));
+
+            Type? groupType = compiledAssembly.GetType("Singular.Helpers.Group");
+            Assert.NotNull(groupType);
+            var isHealerCandidate = groupType!.GetMethod(
+                "IsEligibleNonRaidHealer",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            Assert.NotNull(isHealerCandidate);
+            Assert.Equal(false, isHealerCandidate!.Invoke(null, new object[] { Styx.Combat.CombatRoutine.WoWClass.Paladin, true }));
+            Assert.Equal(false, isHealerCandidate.Invoke(null, new object[] { Styx.Combat.CombatRoutine.WoWClass.Druid, true }));
+            Assert.Equal(true, isHealerCandidate.Invoke(null, new object[] { Styx.Combat.CombatRoutine.WoWClass.Priest, false }));
         }
 
         [Fact]

@@ -97,8 +97,11 @@ namespace Singular.ClassSpecific.Druid
                             ret => (WoWUnit)ret,
                             ret =>
                             TalentManager.HasGlyph("Innervate") && StyxWoW.Me.Combat && (WoWUnit)ret != StyxWoW.Me &&
+                            (WoWUnit)ret is WoWPlayer targetHealer &&
+                            Group.Healers.Any(h => h.Guid == targetHealer.Guid) &&
+                            !targetHealer.HasAura("Innervate") &&
                             StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Druid.InnervateMana &&
-                            ((WoWUnit)ret).PowerType == WoWPowerType.Mana && ((WoWUnit)ret).ManaPercent <= SingularSettings.Instance.Druid.InnervateMana),
+                            targetHealer.PowerType == WoWPowerType.Mana && targetHealer.ManaPercent <= SingularSettings.Instance.Druid.InnervateMana),
                         Spell.Heal(
                             "Swiftmend",
                             ret => (WoWUnit)ret,
@@ -190,7 +193,8 @@ namespace Singular.ClassSpecific.Druid
                     Spell.BuffSelf("Tree of Life", ret => StyxWoW.Me.IsInParty),
                     Spell.BuffSelf(
                         "Innervate",
-                        ret => StyxWoW.Me.ManaPercent < 15 || StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Druid.InnervateMana),
+                        ret => Group.MeIsHealer && !StyxWoW.Me.HasAura("Innervate") &&
+                               (StyxWoW.Me.ManaPercent < 15 || StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Druid.InnervateMana)),
                     Spell.BuffSelf(
                         "Barkskin",
                         ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Druid.Barkskin)

@@ -150,6 +150,8 @@ namespace CopilotBuddy.Bots.PartyGrind
         private WoWPoint _dungeonAdvanceBlockedObjective = WoWPoint.Zero;
         private long _dungeonAdvanceLastHoldEvalUtcMs;
         private long _dungeonAdvanceSafeMoveBlockedSinceUtcMs;
+        private long _dungeonAdvanceSafeMoveLastEvalUtcMs;
+        private WoWPoint _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
         private WoWPoint _dungeonAdvanceForcedSafetyBlockedStep = WoWPoint.Zero;
         private long _dungeonAdvanceForcedSafetyBlockedSinceUtcMs;
         private WoWPoint _dungeonForcedStep = WoWPoint.Zero;
@@ -160,6 +162,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         private float _dungeonForcedObjectiveBestDist = float.MaxValue;
         private long _dungeonForcedStepLastProgressUtcMs;
         private bool _dungeonForcedStepBypassTrashGrace;
+        private bool _dungeonForcedStepBypassIdleHostileVeto;
         private bool _dungeonForcedStepWasHeldForTrash;
         private float _dungeonForcedStepMovePrecision;
         private WoWPoint _dungeonStepFailureObjective = WoWPoint.Zero;
@@ -1225,6 +1228,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             _dungeonForcedObjectiveBestDist = float.MaxValue;
             _dungeonForcedStepLastProgressUtcMs = 0;
             _dungeonForcedStepBypassTrashGrace = false;
+            _dungeonForcedStepBypassIdleHostileVeto = false;
             _dungeonForcedStepWasHeldForTrash = false;
             _dungeonForcedStepMovePrecision = 0f;
             _dungeonAdvanceForcedSafetyBlockedStep = WoWPoint.Zero;
@@ -1238,6 +1242,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             _dungeonAdvanceBlockedObjective = WoWPoint.Zero;
             _dungeonAdvanceLastHoldEvalUtcMs = 0;
             _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
+            _dungeonAdvanceSafeMoveLastEvalUtcMs = 0;
+            _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
         }
 
         internal static bool IsPostGraceAdvanceHoldStalled(
@@ -1256,6 +1262,25 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             holdStartedUtcMs = 0;
             return true;
+        }
+
+        internal static bool ShouldForcePastPostGraceIdleHostileBlock(
+            bool hasPullFocus,
+            bool inCombat,
+            bool canNavigateStep,
+            SquadTankBridge.TankMoveBlockReason blockReason,
+            ref long holdStartedUtcMs,
+            long nowUtcMs,
+            long stallTimeoutMs = SquadDungeonService.DungeonStepStallTimeoutMs)
+        {
+            if (hasPullFocus || inCombat || !canNavigateStep ||
+                blockReason != SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
+            {
+                holdStartedUtcMs = 0;
+                return false;
+            }
+
+            return IsPostGraceAdvanceHoldStalled(ref holdStartedUtcMs, nowUtcMs, stallTimeoutMs);
         }
 
         internal static bool EvaluateDungeonCorridorBlock(
@@ -1741,7 +1766,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             WoWPoint objective,
             ulong leaderGuid,
             long nowUtcMs,
-            bool bypassTrashGrace = false)
+            bool bypassTrashGrace = false,
+            bool bypassIdleHostileVeto = false)
         {
             var me = StyxWoW.Me;
             if (me == null)
@@ -1784,6 +1810,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             _dungeonForcedObjectiveBestDist = objective != WoWPoint.Zero ? me.Location.Distance(objective) : float.MaxValue;
             _dungeonForcedStepLastProgressUtcMs = nowUtcMs;
             _dungeonForcedStepBypassTrashGrace = bypassTrashGrace;
+            _dungeonForcedStepBypassIdleHostileVeto = bypassIdleHostileVeto;
             _dungeonForcedStepMovePrecision = stepPrecision;
             return result;
         }
@@ -5173,22 +5200,46 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 _dungeonForcedStepBypassTrashGrace = true;
                             }
                             if ((graceExpired || _dungeonForcedStepBypassTrashGrace) &&
-                                !SquadTankBridge.IsSafeTankMove(activeStep, 0UL, "advance"))
+                                !_dungeonForcedStepBypassIdleHostileVeto &&
+                                !SquadTankBridge.EvaluateSafeTankMove(activeStep, 0UL, "advance", out var forcedBlockReason))
                             {
                                 _dungeonForcedStepWasHeldForTrash = true;
+                                _dungeonForcedStepIssuedUtcMs = now;
                                 if (_dungeonAdvanceForcedSafetyBlockedStep != activeStep)
                                 {
                                     _dungeonAdvanceForcedSafetyBlockedStep = activeStep;
                                     _dungeonAdvanceForcedSafetyBlockedSinceUtcMs = 0;
                                 }
-                                if (IsPostGraceAdvanceHoldStalled(ref _dungeonAdvanceForcedSafetyBlockedSinceUtcMs, now))
+                                bool bypassedIdleVeto = false;
+                                if (forcedBlockReason == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
+                                {
+                                    if (ShouldForcePastPostGraceIdleHostileBlock(
+                                        _currentFocusGuid != 0,
+                                        me.Combat,
+                                        Navigator.CanNavigateFully(me.Location, activeStep),
+                                        forcedBlockReason,
+                                        ref _dungeonAdvanceForcedSafetyBlockedSinceUtcMs,
+                                        now))
+                                    {
+                                        _dungeonForcedStepBypassIdleHostileVeto = true;
+                                        _dungeonForcedStepLastProgressUtcMs = now;
+                                        bypassedIdleVeto = true;
+                                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=force-bypass reason=forced-step-idle-hold-expired position={0} step={1} objective={2}",
+                                            me.Location, activeStep, nextDungeonPt));
+                                    }
+                                }
+                                else if (IsPostGraceAdvanceHoldStalled(ref _dungeonAdvanceForcedSafetyBlockedSinceUtcMs, now))
                                 {
                                     HandleFailedDungeonStep(activeStep, nextDungeonPt, me.MapId, now);
                                     return RunStatus.Success;
                                 }
-                                if (me.IsMoving)
-                                    WoWMovement.MoveStop();
-                                return RunStatus.Success;
+
+                                if (!bypassedIdleVeto)
+                                {
+                                    if (me.IsMoving)
+                                        WoWMovement.MoveStop();
+                                    return RunStatus.Success;
+                                }
                             }
                             _dungeonAdvanceForcedSafetyBlockedStep = WoWPoint.Zero;
                             _dungeonAdvanceForcedSafetyBlockedSinceUtcMs = 0;
@@ -5262,8 +5313,25 @@ namespace CopilotBuddy.Bots.PartyGrind
                             nextDungeonPt,
                             trashPoints);
 
-                        bool bypassTrashGrace = false;
-                        if (EvaluateDungeonCorridorBlock(
+                        bool continuingPostGraceSafetyHold =
+                            _dungeonAdvanceSafeMoveBlockedSinceUtcMs > 0 &&
+                            _dungeonAdvanceSafeMoveBlockedObjective == nextDungeonPt &&
+                            (_dungeonAdvanceSafeMoveLastEvalUtcMs == 0 ||
+                             now - _dungeonAdvanceSafeMoveLastEvalUtcMs < DungeonCorridorInactivityResetMs);
+                        if (!continuingPostGraceSafetyHold)
+                        {
+                            _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
+                            _dungeonAdvanceSafeMoveLastEvalUtcMs = 0;
+                        }
+                        else
+                        {
+                            _dungeonAdvanceSafeMoveLastEvalUtcMs = now;
+                        }
+
+                        bool bypassTrashGrace = continuingPostGraceSafetyHold;
+                        bool graceElapsed = false;
+                        if (!continuingPostGraceSafetyHold &&
+                            EvaluateDungeonCorridorBlock(
                             bypassTrashGrace: false,
                             hasTrashOnSegment: advanceStep == WoWPoint.Zero,
                             me.MapId,
@@ -5274,18 +5342,20 @@ namespace CopilotBuddy.Bots.PartyGrind
                             ref _dungeonAdvanceBlockedSinceUtcMs,
                             now,
                             out bool blockedStarted,
-                            out bool graceElapsed))
+                            out graceElapsed))
                         {
                             if (blockedStarted)
                                 SquadPartySyncService.LogAction("Dungeon: clearing trash before " + (leader?.CurrentBossName ?? "next objective"));
                             StopMovementUnlessDungeonForcedStep(leaderGuid, now);
                             return RunStatus.Success;
                         }
-
-                        if (graceElapsed)
+                        else if (continuingPostGraceSafetyHold || graceElapsed)
                         {
-                            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=consider-bypass reason=trash-hold-expired position={0} objective={1} trashCount={2}",
-                                me.Location, nextDungeonPt, trashPoints.Count));
+                            if (!continuingPostGraceSafetyHold)
+                            {
+                                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=consider-bypass reason=trash-hold-expired position={0} objective={1} trashCount={2}",
+                                    me.Location, nextDungeonPt, trashPoints.Count));
+                            }
                             bypassTrashGrace = true;
                             advanceStep = SquadDungeonService.ResolvePolylineAdvanceStep(
                                 me.Location,
@@ -5302,9 +5372,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                             return RunStatus.Success;
                         }
 
-                        bool primaryStepUsable = !_dungeon.IsDungeonNavigationPointBlacklisted(me.MapId, advanceStep, now) &&
-                                                 Navigator.CanNavigateFully(me.Location, advanceStep) &&
-                                                 (!bypassTrashGrace || SquadTankBridge.IsSafeTankMove(advanceStep, 0UL, "advance"));
+                        bool canNavigatePrimaryStep = !_dungeon.IsDungeonNavigationPointBlacklisted(me.MapId, advanceStep, now) &&
+                                                      Navigator.CanNavigateFully(me.Location, advanceStep);
+                        var advanceSafetyBlock = SquadTankBridge.TankMoveBlockReason.None;
+                        bool primaryStepUsable = canNavigatePrimaryStep &&
+                                                 (!bypassTrashGrace ||
+                                                  SquadTankBridge.EvaluateSafeTankMove(advanceStep, 0UL, "advance", out advanceSafetyBlock));
+                        bool bypassIdleHostileVeto = false;
                         if (!primaryStepUsable)
                         {
                             WoWPoint fallbackPolyStep = WoWPoint.Zero;
@@ -5346,30 +5420,72 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 }
                             }
 
-                            if (fallbackPolyStep == WoWPoint.Zero)
+                            if (fallbackPolyStep == WoWPoint.Zero &&
+                                bypassTrashGrace &&
+                                canNavigatePrimaryStep &&
+                                advanceSafetyBlock == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
                             {
-                                if (me.IsMoving)
-                                    WoWMovement.MoveStop();
-                                HandleFailedDungeonStep(advanceStep, nextDungeonPt, me.MapId, now);
-                                return RunStatus.Success;
+                                fallbackPolyStep = SquadDungeonService.ResolveSafePartialAdvanceStep(
+                                    me.Location,
+                                    _cachedDungeonAdvancePath,
+                                    advanceStep,
+                                    candidate => !_dungeon.IsDungeonNavigationPointBlacklisted(me.MapId, candidate, now) &&
+                                                 Navigator.CanNavigateFully(me.Location, candidate) &&
+                                                 SquadTankBridge.IsSafeTankMove(candidate, 0UL, "advance"));
                             }
 
-                            advanceStep = fallbackPolyStep;
+                            if (fallbackPolyStep == WoWPoint.Zero)
+                            {
+                                if (bypassTrashGrace &&
+                                    canNavigatePrimaryStep &&
+                                    advanceSafetyBlock == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
+                                {
+                                    if (ShouldForcePastPostGraceIdleHostileBlock(
+                                        _currentFocusGuid != 0,
+                                        me.Combat,
+                                        canNavigatePrimaryStep,
+                                        advanceSafetyBlock,
+                                        ref _dungeonAdvanceSafeMoveBlockedSinceUtcMs,
+                                        now))
+                                    {
+                                        _dungeonAdvanceSafeMoveLastEvalUtcMs = 0;
+                                        _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
+                                        bypassIdleHostileVeto = true;
+                                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=force-bypass reason=post-grace-idle-hold-expired position={0} step={1} objective={2}",
+                                            me.Location, advanceStep, nextDungeonPt));
+                                    }
+                                    else
+                                    {
+                                        _dungeonAdvanceSafeMoveLastEvalUtcMs = now;
+                                        _dungeonAdvanceSafeMoveBlockedObjective = nextDungeonPt;
+                                        if (me.IsMoving)
+                                            WoWMovement.MoveStop();
+                                        return RunStatus.Success;
+                                    }
+                                }
+                                else
+                                {
+                                    _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
+                                    _dungeonAdvanceSafeMoveLastEvalUtcMs = 0;
+                                    _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
+                                    if (me.IsMoving)
+                                        WoWMovement.MoveStop();
+                                    HandleFailedDungeonStep(advanceStep, nextDungeonPt, me.MapId, now);
+                                    return RunStatus.Success;
+                                }
+                            }
+                            else
+                            {
+                                advanceStep = fallbackPolyStep;
+                            }
                         }
 
-                        if (bypassTrashGrace && !SquadTankBridge.IsSafeTankMove(advanceStep, 0UL, "advance"))
-                        {
-                            if (IsPostGraceAdvanceHoldStalled(ref _dungeonAdvanceSafeMoveBlockedSinceUtcMs, now))
-                                HandleFailedDungeonStep(advanceStep, nextDungeonPt, me.MapId, now);
-                            else if (me.IsMoving)
-                                WoWMovement.MoveStop();
-                            return RunStatus.Success;
-                        }
                         _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
+                        _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
                         SquadPartySyncService.LogAction("Dungeon: advancing toward " + (leader?.CurrentBossName ?? "next objective"));
-                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=issue position={0} step={1} objective={2} trashCount={3} bypassTrash={4}",
-                            me.Location, advanceStep, nextDungeonPt, trashPoints.Count, bypassTrashGrace));
-                        IssueDungeonForcedStep(advanceStep, nextDungeonPt, leaderGuid, now, bypassTrashGrace);
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=issue position={0} step={1} objective={2} trashCount={3} bypassTrash={4} bypassIdle={5}",
+                            me.Location, advanceStep, nextDungeonPt, trashPoints.Count, bypassTrashGrace, bypassIdleHostileVeto));
+                        IssueDungeonForcedStep(advanceStep, nextDungeonPt, leaderGuid, now, bypassTrashGrace, bypassIdleHostileVeto);
                     }
                     else if (me.IsMoving)
                     {

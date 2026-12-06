@@ -118,7 +118,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 foreach (SquadMemberSummary member in leader.Members)
                 {
-                    if (member.IsConnected && !member.IsDead && member.CombatCcTargetGuid == targetGuid)
+                    if (member.IsConnected && !member.IsDead && !member.IsGhost &&
+                        (!leader.HasValidMap || member.MapId == leader.MapId) &&
+                        member.CombatCcTargetGuid == targetGuid)
                         return true;
                 }
             }
@@ -260,10 +262,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             float castRange = SquadPrePullCrowdControl.GetCcAssignmentRange(local.SpellName);
             float distToTarget = target.Location.Distance(me.Location);
             bool withinSpellRangeWithLos = distToTarget <= castRange && target.InLineOfSpellSight;
-            if (!withinSpellRangeWithLos && distToTarget > Math.Max(1f, castRange - 2f))
+            if (!withinSpellRangeWithLos &&
+                (!target.InLineOfSpellSight || distToTarget > Math.Max(1f, castRange - 2f)))
             {
                 WoWUnit? focusUnit = focusGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid) : null;
-                WoWPoint approachPoint = SquadPrePullCrowdControl.GetCcApproachPoint(me.Location, target.Location, local.SpellName);
+                WoWPoint approachPoint = SquadPrePullCrowdControl.GetPrePullCcApproachDestination(
+                    me.Location, target.Location, local.SpellName, target.InLineOfSpellSight, 0.5f);
                 if (approachPoint.Distance(me.Location) <= 0.5f ||
                     !SquadTankBridge.IsSafeTankMove(
                         approachPoint,
@@ -271,13 +275,19 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         "combat-cc",
                         focusUnit,
                         target.Guid))
+                {
+                    CastAttemptUtcMs[target.Guid] = now;
                     return false;
+                }
 
                 MoveResult moveResult = Navigator.MoveTo(approachPoint, "Approaching combat CC target");
                 if (moveResult == MoveResult.ReachedDestination ||
                     moveResult == MoveResult.PathGenerationFailed ||
                     moveResult == MoveResult.Failed)
+                {
+                    CastAttemptUtcMs[target.Guid] = now;
                     return false;
+                }
 
                 Trace("combat-cc-approach:" + target.Guid,
                     "member={0} action=move reason=combat-cc-approach spell={1} target={2}:{3} distance={4:F1}",
@@ -392,10 +402,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             foreach (WoWUnit enemy in activeEnemies
                 .Where(u => !keptGuids.Contains(u.Guid))
                 .OrderByDescending(SquadDungeonService.IsKnownBossUnit)
-                .ThenByDescending(u => u.Guid == leader.SecondaryTargetGuid)
                 .ThenByDescending(u => actors.Any(a =>
                     SquadPrePullCrowdControl.IsCompatibleTarget(a.Member.Class, a.Spell, u.CreatureType)) ? 0 : 1)
                 .ThenByDescending(HasActiveDamagingDot)
+                .ThenByDescending(u => u.Guid == leader.SecondaryTargetGuid)
                 .ThenBy(u => u.HealthPercent)
                 .ThenBy(u => u.Location.Distance(tankPos))
                 .ThenBy(u => u.Guid))
@@ -534,7 +544,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             foreach (SquadMemberSummary member in leader.Members)
             {
-                if (member.Guid != localGuid && member.IsConnected && !member.IsDead && member.CombatCcTargetGuid == targetGuid)
+                if (member.Guid != localGuid && member.IsConnected && !member.IsDead && !member.IsGhost &&
+                    (!leader.HasValidMap || member.MapId == leader.MapId) &&
+                    member.CombatCcTargetGuid == targetGuid)
                     return true;
             }
 

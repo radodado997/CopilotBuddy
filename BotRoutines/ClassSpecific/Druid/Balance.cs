@@ -87,14 +87,20 @@ namespace Singular.ClassSpecific.Druid
 
         private static WoWPlayer GetHealerInnervateTarget()
         {
-            return Group.Healers.FirstOrDefault(h =>
-                !h.IsMe &&
-                !h.Dead &&
-                !h.IsGhost &&
-                h.DistanceSqr <= 30 * 30 &&
-                h.InLineOfSpellSight &&
-                h.ManaPercent <= 25 &&
-                !h.HasAura("Innervate"));
+            int manaThreshold = Math.Max(25, SingularSettings.Instance.Druid.InnervateMana);
+            return Group.Healers
+                .Where(h =>
+                    !h.IsMe &&
+                    h.IsAlive &&
+                    !h.Dead &&
+                    !h.IsGhost &&
+                    h.PowerType == WoWPowerType.Mana &&
+                    h.DistanceSqr <= 30 * 30 &&
+                    h.InLineOfSpellSight &&
+                    h.ManaPercent <= manaThreshold &&
+                    !h.HasAura("Innervate"))
+                .OrderBy(h => h.ManaPercent)
+                .FirstOrDefault();
         }
 
         static WoWUnit BestAoeTarget
@@ -124,7 +130,9 @@ namespace Singular.ClassSpecific.Druid
 
 
                 //Innervate
-                Spell.Buff("Innervate", ret => StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Druid.InnervateMana),
+                Spell.Buff("Innervate",
+                    ret => GetHealerInnervateTarget(),
+                    ret => StyxWoW.Me.Combat),
 
                 Spell.BuffSelf("Moonkin Form"),
                 // Matches Singular 4.3.4: CC or low HP — threshold is configurable (default 40%)
@@ -198,7 +206,9 @@ namespace Singular.ClassSpecific.Druid
                     new PrioritySelector(
 
                 //Inervate
-                Spell.Buff("Innervate", ret => StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Druid.InnervateMana),
+                Spell.Buff("Innervate",
+                    ret => GetHealerInnervateTarget(),
+                    ret => StyxWoW.Me.Combat),
 
                 Spell.BuffSelf("Moonkin Form"),
                 Spell.BuffSelf("Barkskin", 
@@ -259,12 +269,6 @@ namespace Singular.ClassSpecific.Druid
                     ret => GetHealerInnervateTarget(),
                     ret => StyxWoW.Me.Combat),
 
-                Spell.BuffSelf("Innervate", 
-                    ret => StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Druid.InnervateMana &&
-                           !StyxWoW.Me.HasAura("Innervate") &&
-                           ((StyxWoW.Me.CurrentTarget != null &&
-                             (StyxWoW.Me.CurrentTarget.IsBoss() || StyxWoW.Me.CurrentTarget.HealthPercent > 45)) ||
-                            GetEngagedUnits().Count() >= 2)),
                 Spell.BuffSelf("Moonkin Form"),
                 Spell.BuffSelf("Barkskin",
                     ret => StyxWoW.Me.IsCrowdControlled() ||

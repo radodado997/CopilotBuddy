@@ -51,16 +51,64 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 bool leftClearance = !(sameFloorStart && initialDistance < clearance);
                 foreach (WoWPoint step in path)
                 {
-                    float distance = SquadDungeonService.DistanceToCorridorSegment(hostile, cursor, step, out _, out float height);
-                    if (MathF.Abs(hostile.Z - height) <= TankChaseHeight &&
-                        distance < clearance &&
-                        (leftClearance || distance < initialDistance - 0.5f))
-                        return false;
+                    if (TryClipSegmentToHeightBand(cursor, step, hostile.Z, TankChaseHeight, out WoWPoint bandStart, out WoWPoint bandEnd))
+                    {
+                        float distance = SquadDungeonService.DistanceToCorridorSegment(hostile, bandStart, bandEnd, out _, out _);
+                        if (distance < clearance &&
+                            (leftClearance || distance < initialDistance - 0.5f))
+                            return false;
+                    }
                     if (step.Distance2D(hostile) >= clearance || MathF.Abs(hostile.Z - step.Z) > TankChaseHeight)
                         leftClearance = true;
                     cursor = step;
                 }
             }
+            return true;
+        }
+
+        private static bool TryClipSegmentToHeightBand(
+            WoWPoint start,
+            WoWPoint end,
+            float targetZ,
+            float maxDeltaZ,
+            out WoWPoint clippedStart,
+            out WoWPoint clippedEnd)
+        {
+            float dz = end.Z - start.Z;
+            if (MathF.Abs(dz) <= 0.001f)
+            {
+                if (MathF.Abs(targetZ - start.Z) <= maxDeltaZ)
+                {
+                    clippedStart = start;
+                    clippedEnd = end;
+                    return true;
+                }
+                clippedStart = WoWPoint.Zero;
+                clippedEnd = WoWPoint.Zero;
+                return false;
+            }
+
+            float minZ = targetZ - maxDeltaZ;
+            float maxZ = targetZ + maxDeltaZ;
+            float t0 = (minZ - start.Z) / dz;
+            float t1 = (maxZ - start.Z) / dz;
+            float tMin = MathF.Max(0f, MathF.Min(t0, t1));
+            float tMax = MathF.Min(1f, MathF.Max(t0, t1));
+            if (tMin > tMax)
+            {
+                clippedStart = WoWPoint.Zero;
+                clippedEnd = WoWPoint.Zero;
+                return false;
+            }
+
+            clippedStart = new WoWPoint(
+                start.X + (end.X - start.X) * tMin,
+                start.Y + (end.Y - start.Y) * tMin,
+                start.Z + dz * tMin);
+            clippedEnd = new WoWPoint(
+                start.X + (end.X - start.X) * tMax,
+                start.Y + (end.Y - start.Y) * tMax,
+                start.Z + dz * tMax);
             return true;
         }
 
@@ -131,13 +179,30 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return result;
         }
 
+        internal enum TankMoveBlockReason
+        {
+            None,
+            PathUnavailable,
+            IdleHostileOnPath
+        }
+
         internal static bool IsSafeTankMove(
             WoWPoint destination,
             ulong excludedGuid,
             string source,
             WoWUnit? pullTarget = null,
+            ulong secondaryExcludedGuid = 0UL) =>
+            EvaluateSafeTankMove(destination, excludedGuid, source, out _, pullTarget, secondaryExcludedGuid);
+
+        internal static bool EvaluateSafeTankMove(
+            WoWPoint destination,
+            ulong excludedGuid,
+            string source,
+            out TankMoveBlockReason blockReason,
+            WoWUnit? pullTarget = null,
             ulong secondaryExcludedGuid = 0UL)
         {
+            blockReason = TankMoveBlockReason.None;
             var me = StyxWoW.Me;
             if (me == null || destination == WoWPoint.Zero ||
                 !SquadContext.IsDungeonModeActive || !SquadDungeonService.IsInDungeonMap(me))
@@ -149,7 +214,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             u.ControllingPlayer == null && u.Guid != excludedGuid &&
                             (secondaryExcludedGuid == 0UL || u.Guid != secondaryExcludedGuid) &&
                             !u.IsTargetingMeOrPet && !u.IsTargetingMyPartyMember).ToList();
-            if (pullTarget != null && pullTarget.IsValid && pullTarget.Guid == excludedGuid)
+            if (string.Equals(source, "pull-approach", StringComparison.Ordinal) &&
+                pullTarget != null && pullTarget.IsValid && pullTarget.Guid == excludedGuid)
             {
                 var snapshots = idleUnits.Where(u => !u.IsCrowdControlled).Select(u => (u.Guid, u.Location)).ToList();
                 var expectedPack = ExpectedPullPackMembers(pullTarget.Guid, pullTarget.Location, snapshots, CountPullPackSize(pullTarget));
@@ -175,6 +241,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (path.Length == 0 || partial || path[path.Length - 1].Distance(destination) > 3f)
             {
                 LogTankDecision(source + ":path", $"move=hold source={source} reason=path-unavailable from={from} destination={destination} points={path.Length} partial={partial}");
+                blockReason = TankMoveBlockReason.PathUnavailable;
                 return false;
             }
 
@@ -188,6 +255,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 var blocker = idleSnapshots.First(u => !IsTankChasePathSafe(from, path, new[] { u.Location }, pathClearance) ||
                     (activePath.Length != 0 && !IsTankChasePathSafe(from, activePath, new[] { u.Location }, pathClearance)));
                 LogTankDecision(source + ":hostiles", $"move=hold source={source} reason=idle-hostile-on-path clearance={pathClearance:0.#} from={from} destination={destination} focus={me.CurrentTargetGuid} idleCount={idleUnits.Count} blocker={blocker.Unit.Name}:{blocker.Unit.Guid}@{blocker.Location}");
+                blockReason = TankMoveBlockReason.IdleHostileOnPath;
                 return false;
             }
             return true;
@@ -540,9 +608,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                                 continue;
                             if (global::Bots.DungeonBuddy.Profiles.ProfileManager.IsNpcInPullBlackspot(unit))
                                 continue;
-                            if (!unit.InLineOfSight)
-                                continue;
-                            if (!unit.IsFlying && !CanNavigateWithinDistanceCached(meMapId, meLoc, unit.Guid, unit.Location, 35f, filterNowMs))
+                            bool isNavigatorLoaded = Navigator.IsNavigatorLoaded;
+                            bool canNavigateWithinDistance = unit.IsFlying ||
+                                CanNavigateWithinDistanceCached(meMapId, meLoc, unit.Guid, unit.Location, 35f, filterNowMs);
+                            if (!IsDungeonPullLineOfSightOrNavigable(
+                                unit.InLineOfSight,
+                                unit.IsFlying,
+                                isNavigatorLoaded,
+                                canNavigateWithinDistance))
                                 continue;
                             outgoingUnits.Add(unit);
                         }
@@ -728,6 +801,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     {
                         tp.Score -= unit.Distance * 2.0;
                         tp.Score += ComputeDungeonPullElevationPenalty(unit.Location.Z, meLoc.Z);
+                        tp.Score += ComputeDungeonPullLineOfSightPenalty(unit.InLineOfSight);
                     }
                 }
             }
@@ -1019,6 +1093,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const long PullCastHoldWindowMs = 3500L;
         internal const long PullLosWaitBeforeAdvanceMs = 1200L;
         internal const long PullTempBlacklistMs = 8000L;
+        internal const long PullBlockedApproachBlacklistMs = 25000L;
         internal const long PullStateStaleResetMs = 12000L;
         internal const float MeleePullFallbackRange = 5.5f;
         internal const float DungeonPullLedgeDeltaZ = 3.5f;
@@ -1159,9 +1234,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return isTemporarilyBlacklisted && !targetEngaged;
         }
 
-        internal static void BlacklistPullTarget(ulong guid, long nowUtcMs)
+        internal static void BlacklistPullTarget(ulong guid, long nowUtcMs, long durationMs = PullTempBlacklistMs)
         {
-            if (guid == 0)
+            if (guid == 0 || durationMs <= 0L)
                 return;
 
             lock (PullStateLock)
@@ -1169,7 +1244,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 foreach (ulong expired in PullBlacklistedUntilMs.Where(kv => kv.Value <= nowUtcMs).Select(kv => kv.Key).ToList())
                     PullBlacklistedUntilMs.Remove(expired);
 
-                PullBlacklistedUntilMs[guid] = nowUtcMs + PullTempBlacklistMs;
+                PullBlacklistedUntilMs[guid] = nowUtcMs + durationMs;
                 if (_lastDungeonPullTargetGuid == guid)
                 {
                     _lastDungeonPullTargetGuid = 0;
@@ -1282,6 +1357,33 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         {
             float absDz = MathF.Abs(targetZ - tankZ);
             return absDz > DungeonPullLedgeDeltaZ ? -(120.0 + absDz * 15.0) : 0.0;
+        }
+
+        internal static double ComputeDungeonPullLineOfSightPenalty(bool inLineOfSight) =>
+            inLineOfSight ? 0.0 : -80.0;
+
+        internal static bool IsDungeonPullLineOfSightOrNavigable(
+            bool inLineOfSight,
+            bool isFlying,
+            bool isNavigatorLoaded,
+            bool canNavigateWithinDistance) =>
+            isFlying
+                ? inLineOfSight
+                : (inLineOfSight ? canNavigateWithinDistance : (isNavigatorLoaded && canNavigateWithinDistance));
+
+        internal static WoWPoint GetDungeonPullApproachDestination(
+            WoWPoint from,
+            WoWPoint target,
+            float approachRange,
+            bool inApproachRange,
+            bool forceMeleeFallback,
+            bool inLineOfSpellSight,
+            float pathPrecision)
+        {
+            WoWPoint pullPoint = GetPullApproachPoint(from, target, approachRange, inApproachRange);
+            if (!forceMeleeFallback && !inLineOfSpellSight && pullPoint.Distance(from) <= pathPrecision)
+                return GetPullApproachPoint(from, target, MeleePullFallbackRange, false);
+            return pullPoint;
         }
 
         internal static DungeonPullAction EvaluateDungeonPullStep(
@@ -1429,7 +1531,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
 
                 inspected++;
-                if (!unit.InLineOfSight || (!unit.IsFlying && !CanNavigateWithinDistanceCached(fromMapId, from, unit.Guid, unit.Location, 35f, nowMs)))
+                bool isNavigatorLoaded = Navigator.IsNavigatorLoaded;
+                bool canNavigateWithinDistance = unit.IsFlying ||
+                    CanNavigateWithinDistanceCached(fromMapId, from, unit.Guid, unit.Location, 35f, nowMs);
+                if (!IsDungeonPullLineOfSightOrNavigable(
+                    unit.InLineOfSight,
+                    unit.IsFlying,
+                    isNavigatorLoaded,
+                    canNavigateWithinDistance))
                     continue;
                 int pack = CountPullPackSize(unit);
                 if (currentBlacklisted)
@@ -1638,14 +1747,21 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     bool forceMeleeFallback = failureCount >= 1 && targetDistance > MeleePullFallbackRange;
                     float approachRange = forceMeleeFallback ? MeleePullFallbackRange : maxRange;
                     bool inApproachRange = !forceMeleeFallback && targetDistance <= maxRange;
-                    WoWPoint pullPoint = GetPullApproachPoint(me.Location, target.Location, approachRange, inApproachRange);
+                    WoWPoint pullPoint = GetDungeonPullApproachDestination(
+                        me.Location,
+                        target.Location,
+                        approachRange,
+                        inApproachRange,
+                        forceMeleeFallback,
+                        target.InLineOfSpellSight,
+                        Navigator.PathPrecision);
                     if (pullPoint.Distance(me.Location) <= Navigator.PathPrecision)
                     {
                         if (me.IsMoving)
                             WoWMovement.MoveStop();
                         if (ShouldAbandonBlockedPullApproach(targetGuid, now))
                         {
-                            BlacklistPullTarget(targetGuid, now);
+                            BlacklistPullTarget(targetGuid, now, PullBlockedApproachBlacklistMs);
                             PullApproach.ResetTarget(targetGuid);
                             SquadPartySyncService.LogAction("Skipping unreachable pull target " + target.Name);
                             return false;
@@ -1653,8 +1769,30 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         LogTankDecision("pull:standoff", $"pull=hold reason=no-safe-standoff target={target.Name}:{target.Guid} distance={targetDistance:F1} los={target.InLineOfSpellSight}");
                         return true;
                     }
-                    if (!IsSafeTankMove(pullPoint, target.Guid, "pull-approach", target))
+                    if (!EvaluateSafeTankMove(pullPoint, target.Guid, "pull-approach", out var pullBlockReason, target))
                     {
+                        if (pullBlockReason == TankMoveBlockReason.IdleHostileOnPath && !target.InLineOfSpellSight)
+                        {
+                            WoWPoint[] approachPath = Navigator.GeneratePath(me.Location, pullPoint);
+                            WoWPoint safePartialPoint = SquadDungeonService.ResolveSafePartialAdvanceStep(
+                                me.Location,
+                                approachPath,
+                                pullPoint,
+                                candidate => candidate != WoWPoint.Zero &&
+                                             IsSafeTankMove(candidate, target.Guid, "pull-approach", target),
+                                minProgressYards: 1.5f,
+                                sampleIntervalYards: 1.0f);
+                            if (safePartialPoint != WoWPoint.Zero)
+                            {
+                                if (PullApproach.TryMove(target, "Approaching dungeon pull " + target.Name, out bool partialRetryDeferred, safePartialPoint))
+                                {
+                                    ClearPullApproachBlock(targetGuid);
+                                    return true;
+                                }
+                                if (partialRetryDeferred)
+                                    return true;
+                            }
+                        }
                         if (me.IsMoving)
                         {
                             Navigator.Clear();
@@ -1662,7 +1800,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         }
                         if (ShouldAbandonBlockedPullApproach(targetGuid, now))
                         {
-                            BlacklistPullTarget(targetGuid, now);
+                            BlacklistPullTarget(targetGuid, now, PullBlockedApproachBlacklistMs);
                             PullApproach.ResetTarget(targetGuid);
                             SquadPartySyncService.LogAction("Skipping blocked pull target " + target.Name);
                             return false;

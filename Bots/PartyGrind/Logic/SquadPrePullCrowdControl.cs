@@ -437,28 +437,57 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             float castRange = GetCcAssignmentRange(local.SpellName);
             float distToTarget = target.Location.Distance(me.Location);
             bool withinSpellRangeWithLos = distToTarget <= castRange && target.InLineOfSpellSight;
-            if (!withinSpellRangeWithLos && distToTarget > Math.Max(1f, castRange - 2f))
+            if (!withinSpellRangeWithLos)
             {
-                WoWPoint approachPoint = GetCcApproachPoint(me.Location, target.Location, local.SpellName);
+                WoWPoint approachPoint = GetPrePullCcApproachDestination(
+                    me.Location,
+                    target.Location,
+                    local.SpellName,
+                    target.InLineOfSpellSight,
+                    pathPrecision: 0.5f);
                 if (approachPoint.Distance(me.Location) <= 0.5f)
                 {
+                    CastAttemptUtcMs[target.Guid] = now;
                     Trace("approach-standoff:" + me.Guid,
                         "member={0} action=wait reason=cc-standoff-too-close spell={1} target={2}:{3} distance={4:F1} range={5:F1}",
                         me.Name, local.SpellName, target.Name, target.Guid, target.Distance, castRange);
-                    return true;
+                    return false;
                 }
                 WoWUnit? pullFocus = focusGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid) : null;
-                if (!SquadTankBridge.IsSafeTankMove(
+                if (!SquadTankBridge.EvaluateSafeTankMove(
                         approachPoint,
                         pullFocus?.Guid ?? target.Guid,
                         "prepull-cc",
+                        out var ccMoveBlockReason,
                         pullFocus,
                         target.Guid))
                 {
-                    Trace("approach-unsafe:" + me.Guid,
-                        "member={0} action=wait reason=cc-approach-path-unsafe spell={1} target={2}:{3} destination={4}",
-                        me.Name, local.SpellName, target.Name, target.Guid, approachPoint);
-                    return true;
+                    WoWPoint safePartialPoint = WoWPoint.Zero;
+                    if (ccMoveBlockReason == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath && !target.InLineOfSpellSight)
+                    {
+                        WoWPoint[] ccPath = Navigator.GeneratePath(me.Location, approachPoint);
+                        safePartialPoint = SquadDungeonService.ResolveSafePartialAdvanceStep(
+                            me.Location,
+                            ccPath,
+                            approachPoint,
+                            candidate => candidate != WoWPoint.Zero &&
+                                         SquadTankBridge.IsSafeTankMove(
+                                             candidate,
+                                             pullFocus?.Guid ?? target.Guid,
+                                             "prepull-cc",
+                                             pullFocus,
+                                             target.Guid),
+                            minProgressYards: 1.5f,
+                            sampleIntervalYards: 1.0f);
+                    }
+                    if (safePartialPoint == WoWPoint.Zero)
+                    {
+                        Trace("approach-unsafe:" + me.Guid,
+                            "member={0} action=wait reason=cc-approach-path-unsafe spell={1} target={2}:{3} destination={4}",
+                            me.Name, local.SpellName, target.Name, target.Guid, approachPoint);
+                        return true;
+                    }
+                    approachPoint = safePartialPoint;
                 }
 
                 MoveResult moveResult = Navigator.MoveTo(approachPoint, "Approaching pre-pull CC target");
@@ -794,7 +823,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 foreach (SquadMemberSummary member in leader.Members)
                 {
-                    if (member.IsConnected && !member.IsDead && member.PrePullCcTargetGuid == targetGuid)
+                    if (member.IsConnected && !member.IsDead && !member.IsGhost &&
+                        (!leader.HasValidMap || member.MapId == leader.MapId) &&
+                        member.PrePullCcTargetGuid == targetGuid)
                         return true;
                 }
             }
@@ -870,12 +901,33 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             MathF.Abs(casterLocation.Z - targetLocation.Z) <= 6f &&
             casterLocation.Distance(targetLocation) <= CcCandidateApproachRange;
 
+        internal const float CcNonLosInnerStandoff = 12f;
+
         internal static WoWPoint GetCcApproachPoint(WoWPoint from, WoWPoint target, string spellName)
         {
             float maxRange = GetCcAssignmentRange(spellName);
             float standoff = Math.Max(1f, maxRange - 2f);
+            return ComputeCcApproachPoint(from, target, standoff, maxRange > 0f);
+        }
+
+        internal static WoWPoint GetPrePullCcApproachDestination(
+            WoWPoint from,
+            WoWPoint target,
+            string spellName,
+            bool inLineOfSpellSight,
+            float pathPrecision = 0.5f)
+        {
+            float maxRange = GetCcAssignmentRange(spellName);
+            WoWPoint standoffPoint = GetCcApproachPoint(from, target, spellName);
+            if (maxRange > 0f && !inLineOfSpellSight && standoffPoint.Distance(from) <= pathPrecision)
+                return ComputeCcApproachPoint(from, target, CcNonLosInnerStandoff, true);
+            return standoffPoint;
+        }
+
+        private static WoWPoint ComputeCcApproachPoint(WoWPoint from, WoWPoint target, float standoff, bool validSpell)
+        {
             float distance = from.Distance(target);
-            if (maxRange <= 0f || distance <= standoff || distance <= 0.01f)
+            if (!validSpell || distance <= standoff || distance <= 0.01f)
                 return from;
 
             float fraction = Math.Clamp((distance - standoff) / distance, 0f, 1f);

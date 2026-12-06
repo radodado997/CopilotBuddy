@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Styx;
 using Styx.Helpers;
 using Styx.Logic.Combat;
 using Styx.Logic.Pathing;
 using Styx.PartyGrind;
+using Styx.PartyGrind.IPC;
 using Styx.Patchables;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
@@ -146,128 +148,154 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             !unit.IsFriendly && !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
             unit.ControllingPlayer == null;
 
-        private static bool IsPullActive(LocalPlayer me)
+        internal static bool IsPullActiveState(
+            ulong activePullCommitGuid,
+            bool meInCombat,
+            ulong localPrePullCcTargetGuid,
+            SquadLeaderState? leader)
         {
-            if (SquadContext.ActivePullCommitGuid != 0 ||
-                (me.Combat &&
-                 SquadPrePullCrowdControl.GetLocalControlledTargetGuid() == 0 &&
-                 SquadCombatCrowdControl.GetLocalControlledTargetGuid() == 0))
+            if (activePullCommitGuid != 0 || (meInCombat && localPrePullCcTargetGuid == 0))
                 return true;
 
-            return SquadContext.GetLeaderStateSnapshot()?.Members?.Any(member =>
+            return leader?.Members?.Any(member =>
                 member.IsConnected && !member.IsDead && !member.IsGhost &&
                 SquadPrePullCrowdControl.CountsAsActiveCombat(member.IsInCombat, member.PrePullCcTargetGuid)) == true;
         }
 
-        private static bool TryGetOffensiveAoeRadius(WoWSpell spell, out float radius)
+        private static bool IsPullActive(LocalPlayer me) =>
+            IsPullActiveState(
+                SquadContext.ActivePullCommitGuid,
+                me.Combat,
+                SquadPrePullCrowdControl.GetLocalControlledTargetGuid(),
+                SquadContext.GetLeaderStateSnapshot());
+
+        internal static bool CanEffectTriggerChildSpell(WoWSpellEffectType effectType, WoWApplyAuraType auraType)
         {
-            bool isOffensiveAoe = false;
-            radius = 0f;
-            foreach (var effect in spell.SpellEffects)
-            {
-                if (effect == null || !IsOffensiveEffect(effect))
-                    continue;
+            if (auraType is WoWApplyAuraType.PeriodicTriggerSpell or WoWApplyAuraType.PeriodicTriggerSpellWithValue)
+                return true;
 
-                if (AccumulateEffectRadius(effect, ref radius))
-                    isOffensiveAoe = true;
-
-                if (effect.EffectType is WoWSpellEffectType.TriggerMissile or WoWSpellEffectType.TriggerSpell or
-                    WoWSpellEffectType.TriggerSpell2 or WoWSpellEffectType.TriggerSpellWithValue &&
-                    effect.TriggerSpell != 0)
-                {
-                    var triggeredSpell = WoWSpell.FromId((int)effect.TriggerSpell);
-                    if (triggeredSpell != null)
-                    {
-                        foreach (var triggeredEffect in triggeredSpell.SpellEffects)
-                        {
-                            if (triggeredEffect != null && IsDirectOffensiveEffect(triggeredEffect) &&
-                                AccumulateEffectRadius(triggeredEffect, ref radius))
-                                isOffensiveAoe = true;
-                        }
-                    }
-                }
-            }
-
-            return isOffensiveAoe && radius > 0f;
+            return effectType is WoWSpellEffectType.TriggerMissile
+                or WoWSpellEffectType.TriggerSpell
+                or WoWSpellEffectType.TriggerSpell2
+                or WoWSpellEffectType.TriggerSpellWithValue
+                or WoWSpellEffectType.PersistentAreaAura
+                or WoWSpellEffectType.ApplyAreaAuraEnemy;
         }
 
-        private static bool AccumulateEffectRadius(SpellEffect effect, ref float radius)
+        internal static bool IsDirectOffensiveSpellEffect(WoWSpellEffectType effectType, WoWApplyAuraType auraType)
         {
-            bool found = false;
+            if (auraType is WoWApplyAuraType.PeriodicDamage or WoWApplyAuraType.PeriodicDamagePercent)
+                return true;
+
+            return effectType is WoWSpellEffectType.SchoolDamage
+                or WoWSpellEffectType.EnvironmentalDamage
+                or WoWSpellEffectType.PowerDrain
+                or WoWSpellEffectType.HealthLeech
+                or WoWSpellEffectType.WeaponDamageNoschool
+                or WoWSpellEffectType.WeaponPercentDamage
+                or WoWSpellEffectType.WeaponDamage
+                or WoWSpellEffectType.PowerBurn
+                or WoWSpellEffectType.Attack
+                or WoWSpellEffectType.WmoDamage;
+        }
+
+        private static bool TryGetOffensiveAoeRadius(WoWSpell spell, out float radius)
+        {
+            return TryGetOffensiveAoeRadius(
+                spell.Id,
+                spell.SpellEffects,
+                id => WoWSpell.FromId(id)?.SpellEffects,
+                GetRadius,
+                out radius);
+        }
+
+        internal static bool TryGetOffensiveAoeRadius(
+            int spellId,
+            IReadOnlyList<SpellEffect?>? effects,
+            Func<int, IReadOnlyList<SpellEffect?>?> resolveTriggeredEffects,
+            Func<uint, float> resolveRadius,
+            out float radius)
+        {
+            radius = 0f;
+            InspectSpellEffectsForOffensiveAoe(
+                spellId,
+                effects,
+                resolveTriggeredEffects,
+                resolveRadius,
+                0,
+                new HashSet<int>(),
+                ref radius,
+                out bool hasOffensiveEffect);
+            return hasOffensiveEffect && radius > 0f;
+        }
+
+        private static void InspectSpellEffectsForOffensiveAoe(
+            int spellId,
+            IReadOnlyList<SpellEffect?>? effects,
+            Func<int, IReadOnlyList<SpellEffect?>?> resolveTriggeredEffects,
+            Func<uint, float> resolveRadius,
+            int depth,
+            HashSet<int> visitedSpellIds,
+            ref float radius,
+            out bool hasOffensiveEffect)
+        {
+            hasOffensiveEffect = false;
+            if (effects == null || depth > 2 || (spellId > 0 && !visitedSpellIds.Add(spellId)))
+                return;
+
+            try
+            {
+                foreach (var effect in effects)
+                {
+                    if (effect == null)
+                        continue;
+
+                    bool directOffensive = IsDirectOffensiveSpellEffect(effect.EffectType, effect.AuraType);
+                    bool triggeredOffensive = false;
+                    if (depth < 2 &&
+                        effect.TriggerSpell != 0 &&
+                        CanEffectTriggerChildSpell(effect.EffectType, effect.AuraType))
+                    {
+                        var triggeredEffects = resolveTriggeredEffects((int)effect.TriggerSpell);
+                        if (triggeredEffects != null)
+                        {
+                            InspectSpellEffectsForOffensiveAoe(
+                                (int)effect.TriggerSpell,
+                                triggeredEffects,
+                                resolveTriggeredEffects,
+                                resolveRadius,
+                                depth + 1,
+                                visitedSpellIds,
+                                ref radius,
+                                out triggeredOffensive);
+                        }
+                    }
+
+                    if (!directOffensive && !triggeredOffensive)
+                        continue;
+
+                    hasOffensiveEffect = true;
+                    AccumulateEffectRadius(effect, resolveRadius, ref radius);
+                }
+            }
+            finally
+            {
+                if (spellId > 0)
+                    visitedSpellIds.Remove(spellId);
+            }
+        }
+
+        private static void AccumulateEffectRadius(SpellEffect effect, Func<uint, float> resolveRadius, ref float radius)
+        {
             if (effect.RadiusIndex != 0)
             {
-                float effectRadius = GetRadius(effect.RadiusIndex);
+                float effectRadius = resolveRadius(effect.RadiusIndex);
                 if (effectRadius > 0f)
-                {
-                    found = true;
                     radius = Math.Max(radius, effectRadius);
-                }
             }
 
             if (effect.ChainTarget > 1)
-            {
-                found = true;
                 radius = Math.Max(radius, 10f);
-            }
-
-            return found;
-        }
-
-        private static bool IsOffensiveEffect(SpellEffect effect)
-        {
-            if (effect.AuraType == WoWApplyAuraType.PeriodicDamage ||
-                effect.AuraType == WoWApplyAuraType.PeriodicDamagePercent)
-                return true;
-
-            switch (effect.EffectType)
-            {
-                case WoWSpellEffectType.SchoolDamage:
-                case WoWSpellEffectType.EnvironmentalDamage:
-                case WoWSpellEffectType.PowerDrain:
-                case WoWSpellEffectType.HealthLeech:
-                case WoWSpellEffectType.WeaponDamageNoschool:
-                case WoWSpellEffectType.WeaponPercentDamage:
-                case WoWSpellEffectType.WeaponDamage:
-                case WoWSpellEffectType.PowerBurn:
-                case WoWSpellEffectType.Attack:
-                case WoWSpellEffectType.WmoDamage:
-                    return true;
-                case WoWSpellEffectType.TriggerMissile:
-                case WoWSpellEffectType.TriggerSpell:
-                case WoWSpellEffectType.TriggerSpell2:
-                case WoWSpellEffectType.TriggerSpellWithValue:
-                    var triggeredSpell = effect.TriggerSpell == 0
-                        ? null
-                        : WoWSpell.FromId((int)effect.TriggerSpell);
-                    return triggeredSpell != null && triggeredSpell.SpellEffects.Any(triggeredEffect =>
-                        triggeredEffect != null && IsDirectOffensiveEffect(triggeredEffect));
-                default:
-                    return false;
-            }
-        }
-
-        private static bool IsDirectOffensiveEffect(SpellEffect effect)
-        {
-            if (effect.AuraType == WoWApplyAuraType.PeriodicDamage ||
-                effect.AuraType == WoWApplyAuraType.PeriodicDamagePercent)
-                return true;
-
-            switch (effect.EffectType)
-            {
-                case WoWSpellEffectType.SchoolDamage:
-                case WoWSpellEffectType.EnvironmentalDamage:
-                case WoWSpellEffectType.PowerDrain:
-                case WoWSpellEffectType.HealthLeech:
-                case WoWSpellEffectType.WeaponDamageNoschool:
-                case WoWSpellEffectType.WeaponPercentDamage:
-                case WoWSpellEffectType.WeaponDamage:
-                case WoWSpellEffectType.PowerBurn:
-                case WoWSpellEffectType.Attack:
-                case WoWSpellEffectType.WmoDamage:
-                    return true;
-                default:
-                    return false;
-            }
         }
 
         private static float GetRadius(uint radiusIndex)

@@ -41,6 +41,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static readonly Dictionary<ulong, long> _resPending = new();
         private static readonly Dictionary<ulong, long> _resCastRetry = new();
         private static readonly Dictionary<string, long> _healDiagRetry = new();
+        private static long _lastIdleDispelUtcMs;
         private static Composite? _activeHealBehavior;
 
         /// <summary>Stops a retained routine when healing is no longer being ticked.</summary>
@@ -489,7 +490,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     prioritizeSelfCritical: settings.UseEmergencySelfHealBeforeParty);
 
                 if (priorityCandidate == null)
-                    return false;
+                    return TryRunDungeonHealerIdleUtilities(me, candidates, anyCombat, emergencyOnly, nowUtcMs);
 
                 remaining.Remove(priorityCandidate);
                 WoWUnit? targetUnit = priorityCandidate.IsSelf
@@ -593,6 +594,92 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     LogHealDiagnostic(targetUnit.Guid + "|blocked", "Heal blocked: " + spellName + " for " + targetUnit.Name);
                 }
 
+            }
+            return TryRunDungeonHealerIdleUtilities(me, candidates, anyCombat, emergencyOnly, nowUtcMs);
+        }
+
+        private static bool TryRunDungeonHealerIdleUtilities(
+            LocalPlayer me,
+            IReadOnlyList<SquadHealCandidate> candidates,
+            bool anyCombat,
+            bool emergencyOnly,
+            long nowUtcMs)
+        {
+            if (emergencyOnly || !anyCombat || !SquadContext.IsDungeonModeActive || me.Level < 10 ||
+                me.Class != WoWClass.Priest || me.IsCasting || me.ChanneledCastingSpellId != 0 ||
+                SpellManager.GlobalCooldown)
+                return false;
+
+            if (SpellManager.HasSpell("Shadowfiend") && me.ManaPercent <= 50 &&
+                SpellManager.CanCast("Shadowfiend"))
+            {
+                WoWUnit? shadowfiendTarget = ObjectManager.CachedUnits
+                    .Where(u => u != null && u.IsValid && !u.Dead && u.Attackable && !u.IsFriendly &&
+                                !u.IsPlayer && !u.IsPet && u.Combat && !u.IsCrowdControlled &&
+                                u.InLineOfSpellSight && u.Location.DistanceSqr(me.Location) <= 30f * 30f &&
+                                (u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember || u.IsTargetingMeOrPet) &&
+                                SquadPetGuard.AllowTemporarySummon("Shadowfiend", u, u.Location))
+                    .OrderByDescending(u => u.CurrentHealth)
+                    .FirstOrDefault();
+                if (shadowfiendTarget != null && SpellManager.CanCast("Shadowfiend", shadowfiendTarget, true, false) &&
+                    SpellManager.Cast("Shadowfiend", shadowfiendTarget))
+                {
+                    SquadPartySyncService.LogAction("Casting Shadowfiend on " + shadowfiendTarget.Name);
+                    return true;
+                }
+            }
+
+            if (me.ManaPercent > 25 && candidates.All(c => c.HealthPercent >= 55) &&
+                nowUtcMs - _lastIdleDispelUtcMs >= 2000)
+            {
+                var squadMembers = SquadContext.GetKnownMemberGuids();
+                var friendlyUnits = ObjectManager.CachedUnits
+                    .OfType<WoWPlayer>()
+                    .Where(p => p.IsValid && p.IsAlive && !p.Dead && !p.IsGhost &&
+                                (p.IsMe || p.IsInMyPartyOrRaid || squadMembers.Contains(p.Guid)) &&
+                                p.Location.DistanceSqr(me.Location) <= 30f * 30f &&
+                                p.InLineOfSpellSight)
+                    .OrderByDescending(p => SquadContext.GetLeaderStateSnapshot()?.LeaderGuid == p.Guid)
+                    .ThenBy(p => p.HealthPercent)
+                    .ToList();
+
+                if (SpellManager.HasSpell("Dispel Magic"))
+                {
+                    WoWPlayer? magicTarget = friendlyUnits.FirstOrDefault(p =>
+                        HasDispellableDebuff(p, WoWDispelType.Magic));
+                    if (magicTarget != null && SpellManager.CanCast("Dispel Magic", magicTarget, true, false) &&
+                        SpellManager.Cast("Dispel Magic", magicTarget))
+                    {
+                        _lastIdleDispelUtcMs = nowUtcMs;
+                        return true;
+                    }
+                }
+
+                string? diseaseSpell = SpellManager.HasSpell("Abolish Disease")
+                    ? "Abolish Disease"
+                    : (SpellManager.HasSpell("Cure Disease") ? "Cure Disease" : null);
+                if (diseaseSpell != null)
+                {
+                    WoWPlayer? diseaseTarget = friendlyUnits.FirstOrDefault(p =>
+                        !p.HasAura("Abolish Disease") && HasDispellableDebuff(p, WoWDispelType.Disease));
+                    if (diseaseTarget != null && SpellManager.CanCast(diseaseSpell, diseaseTarget, true, false) &&
+                        SpellManager.Cast(diseaseSpell, diseaseTarget))
+                    {
+                        _lastIdleDispelUtcMs = nowUtcMs;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool HasDispellableDebuff(WoWPlayer player, WoWDispelType dispelType)
+        {
+            foreach (var aura in player.Debuffs.Values)
+            {
+                if (aura?.Spell != null && aura.Spell.DispelType == dispelType)
+                    return true;
             }
             return false;
         }

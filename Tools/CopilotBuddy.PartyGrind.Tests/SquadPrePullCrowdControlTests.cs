@@ -209,5 +209,32 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(expected, SquadPrePullCrowdControl.ResolveMarkerAuthority(
                 isInGroup, isCoordinator, localCanMark, groupLeader, coordinator));
         }
+
+        [Fact]
+        public void GetPrePullCcApproachDestination_ClosesInPastOuterStandoffOnlyWithoutSpellSight()
+        {
+            var fromOuter = new WoWPoint(118.89f, 83.35f, 104.87f);
+            var targetOuter = new WoWPoint(103.61f, 59.15f, 108.97f);
+
+            WoWPoint withLos = SquadPrePullCrowdControl.GetPrePullCcApproachDestination(
+                fromOuter, targetOuter, "Polymorph", inLineOfSpellSight: true);
+            Assert.Equal(28f, withLos.Distance(targetOuter), 2);
+
+            WoWPoint withoutLos = SquadPrePullCrowdControl.GetPrePullCcApproachDestination(
+                fromOuter, targetOuter, "Polymorph", inLineOfSpellSight: false);
+            Assert.Equal(28f, withoutLos.Distance(targetOuter), 2);
+
+            var fromInner = new WoWPoint(118.89f, 83.35f, 104.87f);
+            var targetInner = new WoWPoint(111.59f, 61.40f, 109.01f);
+            Assert.Equal(fromInner, SquadPrePullCrowdControl.GetPrePullCcApproachDestination(
+                fromInner, targetInner, "Polymorph", inLineOfSpellSight: true));
+
+            WoWPoint innerWithoutLos = SquadPrePullCrowdControl.GetPrePullCcApproachDestination(
+                fromInner, targetInner, "Polymorph", inLineOfSpellSight: false);
+            Assert.True(innerWithoutLos.Distance(targetInner) < fromInner.Distance(targetInner) - 5f);
+
+            Assert.Equal(fromInner, SquadPrePullCrowdControl.GetPrePullCcApproachDestination(
+                fromInner, targetInner, "Fear", inLineOfSpellSight: false));
+        }
     }
 }

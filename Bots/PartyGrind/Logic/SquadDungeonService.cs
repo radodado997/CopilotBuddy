@@ -2326,6 +2326,49 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return nearestLegEnd >= 0 ? cachedPath[nearestLegEnd..] : Array.Empty<WoWPoint>();
         }
 
+        internal static bool TryBuildPolylineLegs(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint>? pathPoints,
+            WoWPoint step,
+            out List<(WoWPoint From, WoWPoint To)> legs)
+        {
+            legs = new List<(WoWPoint From, WoWPoint To)>();
+            if (pathPoints == null || pathPoints.Count == 0)
+                return false;
+
+            var prefix = new List<(WoWPoint From, WoWPoint To)>();
+            bool found = false;
+            float bestMatchDistance = float.MaxValue;
+            WoWPoint cursor = from;
+            for (int i = 0; i < pathPoints.Count; i++)
+            {
+                WoWPoint wp = pathPoints[i];
+                if (wp == WoWPoint.Zero)
+                    continue;
+
+                if (cursor.Distance(wp) <= 0.1f)
+                {
+                    cursor = wp;
+                    continue;
+                }
+
+                float distToLeg = DistanceToPointSegment3D(step, cursor, wp);
+                if (distToLeg <= 0.35f && distToLeg < bestMatchDistance - 0.001f)
+                {
+                    bestMatchDistance = distToLeg;
+                    found = true;
+                    legs = new List<(WoWPoint From, WoWPoint To)>(prefix);
+                    if (cursor.Distance(step) > 0.1f)
+                        legs.Add((cursor, step));
+                }
+
+                prefix.Add((cursor, wp));
+                cursor = wp;
+            }
+
+            return found;
+        }
+
         internal static bool HasTrashOnPolylineStep(
             WoWPoint from,
             IReadOnlyList<WoWPoint>? pathPoints,
@@ -2336,47 +2379,57 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (clearance <= 0f || hostileLocations == null || hostileLocations.Count == 0)
                 return false;
 
-            if (pathPoints != null && pathPoints.Count > 0)
+            if (TryBuildPolylineLegs(from, pathPoints, step, out var legs))
             {
-                WoWPoint cursor = from;
-                bool matchedOnPath = false;
-                var legs = new List<(WoWPoint From, WoWPoint To)>();
-                for (int i = 0; i < pathPoints.Count; i++)
+                foreach (var leg in legs)
                 {
-                    WoWPoint wp = pathPoints[i];
-                    if (wp == WoWPoint.Zero)
-                        continue;
-
-                    if (cursor.Distance(wp) <= 0.1f)
-                    {
-                        cursor = wp;
-                        continue;
-                    }
-
-                    if (DistanceToPointSegment3D(step, cursor, wp) <= 0.35f)
-                    {
-                        if (cursor.Distance(step) > 0.1f)
-                            legs.Add((cursor, step));
-                        matchedOnPath = true;
-                        break;
-                    }
-
-                    legs.Add((cursor, wp));
-                    cursor = wp;
+                    if (HasTrashOnSegment(leg.From, leg.To, hostileLocations, clearance))
+                        return true;
                 }
-
-                if (matchedOnPath)
-                {
-                    foreach (var leg in legs)
-                    {
-                        if (HasTrashOnSegment(leg.From, leg.To, hostileLocations, clearance))
-                            return true;
-                    }
-                    return false;
-                }
+                return false;
             }
 
             return HasTrashOnSegment(from, step, hostileLocations, clearance);
+        }
+
+        internal static WoWPoint ResolveSafePartialAdvanceStep(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint>? pathPoints,
+            WoWPoint fullStep,
+            Func<WoWPoint, bool> isSafeStep,
+            float minProgressYards = 2.0f,
+            float sampleIntervalYards = 1.0f)
+        {
+            if (from.Distance(fullStep) <= 0.1f || fullStep == WoWPoint.Zero || isSafeStep == null)
+                return WoWPoint.Zero;
+
+            if (!TryBuildPolylineLegs(from, pathPoints, fullStep, out var legs) || legs.Count == 0)
+                legs = new List<(WoWPoint From, WoWPoint To)> { (from, fullStep) };
+
+            float stepSize = MathF.Max(0.5f, sampleIntervalYards);
+            WoWPoint best = WoWPoint.Zero;
+            foreach (var leg in legs)
+            {
+                float legLen = leg.From.Distance(leg.To);
+                if (legLen <= 0.1f)
+                    continue;
+
+                int samples = Math.Max(1, (int)MathF.Ceiling(legLen / stepSize));
+                for (int s = 1; s <= samples; s++)
+                {
+                    float t = (float)s / samples;
+                    var candidate = new WoWPoint(
+                        leg.From.X + (leg.To.X - leg.From.X) * t,
+                        leg.From.Y + (leg.To.Y - leg.From.Y) * t,
+                        leg.From.Z + (leg.To.Z - leg.From.Z) * t);
+                    if (!isSafeStep(candidate))
+                        return best;
+                    if (from.Distance(candidate) >= minProgressYards)
+                        best = candidate;
+                }
+            }
+
+            return best;
         }
 
         internal static (int X, int Y, int Z, uint MapId) QuantizeNavPoint(uint mapId, WoWPoint point) =>
