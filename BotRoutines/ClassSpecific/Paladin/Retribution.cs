@@ -89,6 +89,7 @@ namespace Singular.ClassSpecific.Paladin
                     Spell.BuffSelf("Divine Protection", ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.DivineProtectionHealthRet),
 
                     Common.CreatePaladinCombatSelfHeal(),
+                    Common.CreatePaladinCleanseBehavior(),
 
                     //2	Let's keep up Insight instead of Truth for grinding.  Keep up Righteousness if we need to AoE.  
                      // WotLK: Seal of Vengeance (Alliance) / Seal of Corruption (Horde) for single target
@@ -163,6 +164,7 @@ namespace Singular.ClassSpecific.Paladin
                     Spell.BuffSelf("Divine Protection", ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.DivineProtectionHealthRet),
 
                     Common.CreatePaladinCombatSelfHeal(),
+                    Common.CreatePaladinCleanseBehavior(),
 
                     //  Buffs
                     Spell.BuffSelf("Retribution Aura"),
@@ -227,6 +229,7 @@ namespace Singular.ClassSpecific.Paladin
                     Spell.BuffSelf("Divine Protection", ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.DivineProtectionHealthRet),
 
                     Common.CreatePaladinCombatSelfHeal(),
+                    Common.CreatePaladinCleanseBehavior(),
 
                     //2	seal_of_truth (WotLK: Seal of Vengeance/Corruption)
                     Spell.BuffSelf("Seal of Vengeance", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) < 4 && !SpellManager.HasSpell("Seal of Corruption")),

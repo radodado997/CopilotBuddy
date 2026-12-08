@@ -480,6 +480,24 @@ namespace Styx.WoWInternals.WoWObjects
 
         #region Power & Health
 
+        internal static bool IsSupportedPowerType(WoWPowerType power)
+        {
+            switch (power)
+            {
+                case WoWPowerType.Health:
+                case WoWPowerType.Mana:
+                case WoWPowerType.Rage:
+                case WoWPowerType.Focus:
+                case WoWPowerType.Energy:
+                case WoWPowerType.Happiness:
+                case WoWPowerType.Runes:
+                case WoWPowerType.RunicPower:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         public int GetCurrentPower(WoWPowerType power)
         {
             switch (power)
@@ -532,6 +550,8 @@ namespace Styx.WoWInternals.WoWObjects
 
         public double GetPowerPercent(WoWPowerType p)
         {
+            if (!IsSupportedPowerType(p))
+                return 0.0;
             int current = GetCurrentPower(p);
             int max = GetMaxPower(p);
             if (max == 0)
@@ -546,7 +566,7 @@ namespace Styx.WoWInternals.WoWObjects
         public int CurrentFocus => GetCurrentPower(WoWPowerType.Focus);
         public uint CurrentHappiness => (uint)Math.Round(GetCurrentPower(WoWPowerType.Happiness) / 10000.0);
         public int CurrentRunicPower => GetCurrentPower(WoWPowerType.RunicPower);
-        public int CurrentPower => GetCurrentPower(PowerType);
+        public int CurrentPower => IsSupportedPowerType(PowerType) ? GetCurrentPower(PowerType) : 0;
 
         // ═══════════════════════════════════════════════════════════
         // CATA-01: Power types that don't exist in WotLK — return 0
@@ -587,7 +607,7 @@ namespace Styx.WoWInternals.WoWObjects
         public int MaxFocus => GetMaxPower(WoWPowerType.Focus);
         public int MaxHappiness => GetMaxPower(WoWPowerType.Happiness);
         public int MaxRunicPower => GetMaxPower(WoWPowerType.RunicPower);
-        public int MaxPower => GetMaxPower(PowerType);
+        public int MaxPower => IsSupportedPowerType(PowerType) ? GetMaxPower(PowerType) : 0;
 
         public double HealthPercent => GetPowerPercent(WoWPowerType.Health);
 
@@ -1867,7 +1887,7 @@ namespace Styx.WoWInternals.WoWObjects
         public PowerInfo EclipseInfo => default;
         public PowerInfo HolyPowerInfo => default;
 
-        public PowerInfo CurrentPowerInfo => GetPowerInfo(PowerType);
+        public PowerInfo CurrentPowerInfo => IsSupportedPowerType(PowerType) ? GetPowerInfo(PowerType) : default;
 
         /// <summary>Generic power percent — auto-selects the unit's active power type.</summary>
         public double PowerPercent => GetPowerPercent(PowerType);

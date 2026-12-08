@@ -60,7 +60,7 @@ namespace Singular.ClassSpecific.Mage
                 // WotLK Level 60: no Frostfire Bolt (75) — Fireball is the frost-immune fallback.
                 Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt),
                 Spell.Cast("Fireball"),
-                Movement.CreateMoveToTargetBehavior(true, 27f)
+                Movement.CreateMoveToTargetBehavior(true, 29f)
                 );
         }
 
@@ -147,7 +147,7 @@ namespace Singular.ClassSpecific.Mage
                 // Frost-immune targets.
                 Spell.Cast("Fireball", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
                 Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)))),
-                Movement.CreateMoveToTargetBehavior(true, 27f)
+                Movement.CreateMoveToTargetBehavior(true, 29f)
                 );
         }
 
@@ -221,7 +221,7 @@ namespace Singular.ClassSpecific.Mage
                     ret => StyxWoW.Me.IsMoving && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
                 Spell.Cast("Frostbolt"))),
 
-                Movement.CreateMoveToTargetBehavior(true, 27f)
+                Movement.CreateMoveToTargetBehavior(true, 29f)
                 );
         }
 
@@ -383,7 +383,7 @@ namespace Singular.ClassSpecific.Mage
                 Spell.Cast("Fireball", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
                 Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
                 Helpers.Common.CreateUseWand(ret => StyxWoW.Me.ManaPercent < 10))),
-                Movement.CreateMoveToTargetBehavior(true, 27f)
+                Movement.CreateMoveToTargetBehavior(true, 29f)
                 );
         }
 

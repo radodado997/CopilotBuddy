@@ -277,7 +277,7 @@ namespace Bots.DungeonBuddy.Helpers
                         case WoWClass.Paladin:
                             return GetSpellIfKnown("Cleanse", "Purify");
                         case WoWClass.Druid:
-                            return GetSpellIfKnown("Abolish Poison");
+                            return GetSpellIfKnown("Abolish Poison", "Cure Poison");
                         case WoWClass.Shaman:
                             return GetSpellIfKnown("Cleanse Spirit", "Cure Toxins");
                     }
@@ -2450,8 +2450,29 @@ namespace Bots.DungeonBuddy.Helpers
         /// Tous les membres du groupe/raid, moi inclus.
         /// Utilisé par Violet Hold x2.
         /// </summary>
-        public static IEnumerable<WoWPlayer> PartyIncludingMe =>
-            StyxWoW.Me.GroupInfo.RaidMembers.Select(m => m.ToPlayer()).Where(p => p != null);
+        public static IEnumerable<WoWPlayer> PartyIncludingMe
+        {
+            get
+            {
+                var me = StyxWoW.Me;
+                if (me == null)
+                    yield break;
+
+                var seen = new HashSet<ulong>();
+                if (me.IsValid && me.Guid != 0)
+                {
+                    seen.Add(me.Guid);
+                    yield return me;
+                }
+
+                foreach (var member in me.GroupInfo.AllMembers)
+                {
+                    var player = member.ToPlayer();
+                    if (player != null && player.IsValid && player.Guid != 0 && seen.Add(player.Guid))
+                        yield return player;
+                }
+            }
+        }
 
         /// <summary>
         /// Vérifie si un boss par son ID est encore en vie.

@@ -119,7 +119,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         public static bool ShouldBlockPetAreaAction(string action)
         {
             var me = StyxWoW.Me;
-            var target = me?.CurrentTarget;
+            var target = me?.Pet?.CurrentTarget ?? me?.CurrentTarget;
             if (!SquadContext.IsActive || me == null || target == null || !target.IsValid || target.Dead ||
                 !IsPullActive(me))
                 return false;

@@ -263,6 +263,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _wasInTownRun = true;
             }
 
+            if (SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me))
+            {
+                townTasksComplete = false;
+                return false;
+            }
+
             WoWPoint rallyPoint = new WoWPoint(leader.TownRallyX, leader.TownRallyY, leader.TownRallyZ);
             if (rallyPoint == WoWPoint.Zero)
                 rallyPoint = ResolveTownRallyPoint().Location;

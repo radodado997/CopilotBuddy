@@ -2601,10 +2601,10 @@ namespace Styx.WoWInternals.WoWObjects
         {
             get
             {
-                var max = MaxPower;
+                var powerType = PowerType; var max = IsSupportedPowerType(powerType) ? GetMaxPower(powerType) : 0;
                 if (max <= 0)
                     return 0;
-                return (CurrentPower * 100.0) / max;
+                return (GetCurrentPower(powerType) * 100.0) / max;
             }
         }
 

@@ -64,8 +64,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         public const uint RefreshmentTableObjectEntry = 186812U;
         public const uint SoulwellObjectEntry = 181621U;
         public const uint ArcanePowderItemEntry = 17020U;
+        public const int RitualTableTargetMinCount = 41;
         private const uint SoulShardItemEntry = 6265U;
-        private const long SoulwellSetupWindowMs = 6000L;
+        private const long SoulwellSetupWindowMs = 12000L;
+        private const long RefreshmentTableSetupWindowMs = 12000L;
+        private const long RitualInteractWaitWindowMs = 2000L;
+        private const long RitualAssistHoldWindowMs = 10000L;
+        private const long TableInteractCooldownMs = 1200L;
+        private const long SoulwellInteractCooldownMs = 1000L;
+        private const int MaxTableClicksPerObject = 5;
+        private const int MaxSoulwellClicksPerObject = 3;
         private const long DungeonItemCraftCooldownMs = 1500L;
         private const uint ItemFlagSoulbound = 0x1U;
 
@@ -103,11 +111,89 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private readonly List<(int Slot, uint Entry, int Count)> _offeredItems = new();
         private ulong _assistedRitualGuid;
         private byte _assistedRitualProgress;
+        private int _assistedRitualInteractCount;
+        private long _ritualInteractWaitUntilUtcMs;
+        private long _assistedRitualUntilUtcMs;
+        private long _soulwellStartedUtcMs;
         private long _soulwellPendingUntilUtcMs;
+        private long _refreshmentStartedUtcMs;
+        private long _refreshmentPendingUntilUtcMs;
+        private long _nextTableInteractUtcMs;
+        private long _nextSoulwellInteractUtcMs;
         private long _nextSoulwellCheckUtcMs;
         private long _lastDungeonCraftAttemptUtcMs;
+        private readonly Dictionary<ulong, int> _tableInteractCounts = new();
+        private readonly Dictionary<ulong, int> _soulwellInteractCounts = new();
 
         public bool IsTradeBusy => !string.IsNullOrEmpty(_activeTradeTarget) || TradeFrame.Instance.IsVisible;
+
+        internal bool IsRitualOrTableBusy(long now)
+        {
+            if (now < _ritualInteractWaitUntilUtcMs || now < _nextTableInteractUtcMs || now < _nextSoulwellInteractUtcMs)
+                return true;
+
+            if (now < _assistedRitualUntilUtcMs && _assistedRitualGuid != 0)
+            {
+                var me = StyxWoW.Me;
+                if (me != null && ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
+                    .Any(g => g != null && g.IsValid && g.Guid == _assistedRitualGuid && g.Location.Distance(me.Location) <= 25f))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static bool ShouldPreferRitualOfRefreshment(
+            bool useRitualTablesWhenAvailable,
+            int mageLevel,
+            bool hasRitualSpell,
+            bool hasArcanePowder,
+            int otherNeedingMemberCount,
+            bool isInsideDungeon = true,
+            bool mageNeedsFoodOrDrink = true)
+        {
+            int totalNeedingCount = otherNeedingMemberCount + (mageNeedsFoodOrDrink ? 1 : 0);
+            return isInsideDungeon &&
+                   useRitualTablesWhenAvailable &&
+                   mageLevel >= 70 &&
+                   hasRitualSpell &&
+                   hasArcanePowder &&
+                   otherNeedingMemberCount >= 1 &&
+                   totalNeedingCount >= 2;
+        }
+
+        internal static bool ShouldSuppressSelfConjureForRitual(
+            bool useRitualTablesWhenAvailable,
+            bool preferRitual,
+            bool canCastRitual,
+            bool ritualPending,
+            bool tableNearby,
+            long startedUtcMs,
+            long nowUtcMs)
+        {
+            if (!useRitualTablesWhenAvailable)
+                return false;
+            if (ritualPending || tableNearby)
+                return true;
+            if (startedUtcMs > 0 && nowUtcMs >= startedUtcMs && nowUtcMs - startedUtcMs < 20000L)
+                return true;
+            return preferRitual && canCastRitual;
+        }
+
+        public static bool ShouldTakeFromRefreshmentTable(
+            int foodCount,
+            int drinkCount,
+            bool usesMana,
+            int freeBagSlots,
+            int minTargetCount = RitualTableTargetMinCount)
+        {
+            if (freeBagSlots < 2)
+                return false;
+
+            return foodCount < minTargetCount || (usesMana && drinkCount < minTargetCount);
+        }
 
         internal static bool IsTradeTargetReady(SquadMemberSummary? target) => target?.IsMounted != true;
 
@@ -583,13 +669,133 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return GetHealthstoneMinReceiverLevel(me.Level, canCreate, knownRanks, readyStoneMinLevel);
         }
 
-        internal bool IsSoulwellPending(long now) => now < _soulwellPendingUntilUtcMs;
+        internal bool IsSoulwellPending(long now)
+        {
+            UpdatePendingRitualWindow(StyxWoW.Me, now, SoulwellObjectEntry, _soulwellStartedUtcMs, ref _soulwellPendingUntilUtcMs);
+            return now < _soulwellPendingUntilUtcMs;
+        }
 
-        public static bool TryConjureForSelf(SquadSettings settings)
+        internal bool IsRefreshmentRitualPending(long now)
+        {
+            UpdatePendingRitualWindow(StyxWoW.Me, now, RefreshmentTableObjectEntry, _refreshmentStartedUtcMs, ref _refreshmentPendingUntilUtcMs);
+            return now < _refreshmentPendingUntilUtcMs;
+        }
+
+        private static bool HasArcanePowder(LocalPlayer me) =>
+            me.BagItems.Any(i => i != null && i.IsValid && i.Entry == ArcanePowderItemEntry && i.StackCount > 0);
+
+        internal static bool CanMageCastRefreshmentRitual(LocalPlayer me, SquadSettings settings) =>
+            me.Class == WoWClass.Mage &&
+            settings.EnableMageProvisioning &&
+            settings.UseRitualTablesWhenAvailable &&
+            me.Level >= 70 &&
+            SpellManager.HasSpell("Ritual of Refreshment") &&
+            HasArcanePowder(me);
+
+        private static int CountOtherFoodOrDrinkNeeders(LocalPlayer me, SquadLeaderState? leader)
+        {
+            if (leader?.Members == null)
+                return 0;
+
+            return leader.Members.Count(m =>
+                m.IsConnected && !m.IsDead && !m.IsGhost && m.MapId == me.MapId &&
+                !string.Equals(m.CharacterName, me.Name, StringComparison.OrdinalIgnoreCase) &&
+                (m.WantsFood || m.WantsDrink));
+        }
+
+        private static bool HasUsableNearbyRefreshmentTable(
+            LocalPlayer me,
+            IReadOnlyDictionary<ulong, int>? tableInteractCounts)
+        {
+            bool usesMana = me.PowerType == WoWPowerType.Mana || me.Class == WoWClass.Druid;
+            if (!ShouldTakeFromRefreshmentTable(CountFoodInBags(), CountDrinksInBags(), usesMana, (int)me.FreeNormalBagSlots))
+                return false;
+
+            return ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
+                .Any(g => g != null && g.IsValid && g.Entry == RefreshmentTableObjectEntry &&
+                          g.Location.Distance(me.Location) <= 25f &&
+                          (tableInteractCounts == null ||
+                           !tableInteractCounts.TryGetValue(g.Guid, out int clicks) ||
+                           clicks < MaxTableClicksPerObject));
+        }
+
+        private static bool DoesMageNeedFoodOrDrink(LocalPlayer me, SquadSettings settings)
+        {
+            bool usesMana = me.PowerType == WoWPowerType.Mana;
+            return CountFoodInBags() < settings.MinMemberFoodStack ||
+                   (usesMana && CountDrinksInBags() < settings.MinMemberDrinkStack);
+        }
+
+        private static bool IsRefreshmentRitualPreferredForMage(LocalPlayer me, SquadSettings settings, SquadLeaderState? leader) =>
+            ShouldPreferRitualOfRefreshment(
+                settings.UseRitualTablesWhenAvailable,
+                me.Level,
+                SpellManager.HasSpell("Ritual of Refreshment"),
+                HasArcanePowder(me),
+                CountOtherFoodOrDrinkNeeders(me, leader),
+                SquadDungeonService.IsInDungeonMap(me),
+                DoesMageNeedFoodOrDrink(me, settings));
+
+        private static void UpdatePendingRitualWindow(
+            LocalPlayer? me,
+            long now,
+            uint spawnedObjectEntry,
+            long startedUtcMs,
+            ref long pendingUntilUtcMs)
+        {
+            if (now >= pendingUntilUtcMs)
+                return;
+
+            if (me == null || !StyxWoW.IsInWorld)
+                return;
+
+            var nearby = ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
+                .Where(g => g != null && g.IsValid && g.Location.Distance(me.Location) <= 25f)
+                .ToList();
+            if (nearby.Any(g => g.Entry == spawnedObjectEntry && g.CreatedByGuid == me.Guid))
+            {
+                pendingUntilUtcMs = 0;
+                return;
+            }
+
+            if (startedUtcMs > 0 && now - startedUtcMs >= 2000L &&
+                !me.IsCasting && me.ChanneledCastingSpellId == 0 &&
+                !nearby.Any(g => g.SubType == WoWGameObjectType.Ritual && g.CreatedByGuid == me.Guid))
+            {
+                pendingUntilUtcMs = 0;
+            }
+        }
+
+        public static bool TryConjureForSelf(SquadSettings settings) =>
+            TryConjureForSelf(settings, null, 0L, false, 0L, null);
+
+        public static bool TryConjureForSelf(SquadSettings settings, SquadLeaderState? leader) =>
+            TryConjureForSelf(settings, leader, 0L, false, 0L, null);
+
+        private static bool TryConjureForSelf(
+            SquadSettings settings,
+            SquadLeaderState? leader,
+            long nowUtcMs,
+            bool ritualPending,
+            long ritualStartedUtcMs,
+            IReadOnlyDictionary<ulong, int>? tableInteractCounts)
         {
             var me = StyxWoW.Me;
             if (me == null || me.Class != WoWClass.Mage || !settings.EnableMageProvisioning ||
                 me.Combat || me.Dead || me.IsCasting || me.ChanneledCastingSpellId != 0)
+                return false;
+
+            bool preferRitual = IsRefreshmentRitualPreferredForMage(me, settings, leader);
+            bool canCastRitual = SpellManager.CanCast("Ritual of Refreshment", me, false, false);
+            bool tableNearby = settings.UseRitualTablesWhenAvailable && HasUsableNearbyRefreshmentTable(me, tableInteractCounts);
+            if (ShouldSuppressSelfConjureForRitual(
+                    settings.UseRitualTablesWhenAvailable,
+                    preferRitual,
+                    canCastRitual,
+                    ritualPending,
+                    tableNearby,
+                    ritualStartedUtcMs,
+                    nowUtcMs))
                 return false;
 
             bool usesMana = me.PowerType == WoWPowerType.Mana;
@@ -597,6 +803,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool needDrink = usesMana && CountDrinksInBags() < settings.MinMemberDrinkStack;
             if (!needFood && !needDrink)
                 return false;
+
+            if (me.FreeNormalBagSlots == 0)
+                return false;
+
+            if (me.Level >= 75 && CanUseRefreshment(me.Level) && SpellManager.CanCast("Conjure Refreshment", me, false, false))
+            {
+                if (me.IsMoving) WoWMovement.MoveStop();
+                SquadPartySyncService.LogAction("Provision: conjuring refreshment for self");
+                return SpellManager.Cast("Conjure Refreshment", me);
+            }
 
             var foodKnown = GetKnownRankSpells("Conjure Food");
             int? foodRank = needFood ? SelectBestConjureRank(isWater: false, me.Level, me.Level, foodKnown) : null;
@@ -659,8 +875,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public void Stop()
         {
+            _soulwellStartedUtcMs = 0;
             _soulwellPendingUntilUtcMs = 0;
+            _refreshmentStartedUtcMs = 0;
+            _refreshmentPendingUntilUtcMs = 0;
+            _assistedRitualGuid = 0;
+            _assistedRitualProgress = 0;
+            _assistedRitualInteractCount = 0;
+            _ritualInteractWaitUntilUtcMs = 0;
+            _assistedRitualUntilUtcMs = 0;
+            _nextTableInteractUtcMs = 0;
+            _nextSoulwellInteractUtcMs = 0;
             _nextSoulwellCheckUtcMs = 0;
+            _tableInteractCounts.Clear();
+            _soulwellInteractCounts.Clear();
             if (!string.IsNullOrEmpty(_activeTradeTarget) && (!TradeFrame.Instance.IsVisible ||
                 TradeFrame.IsPartnerAuthorized(TradeFrame.Instance.PartnerName, _activeTradeTarget)))
                 TradeFrame.Instance.CancelTrade();
@@ -821,11 +1049,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     return RunReceiverApproachProvisioner(me, leader);
             }
 
-            if (TryConjureForSelf(settings))
+            if (settings.UseRitualTablesWhenAvailable && TryUseNearbyRitualOrTable(me, settings, now))
                 return true;
 
-            // 3. Interact with nearby Refreshment Table / Soulwell / Ritual objects if needed!
-            if (settings.UseRitualTablesWhenAvailable && TryUseNearbyRitualOrTable(me, settings))
+            bool ritualPending = IsRefreshmentRitualPending(now);
+            if (TryConjureForSelf(settings, leader, now, ritualPending, _refreshmentStartedUtcMs, _tableInteractCounts))
                 return true;
 
             // 4. Warlock Soulstone on Healer (or Tank fallback) out of combat when missing.
@@ -1019,22 +1247,41 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         private bool RunMageProvisionerTick(LocalPlayer me, SquadSettings settings, SquadLeaderState leader, long now)
         {
-            var members = leader.Members ?? new List<SquadMemberSummary>();
-            var needers = members.Where(m =>
-                m.IsConnected && !m.IsDead && !m.IsGhost &&
-                !string.Equals(m.CharacterName, me.Name, StringComparison.OrdinalIgnoreCase) &&
-                (m.WantsFood || m.WantsDrink)).ToList();
+            if (IsRefreshmentRitualPending(now))
+                return true;
 
-            // At 70+, drop a Refreshment Table if Arcane Powder is available and >= 2 need food/drink.
-            if (settings.UseRitualTablesWhenAvailable &&
-                me.Level >= 70 &&
-                needers.Count >= 2 &&
-                SpellManager.HasSpell("Ritual of Refreshment") &&
-                me.BagItems.Any(i => i != null && i.IsValid && i.Entry == ArcanePowderItemEntry) &&
-                SpellManager.CanCast("Ritual of Refreshment", me, false, false))
+            var members = leader.Members ?? new List<SquadMemberSummary>();
+            bool preferRitual = IsRefreshmentRitualPreferredForMage(me, settings, leader);
+            if (preferRitual)
             {
-                if (me.IsMoving) WoWMovement.MoveStop();
-                return SpellManager.Cast("Ritual of Refreshment", me);
+                bool tableNearby = ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
+                    .Any(g => g != null && g.IsValid && g.Entry == RefreshmentTableObjectEntry && g.Location.Distance(me.Location) <= 25f);
+                if (!tableNearby)
+                {
+                    if (SpellManager.CanCast("Ritual of Refreshment", me, false, false))
+                    {
+                        if (me.IsMoving)
+                        {
+                            Navigator.Clear();
+                            WoWMovement.MoveStop();
+                            return true;
+                        }
+                        if (SpellManager.Cast("Ritual of Refreshment", me))
+                        {
+                            _refreshmentStartedUtcMs = now;
+                            _refreshmentPendingUntilUtcMs = now + RefreshmentTableSetupWindowMs;
+                            return true;
+                        }
+                    }
+
+                    bool ritualOnCooldown = SpellManager.Spells.TryGetValue("Ritual of Refreshment", out var rSpell) && rSpell.Cooldown;
+                    if (!ritualOnCooldown || (_refreshmentStartedUtcMs > 0 && now >= _refreshmentStartedUtcMs && now - _refreshmentStartedUtcMs < 20000L))
+                        return false;
+                }
+                else
+                {
+                    return false;
+                }
             }
 
             string targetName = leader.ActiveTradeTargetName;
@@ -1122,9 +1369,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     !string.Equals(m.CharacterName, me.Name, StringComparison.OrdinalIgnoreCase)) >= 2 &&
                 SpellManager.CanCast("Ritual of Souls", me, false, false))
             {
-                if (me.IsMoving) WoWMovement.MoveStop();
+                if (me.IsMoving)
+                {
+                    Navigator.Clear();
+                    WoWMovement.MoveStop();
+                    return true;
+                }
                 if (SpellManager.Cast("Ritual of Souls", me))
                 {
+                    _soulwellStartedUtcMs = now;
                     _soulwellPendingUntilUtcMs = now + SoulwellSetupWindowMs;
                     return true;
                 }
@@ -1211,16 +1464,33 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return true;
         }
 
-        private bool TryUseNearbyRitualOrTable(LocalPlayer me, SquadSettings settings)
+        private static bool TryApproachAndInteractObject(WoWGameObject targetObject, LocalPlayer me, string moveReason, out bool interactDispatched)
         {
-            if (me.FreeNormalBagSlots < 2)
-                return false;
+            interactDispatched = false;
+            if (targetObject.Location.Distance(me.Location) > 4.5f)
+            {
+                MoveResult result = Navigator.MoveTo(targetObject.Location, moveReason);
+                return result is not (MoveResult.Failed or MoveResult.PathGenerationFailed);
+            }
 
+            if (me.IsMoving)
+            {
+                Navigator.Clear();
+                WoWMovement.MoveStop();
+                return true;
+            }
+
+            targetObject.Interact();
+            interactDispatched = true;
+            return true;
+        }
+
+        private bool TryUseNearbyRitualOrTable(LocalPlayer me, SquadSettings settings, long now)
+        {
             var gameObjects = ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
                 .Where(g => g != null && g.IsValid && g.Location.Distance(me.Location) <= 25f)
                 .ToList();
 
-            // 1. Assist active Ritual summoning portal if created by a party member.
             var memberGuids = SquadContext.GetKnownMemberGuids();
             var ritual = gameObjects.FirstOrDefault(g =>
                 g.SubType == WoWGameObjectType.Ritual &&
@@ -1228,84 +1498,119 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 memberGuids.Contains(g.CreatedByGuid));
             if (ritual == null && _assistedRitualGuid != 0)
             {
-                // The previous ritual finished or disappeared; a new one is eligible again.
                 _assistedRitualGuid = 0;
                 _assistedRitualProgress = 0;
+                _assistedRitualInteractCount = 0;
+                _ritualInteractWaitUntilUtcMs = 0;
+                _assistedRitualUntilUtcMs = 0;
             }
 
             if (ritual != null)
             {
-                byte progress = ritual.AnimationProgress;
-                bool alreadyAssisted = _assistedRitualGuid == ritual.Guid;
-                if (!alreadyAssisted || progress != _assistedRitualProgress)
+                if (ritual.Location.Distance(me.Location) > 4.5f)
                 {
-                    if (ritual.Location.Distance(me.Location) > 4.5f)
-                    {
-                        Navigator.MoveTo(ritual.Location, "Assisting party ritual");
-                        return true;
-                    }
-                    ritual.Interact();
+                    MoveResult moveResult = Navigator.MoveTo(ritual.Location, "Assisting party ritual");
+                    return moveResult is not (MoveResult.Failed or MoveResult.PathGenerationFailed);
+                }
+
+                if (me.IsMoving)
+                {
+                    Navigator.Clear();
+                    WoWMovement.MoveStop();
+                    _ritualInteractWaitUntilUtcMs = now + 400L;
+                    return true;
+                }
+
+                byte progress = ritual.AnimationProgress;
+                if (_assistedRitualGuid != ritual.Guid)
+                {
                     _assistedRitualGuid = ritual.Guid;
                     _assistedRitualProgress = progress;
+                    _assistedRitualInteractCount = 0;
+                    _ritualInteractWaitUntilUtcMs = 0;
+                    _assistedRitualUntilUtcMs = now + RitualAssistHoldWindowMs;
+                }
+
+                bool shouldClick = !me.IsCasting &&
+                                   me.ChanneledCastingSpellId == 0 &&
+                                   now >= _ritualInteractWaitUntilUtcMs &&
+                                   (_assistedRitualInteractCount == 0 ||
+                                    progress != _assistedRitualProgress ||
+                                    _assistedRitualInteractCount < 3);
+                if (shouldClick)
+                {
+                    _assistedRitualProgress = progress;
+                    _assistedRitualInteractCount++;
+                    _ritualInteractWaitUntilUtcMs = now + RitualInteractWaitWindowMs;
+                    ritual.Interact();
                     return true;
                 }
-                // Already assisted and the ritual has not advanced: let later tick steps run.
+
+                if (now < _ritualInteractWaitUntilUtcMs || now < _assistedRitualUntilUtcMs)
+                    return true;
             }
 
-            // 2. Click Refreshment Table when needing food or drink.
-            bool wantsFoodOrDrink = CountFoodInBags() < settings.MinMemberFoodStack ||
-                ((me.PowerType == WoWPowerType.Mana || me.Class == WoWClass.Druid) &&
-                 CountDrinksInBags() < settings.MinMemberDrinkStack);
-
-            if (wantsFoodOrDrink)
+            bool usesMana = me.PowerType == WoWPowerType.Mana || me.Class == WoWClass.Druid;
+            if (ShouldTakeFromRefreshmentTable(CountFoodInBags(), CountDrinksInBags(), usesMana, (int)me.FreeNormalBagSlots))
             {
-                var table = gameObjects.FirstOrDefault(g => g.Entry == RefreshmentTableObjectEntry);
+                var table = gameObjects.FirstOrDefault(g =>
+                    g.Entry == RefreshmentTableObjectEntry &&
+                    (!_tableInteractCounts.TryGetValue(g.Guid, out int clicks) || clicks < MaxTableClicksPerObject));
                 if (table != null)
                 {
-                    if (table.Location.Distance(me.Location) > 4.5f)
-                        Navigator.MoveTo(table.Location, "Moving to Refreshment Table");
-                    else
-                        table.Interact();
+                    if (now < _nextTableInteractUtcMs)
+                        return true;
+                    if (!TryApproachAndInteractObject(table, me, "Moving to Refreshment Table", out bool interactDispatched))
+                        return false;
+                    if (interactDispatched)
+                    {
+                        _nextTableInteractUtcMs = now + TableInteractCooldownMs;
+                        _tableInteractCounts[table.Guid] = (_tableInteractCounts.TryGetValue(table.Guid, out int prev) ? prev : 0) + 1;
+                    }
                     return true;
                 }
             }
 
-            // 3. Click Soulwell when lacking a Healthstone.
-            return TryUseSoulwell(me, settings, gameObjects, out _);
+            if (me.FreeNormalBagSlots < 2)
+                return false;
+
+            return TryUseSoulwell(me, settings, gameObjects, now, out _);
         }
 
         internal bool TryUseSoulwellWhileGrinding(SquadSettings settings)
         {
             var me = StyxWoW.Me;
-            if (!settings.UseRitualTablesWhenAvailable || !settings.EnableWarlockHealthstones ||
+            if (!settings.UseRitualTablesWhenAvailable ||
                 me == null || !me.IsAlive || me.Combat || me.Mounted || me.IsCasting || me.ChanneledCastingSpellId != 0)
                 return false;
 
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (IsRitualOrTableBusy(now))
+                return TryUseNearbyRitualOrTable(me, settings, now);
+
             if (now < _nextSoulwellCheckUtcMs)
                 return false;
 
             _nextSoulwellCheckUtcMs = now + 1000L;
-            if (me.FreeNormalBagSlots < 2 || !TryUseSoulwell(me, settings,
-                ObjectManager.GetObjectsOfType<WoWGameObject>(false, false), out bool approaching))
+            if (!TryUseNearbyRitualOrTable(me, settings, now))
                 return false;
 
-            if (approaching)
-                _nextSoulwellCheckUtcMs = 0;
+            _nextSoulwellCheckUtcMs = 0;
             return true;
         }
 
-        private static bool TryUseSoulwell(LocalPlayer me, SquadSettings settings,
-            IEnumerable<WoWGameObject> gameObjects, out bool approaching)
+        private bool TryUseSoulwell(LocalPlayer me, SquadSettings settings,
+            IEnumerable<WoWGameObject> gameObjects, long now, out bool approaching)
         {
             approaching = false;
-            if (!settings.EnableWarlockHealthstones)
+            if (!settings.EnableWarlockHealthstones || me.FreeNormalBagSlots < 2)
                 return false;
 
             var memberGuids = SquadContext.GetKnownMemberGuids();
             memberGuids.Remove(0);
             var well = gameObjects.FirstOrDefault(g => g != null && g.IsValid && g.Entry == SoulwellObjectEntry &&
-                memberGuids.Contains(g.CreatedByGuid) && g.Location.Distance(me.Location) <= 25f);
+                memberGuids.Contains(g.CreatedByGuid) && g.Location.Distance(me.Location) <= 25f &&
+                (!_soulwellInteractCounts.TryGetValue(g.Guid, out int clicks) || clicks < MaxSoulwellClicksPerObject));
             if (well == null || HasHealthstoneInBags())
                 return false;
 
@@ -1316,6 +1621,19 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return approaching;
             }
 
+            if (me.IsMoving)
+            {
+                Navigator.Clear();
+                WoWMovement.MoveStop();
+                approaching = true;
+                return true;
+            }
+
+            if (now < _nextSoulwellInteractUtcMs)
+                return true;
+
+            _nextSoulwellInteractUtcMs = now + SoulwellInteractCooldownMs;
+            _soulwellInteractCounts[well.Guid] = (_soulwellInteractCounts.TryGetValue(well.Guid, out int prev) ? prev : 0) + 1;
             well.Interact();
             return true;
         }

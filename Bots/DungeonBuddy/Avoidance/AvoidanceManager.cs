@@ -92,22 +92,127 @@ namespace Bots.DungeonBuddy.Avoidance
             return Avoids.Any(a => a.IsPointInAvoid(location));
         }
 
-        public static WoWPoint GetSafePoint(WoWPoint from, float minDistance = 10f)
-        {
-            var nearestAvoid = Avoids
-                .Where(a => a.Location.DistanceSqr(from) < (a.Radius + 20f) * (a.Radius + 20f))
-                .OrderBy(a => a.Location.DistanceSqr(from))
-                .FirstOrDefault();
+        internal readonly record struct AvoidZone(WoWPoint Location, float Radius);
 
-            if (nearestAvoid == null)
+        public static WoWPoint GetSafePoint(WoWPoint from, float minDistance = 10f) =>
+            GetSafePoint(from, minDistance, null);
+
+        public static WoWPoint GetSafePoint(WoWPoint from, float minDistance, Func<WoWPoint, bool>? additionalValidator)
+        {
+            var snapshot = Avoids
+                .Where(a => a != null && a.IsValid && a.Radius > 0f && a.Location != WoWPoint.Zero)
+                .Select(a => new AvoidZone(a.Location, a.Radius))
+                .ToArray();
+
+            bool CheckNav(WoWPoint origin, WoWPoint candidate)
+            {
+                return Navigator.NavigationProvider == null || Navigator.CanNavigateFully(origin, candidate);
+            }
+
+            bool StrictValidator(WoWPoint candidate)
+            {
+                if (Navigator.NavigationProvider != null && Navigator.IsNavigatorLoaded &&
+                    !Navigator.CanNavigateWithinDistance(from, candidate, from.Distance(candidate) * 1.8f + 4f))
+                    return false;
+                return additionalValidator == null || additionalValidator(candidate);
+            }
+
+            return SelectSafeEscapePoint(
+                from,
+                minDistance,
+                snapshot,
+                IsInAvoidance,
+                CheckNav,
+                StrictValidator,
+                Helpers.SnapToNavHeight);
+        }
+
+        internal static WoWPoint SelectSafeEscapePoint(
+            WoWPoint from,
+            float minDistance,
+            IReadOnlyList<AvoidZone> avoids,
+            Func<WoWPoint, bool>? isPointInAvoidance = null,
+            Func<WoWPoint, WoWPoint, bool>? canNavigate = null,
+            Func<WoWPoint, bool>? isPointSafeExtra = null,
+            Func<WoWPoint, WoWPoint>? adjustHeight = null)
+        {
+            if (avoids == null || avoids.Count == 0)
                 return from;
 
-            var directionAway = from - nearestAvoid.Location;
-            directionAway.Normalize();
-            var safePoint = from + directionAway * (nearestAvoid.Radius + minDistance);
+            var nearby = avoids
+                .Where(a => a.Location != WoWPoint.Zero && a.Radius > 0f &&
+                            a.Location.DistanceSqr(from) < (a.Radius + 20f) * (a.Radius + 20f))
+                .OrderBy(a => a.Location.DistanceSqr(from))
+                .ToArray();
 
-            if (Navigator.CanNavigateFully(from, safePoint) && !IsInAvoidance(safePoint))
-                return safePoint;
+            if (nearby.Length == 0)
+                return from;
+
+            Func<WoWPoint, bool> insideAvoid = isPointInAvoidance ??
+                (pt => nearby.Any(a => pt.Distance2D(a.Location) <= a.Radius));
+
+            WoWPoint? TryFindCandidate(bool enforceExtra)
+            {
+                foreach (AvoidZone zone in nearby)
+                {
+                    float dx = from.X - zone.Location.X;
+                    float dy = from.Y - zone.Location.Y;
+                    float dist2D = MathF.Sqrt(dx * dx + dy * dy);
+                    float baseAngle = dist2D >= 0.05f ? MathF.Atan2(dy, dx) : 0f;
+
+                    var clearances = new List<float>();
+                    void AddClearance(float value)
+                    {
+                        if (value > 0f && !clearances.Any(c => MathF.Abs(c - value) < 0.5f))
+                            clearances.Add(value);
+                    }
+
+                    if (minDistance > 0f && minDistance < 4f)
+                        AddClearance(minDistance);
+                    AddClearance(4f);
+                    AddClearance(7f);
+                    AddClearance(MathF.Max(10f, minDistance));
+                    AddClearance(15f);
+                    if (dist2D > 0.05f && minDistance > 0f)
+                        AddClearance(dist2D + minDistance);
+
+                    float[] angleOffsetsDeg = { 0f, 30f, -30f, 60f, -60f, 90f, -90f, 120f, -120f, 150f, -150f, 180f };
+                    foreach (float clearance in clearances)
+                    {
+                        float radialDist = MathF.Max(zone.Radius + clearance, dist2D + 2.5f);
+                        foreach (float deg in angleOffsetsDeg)
+                        {
+                            float angle = baseAngle + deg * (MathF.PI / 180f);
+                            var raw = new WoWPoint(
+                                zone.Location.X + MathF.Cos(angle) * radialDist,
+                                zone.Location.Y + MathF.Sin(angle) * radialDist,
+                                from.Z);
+                            WoWPoint candidate = adjustHeight != null ? adjustHeight(raw) : raw;
+                            if (candidate.Distance2D(from) < 1.5f)
+                                continue;
+                            if (insideAvoid(candidate))
+                                continue;
+                            if (canNavigate != null && !canNavigate(from, candidate))
+                                continue;
+                            if (enforceExtra && isPointSafeExtra != null && !isPointSafeExtra(candidate))
+                                continue;
+                            return candidate;
+                        }
+                    }
+                }
+                return null;
+            }
+
+            WoWPoint? strictMatch = TryFindCandidate(enforceExtra: true);
+            if (strictMatch.HasValue)
+                return strictMatch.Value;
+
+            if (isPointSafeExtra != null)
+            {
+                WoWPoint? relaxedMatch = TryFindCandidate(enforceExtra: false);
+                if (relaxedMatch.HasValue)
+                    return relaxedMatch.Value;
+            }
 
             return from;
         }

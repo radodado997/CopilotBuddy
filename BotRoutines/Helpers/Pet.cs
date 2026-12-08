@@ -1,4 +1,4 @@
-﻿using CommonBehaviors.Actions;
+using CommonBehaviors.Actions;
 using Singular.Managers;
 using Singular.Settings;
 using Styx;
@@ -74,7 +74,11 @@ namespace Singular.Helpers
         {
             return new Decorator(
                 ret => extra(ret) && PetManager.CanCastPetAction(action),
-                new Action(ret => PetManager.CastPetAction(action, onUnit(ret))));
+                new Action(ret =>
+                {
+                    PetManager.CastPetAction(action, onUnit(ret));
+                    return RunStatus.Failure;
+                }));
         }
 
         /// <summary>

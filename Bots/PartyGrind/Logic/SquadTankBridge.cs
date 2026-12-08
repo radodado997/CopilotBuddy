@@ -25,17 +25,21 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static readonly SquadApproach PeelApproach = new();
 
         internal const float TankChaseClearance = 25f;
+        internal const float TankCombatMeleeClearance = 18f;
         internal const float DungeonAdvanceBypassClearance = 20f;
         internal const float PrePullCcApproachClearance = 20f;
         internal const float TankChaseHeight = 8f;
 
         internal static float GetTankMoveClearance(string source) =>
-            string.Equals(source, "advance", StringComparison.Ordinal)
-                ? DungeonAdvanceBypassClearance
-                : (string.Equals(source, "prepull-cc", StringComparison.Ordinal) ||
-                   string.Equals(source, "combat-cc", StringComparison.Ordinal))
-                    ? PrePullCcApproachClearance
-                    : TankChaseClearance;
+            string.Equals(source, "combat-melee", StringComparison.Ordinal) ||
+            string.Equals(source, "avoidance", StringComparison.Ordinal)
+                ? TankCombatMeleeClearance
+                : string.Equals(source, "advance", StringComparison.Ordinal)
+                    ? DungeonAdvanceBypassClearance
+                    : (string.Equals(source, "prepull-cc", StringComparison.Ordinal) ||
+                       string.Equals(source, "combat-cc", StringComparison.Ordinal))
+                        ? PrePullCcApproachClearance
+                        : TankChaseClearance;
 
         internal static bool IsTankChasePathSafe(
             WoWPoint from,
@@ -118,6 +122,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static ulong _pullApproachBlockedGuid;
         private static long _pullApproachBlockedSinceMs;
         private const long PullApproachBlockedTimeoutMs = 8000L;
+        private static WoWPoint _lastAvoidanceEscapeDestination;
+        private static long _lastAvoidanceEscapeUntilMs;
+        private const long AvoidanceEscapeProtectionMs = 2500L;
 
         public static void Reset()
         {
@@ -127,6 +134,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _lastGlobalTauntUtcMs = 0;
             _pullApproachBlockedGuid = 0;
             _pullApproachBlockedSinceMs = 0;
+            _lastAvoidanceEscapeDestination = WoWPoint.Zero;
+            _lastAvoidanceEscapeUntilMs = 0;
             lock (PullStateLock)
             {
                 _lastDungeonPullCastUtcMs = 0;
@@ -194,6 +203,111 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ulong secondaryExcludedGuid = 0UL) =>
             EvaluateSafeTankMove(destination, excludedGuid, source, out _, pullTarget, secondaryExcludedGuid);
 
+        internal static bool IsIdleHostileUnit(
+            bool isValid,
+            bool isDead,
+            bool inCombat,
+            bool attackable,
+            bool isFriendly,
+            bool isPlayer,
+            bool isPet,
+            bool isCritter,
+            bool isNonCombatPet,
+            bool hasControllingPlayer,
+            bool targetingSquad,
+            ulong guid,
+            ulong excludedGuid,
+            ulong secondaryExcludedGuid,
+            bool dungeonMode,
+            uint mapId,
+            uint entry,
+            bool isHorde,
+            NpcFlags npcFlags,
+            WoWUnitReaction myReaction)
+        {
+            if (!isValid || isDead || inCombat || !attackable || isFriendly ||
+                isPlayer || isPet || isCritter || isNonCombatPet || hasControllingPlayer ||
+                targetingSquad || guid == excludedGuid ||
+                (secondaryExcludedGuid != 0UL && guid == secondaryExcludedGuid))
+            {
+                return false;
+            }
+
+            if (myReaction >= WoWUnitReaction.Friendly)
+                return false;
+
+            return !PartyGrindBot.IsNonThreateningDungeonRestNpc(
+                dungeonMode, mapId, entry, isHorde, inCombat, targetingSquad, npcFlags, myReaction);
+        }
+
+        internal static List<WoWUnit> GetIdleHostileUnits(ulong excludedGuid = 0UL, ulong secondaryExcludedGuid = 0UL)
+        {
+            var me = StyxWoW.Me;
+            bool dungeonMode = SquadContext.IsDungeonModeActive;
+            uint mapId = me?.MapId ?? 0U;
+            bool isHorde = me?.IsHorde ?? false;
+            bool hasLocalReactionReader = ObjectManager.Me != null;
+            return ObjectManager.CachedUnits
+                .Where(u => u != null && u.IsValid &&
+                    IsIdleHostileUnit(
+                        isValid: true,
+                        u.Dead,
+                        u.Combat,
+                        u.Attackable,
+                        u.IsFriendly,
+                        u.IsPlayer,
+                        u.IsPet,
+                        u.IsCritter,
+                        u.IsNonCombatPet,
+                        u.ControllingPlayer != null,
+                        u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember,
+                        u.Guid,
+                        excludedGuid,
+                        secondaryExcludedGuid,
+                        dungeonMode,
+                        mapId,
+                        u.Entry,
+                        isHorde,
+                        (NpcFlags)u.NpcFlags,
+                        hasLocalReactionReader ? u.MyReaction : WoWUnitReaction.Hostile))
+                .ToList();
+        }
+
+        internal static bool IsPointSafeFromIdleHostiles(
+            WoWPoint candidate,
+            IReadOnlyList<WoWPoint> idleHostiles,
+            float clearance = 22f,
+            WoWPoint? origin = null)
+        {
+            if (candidate == WoWPoint.Zero)
+                return false;
+            if (idleHostiles == null || idleHostiles.Count == 0)
+                return true;
+
+            foreach (var idle in idleHostiles)
+            {
+                if (idle == WoWPoint.Zero || MathF.Abs(idle.Z - candidate.Z) > TankChaseHeight)
+                    continue;
+
+                float candDist = candidate.Distance2D(idle);
+                if (candDist >= clearance)
+                    continue;
+
+                if (origin.HasValue &&
+                    origin.Value != WoWPoint.Zero &&
+                    MathF.Abs(idle.Z - origin.Value.Z) <= TankChaseHeight)
+                {
+                    float originDist = origin.Value.Distance2D(idle);
+                    if (originDist < clearance && candDist >= originDist + 0.5f)
+                        continue;
+                }
+
+                return false;
+            }
+
+            return true;
+        }
+
         internal static bool EvaluateSafeTankMove(
             WoWPoint destination,
             ulong excludedGuid,
@@ -208,12 +322,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 !SquadContext.IsDungeonModeActive || !SquadDungeonService.IsInDungeonMap(me))
                 return true;
 
-            var idleUnits = ObjectManager.CachedUnits
-                .Where(u => u != null && u.IsValid && !u.Dead && !u.Combat && u.Attackable &&
-                            !u.IsFriendly && !u.IsPlayer && !u.IsPet && !u.IsCritter && !u.IsNonCombatPet &&
-                            u.ControllingPlayer == null && u.Guid != excludedGuid &&
-                            (secondaryExcludedGuid == 0UL || u.Guid != secondaryExcludedGuid) &&
-                            !u.IsTargetingMeOrPet && !u.IsTargetingMyPartyMember).ToList();
+            var idleUnits = GetIdleHostileUnits(excludedGuid, secondaryExcludedGuid);
             if (string.Equals(source, "pull-approach", StringComparison.Ordinal) &&
                 pullTarget != null && pullTarget.IsValid && pullTarget.Guid == excludedGuid)
             {
@@ -296,21 +405,123 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             RawPathCache.Add((nowMs, mapId, from, destination, path, partial));
         }
 
-        internal static bool IsSafeTankCombatMove(WoWPoint destination) =>
-            IsSafeTankMove(destination, 0UL, "combat");
+        internal static (string Source, ulong ExcludedGuid, ulong SecondaryExcludedGuid) ResolveTankCombatMoveGuard(
+            WoWPoint destination,
+            ulong currentTargetGuid,
+            WoWPoint currentTargetLocation,
+            float currentTargetMeleeReach,
+            bool currentTargetIsValidEngaged,
+            ulong focusGuid,
+            bool inCombat)
+        {
+            if (currentTargetGuid != 0UL &&
+                currentTargetIsValidEngaged &&
+                destination.Distance(currentTargetLocation) <= currentTargetMeleeReach + 2.0f)
+            {
+                return ("combat-melee", currentTargetGuid, inCombat ? focusGuid : 0UL);
+            }
+
+            return ("combat", 0UL, inCombat ? focusGuid : 0UL);
+        }
+
+        internal static bool IsSafeTankCombatMove(WoWPoint destination)
+        {
+            var me = StyxWoW.Me;
+            if (me == null)
+                return IsSafeTankMove(destination, 0UL, "combat");
+
+            var target = me.CurrentTarget;
+            var focusGuid = SquadContext.GetLeaderStateSnapshot()?.FocusTargetGuid ?? 0UL;
+            bool focusEngaged = focusGuid != 0UL &&
+                ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid) is { IsValid: true, Dead: false } focusUnit &&
+                (focusUnit.Combat || focusUnit.IsTargetingMeOrPet || focusUnit.IsTargetingMyPartyMember);
+            bool engaged = target != null && target.IsValid && !target.Dead &&
+                (target.Combat || target.IsTargetingMeOrPet || target.IsTargetingMyPartyMember || (target.Guid == focusGuid && focusEngaged));
+            float meleeReach = target != null && target.IsValid
+                ? Math.Max(5f, me.CombatReach + 1.3333334f + target.CombatReach)
+                : 5f;
+            var (source, excludedGuid, secondaryExcludedGuid) = ResolveTankCombatMoveGuard(
+                destination,
+                me.CurrentTargetGuid,
+                target != null && target.IsValid ? target.Location : WoWPoint.Zero,
+                meleeReach,
+                engaged,
+                focusEngaged ? focusGuid : 0UL,
+                me.Combat);
+            return IsSafeTankMove(destination, excludedGuid, source, null, secondaryExcludedGuid);
+        }
+
+        internal static void NotifyAvoidanceMove(WoWPoint destination, long nowMs)
+        {
+            if (destination == WoWPoint.Zero)
+                return;
+            _lastAvoidanceEscapeDestination = destination;
+            _lastAvoidanceEscapeUntilMs = nowMs + AvoidanceEscapeProtectionMs;
+        }
+
+        internal static bool ShouldSuppressUnsafeTankStopForAvoidance(
+            WoWPoint currentLocation,
+            WoWPoint destination,
+            bool isInAvoidance,
+            IReadOnlyList<global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.AvoidZone> avoids,
+            WoWPoint latchedEscapeDestination,
+            long latchedEscapeUntilMs,
+            long nowMs)
+        {
+            if (isInAvoidance)
+                return true;
+
+            if (nowMs < latchedEscapeUntilMs &&
+                latchedEscapeDestination != WoWPoint.Zero &&
+                destination != WoWPoint.Zero &&
+                destination.Distance2D(latchedEscapeDestination) <= 2f)
+                return true;
+
+            foreach (var avoid in avoids)
+            {
+                if (avoid.Location == WoWPoint.Zero || avoid.Radius <= 0f)
+                    continue;
+                if (MathF.Abs(avoid.Location.Z - currentLocation.Z) > TankChaseHeight)
+                    continue;
+                float currentDist = currentLocation.Distance2D(avoid.Location);
+                if (currentDist <= avoid.Radius + 3.5f &&
+                    destination != WoWPoint.Zero &&
+                    destination.Distance2D(avoid.Location) > currentDist)
+                    return true;
+            }
+
+            return false;
+        }
 
         internal static void StopUnsafeTankCombatMove()
         {
             var me = StyxWoW.Me;
             if (me == null || !(me.Combat || me.CurrentTarget?.Combat == true ||
                 me.CurrentTarget?.IsTargetingMyPartyMember == true || me.CurrentTarget?.IsTargetingMeOrPet == true) ||
-                !me.IsMoving || global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(me.Location))
+                !me.IsMoving)
                 return;
 
             var ctm = WoWMovement.ClickToMoveInfo;
             bool hasDestination = Navigator.HasActivePath || ctm.Type == WoWMovement.ClickToMoveType.Move;
+            if (!hasDestination)
+                return;
+
             WoWPoint destination = Navigator.HasActivePath ? Navigator.Destination : ctm.ClickPos;
-            if (hasDestination && !IsSafeTankCombatMove(destination))
+            var avoids = global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.Avoids
+                .Where(a => a != null && a.IsValid && a.Radius > 0f && a.Location != WoWPoint.Zero)
+                .Select(a => new global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.AvoidZone(a.Location, a.Radius))
+                .ToArray();
+            if (ShouldSuppressUnsafeTankStopForAvoidance(
+                    me.Location,
+                    destination,
+                    global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(me.Location),
+                    avoids,
+                    _lastAvoidanceEscapeDestination,
+                    _lastAvoidanceEscapeUntilMs,
+                    Environment.TickCount64))
+                return;
+
+            if (!IsSafeTankCombatMove(destination))
             {
                 LogTankDecision("combat:stop", $"move=stop reason=unsafe-active-path position={me.Location} destination={destination} ctm={ctm.Type} navActive={Navigator.HasActivePath}");
                 Navigator.Clear();

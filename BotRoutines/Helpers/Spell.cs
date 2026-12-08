@@ -289,13 +289,17 @@ namespace Singular.Helpers
             var targetDistance = target.Distance;
             // RangeId 2 or melee range spell (or any 0-range ability on hostile target)
             if (rangeId == 2 || spell.IsMeleeSpell || (maxRange == 0 && (target.IsHostile || !target.IsFriendly)))
-                return targetDistance <= GetMeleeRange(target);
+                return targetDistance <= GetMeleeRange(target) &&
+                       (!StyxWoW.Me.IsMoving || StyxWoW.Me.IsSafelyFacing(target, 140f));
             // RangeId 1 is "Self Only".
             if (rangeId == 1)
                 return true;
 
             // LOS check only for true ranged spells.
             if (!target.InLineOfSpellSight)
+                return false;
+
+            if (StyxWoW.Me.IsMoving && (target.IsHostile || !target.IsFriendly) && !StyxWoW.Me.IsSafelyFacing(target, 140f))
                 return false;
 
             return targetDistance < maxRange &&
@@ -1172,6 +1176,17 @@ namespace Singular.Helpers
                 return 3.5f;
 
             return Math.Max(5f, StyxWoW.Me.CombatReach + 1.3333334f + target.CombatReach);
+        }
+
+        internal static float GetMeleeApproachRange(WoWUnit target)
+        {
+            if (target == null)
+                return 0f;
+
+            if (target.IsPlayer)
+                return 2f;
+
+            return Math.Max(3.2f, GetMeleeRange(target) - 1.25f);
         }
 
         public static float SafeMeleeRange { get { return Math.Max(MeleeRange - 1f, 5f); } }

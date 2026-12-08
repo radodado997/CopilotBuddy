@@ -77,9 +77,21 @@ namespace Singular.ClassSpecific.Druid
         private static WoWPlayer GetPartyCurseTarget()
         {
             return Unit.NearbyFriendlyPlayers
-                .Where(p => p.IsInMyPartyOrRaid && p.IsAlive && !p.Dead && !p.IsGhost &&
+                .Where(p => (p.IsMe || p.IsInMyPartyOrRaid) && p.IsAlive && !p.Dead && !p.IsGhost &&
                             p.DistanceSqr <= 40 * 40 && p.InLineOfSpellSight &&
                             (Dispelling.GetDispellableTypesOnUnit(p) & DispelCapabilities.Curse) != 0)
+                .OrderByDescending(p => Group.Tanks.Contains(p) || Group.Healers.Contains(p))
+                .ThenBy(p => p.HealthPercent)
+                .FirstOrDefault();
+        }
+
+        private static WoWPlayer GetPartyPoisonTarget()
+        {
+            return Unit.NearbyFriendlyPlayers
+                .Where(p => (p.IsMe || p.IsInMyPartyOrRaid) && p.IsAlive && !p.Dead && !p.IsGhost &&
+                            p.DistanceSqr <= 40 * 40 && p.InLineOfSpellSight &&
+                            !p.HasAura("Abolish Poison") &&
+                            (Dispelling.GetDispellableTypesOnUnit(p) & DispelCapabilities.Poison) != 0)
                 .OrderByDescending(p => Group.Tanks.Contains(p) || Group.Healers.Contains(p))
                 .ThenBy(p => p.HealthPercent)
                 .FirstOrDefault();
@@ -183,7 +195,7 @@ namespace Singular.ClassSpecific.Druid
                 // And then just spam Wrath/Starfire
                 Spell.Cast("Wrath", ret => BoomkinDpsSpell == "Wrath"),
                 Spell.Cast("Starfire", ret => BoomkinDpsSpell == "Starfire"))),
-                Movement.CreateMoveToTargetBehavior(true, 27f)
+                Movement.CreateMoveToTargetBehavior(true, 29f)
                 );
         }
 
@@ -239,7 +251,7 @@ namespace Singular.ClassSpecific.Druid
                 // And then just spam Wrath/Starfire
                 Spell.Cast("Wrath", ret => BoomkinDpsSpell == "Wrath"),
                 Spell.Cast("Starfire", ret => BoomkinDpsSpell == "Starfire"))),
-                Movement.CreateMoveToTargetBehavior(true, 27f)
+                Movement.CreateMoveToTargetBehavior(true, 29f)
                 );
         }
 
@@ -263,6 +275,10 @@ namespace Singular.ClassSpecific.Druid
 
                 new Throttle(2, Spell.Cast("Remove Curse", ret => GetPartyCurseTarget(),
                     ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive && SpellManager.HasSpell("Remove Curse"))),
+                new Throttle(3, Spell.Cast("Abolish Poison", ret => GetPartyPoisonTarget(),
+                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive && SpellManager.HasSpell("Abolish Poison") && StyxWoW.Me.ManaPercent >= 35)),
+                new Throttle(3, Spell.Cast("Cure Poison", ret => GetPartyPoisonTarget(),
+                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive && !SpellManager.HasSpell("Abolish Poison") && SpellManager.HasSpell("Cure Poison") && StyxWoW.Me.ManaPercent >= 35)),
 
                 //Inervate
                 Spell.Buff("Innervate",
@@ -344,7 +360,7 @@ namespace Singular.ClassSpecific.Druid
                 // And then just spam Wrath/Starfire
                 Spell.Cast("Wrath", ret => BoomkinDpsSpell == "Wrath"),
                 Spell.Cast("Starfire", ret => BoomkinDpsSpell == "Starfire"))),
-                Movement.CreateMoveToTargetBehavior(true, 27f)
+                Movement.CreateMoveToTargetBehavior(true, 29f)
                 );
         }
 

@@ -57,6 +57,7 @@ namespace Singular.Helpers
                 ret => !SingularSettings.Instance.DisableAllMovement && 
                        StyxWoW.Me.IsMoving && 
                        StyxWoW.Me.CurrentTarget != null &&
+                       StyxWoW.Me.CurrentTarget.InLineOfSpellSight &&
                        StyxWoW.Me.CurrentTarget.Distance <= range,
                 new Action(ret => Navigator.PlayerMover.MoveStop()));
         }
@@ -87,7 +88,7 @@ namespace Singular.Helpers
 
                                    // Prevent lower-priority cast actions from firing while still turning.
                                    // This mirrors newer Singular behavior and avoids visible cast-spam on behind targets.
-                                   if (StyxWoW.Me.IsSafelyFacing(unit, 150f))
+                                   if (StyxWoW.Me.IsSafelyFacing(unit, 80f))
                                        return RunStatus.Failure;
 
                                    return RunStatus.Success;
@@ -200,7 +201,7 @@ namespace Singular.Helpers
             return 
                 new Decorator(
                     ret => !StyxWoW.Me.IsCasting,
-                    CreateMoveToLocationBehavior(location, stopInRange, ret => StyxWoW.Me.CurrentTarget?.IsPlayer == true ? 2f : Spell.MeleeRange));
+                    CreateMoveToLocationBehavior(location, stopInRange, ret => Spell.GetMeleeApproachRange(StyxWoW.Me.CurrentTarget)));
         }
 
         #region Move Behind

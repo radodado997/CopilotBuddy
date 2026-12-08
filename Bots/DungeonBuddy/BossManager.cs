@@ -23,6 +23,9 @@ namespace Bots.DungeonBuddy
     {
         private static readonly HashSet<uint> _killedBossIds = new();
         private static readonly List<Boss> _bosses = new();
+        private static readonly HashSet<uint> _multiPhaseBossEntries = new() { 23954U, 31673U };
+        private static readonly Dictionary<uint, long> _deadBossFirstSeenUtcMs = new();
+        public const long MultiPhaseDeadBossGraceMs = 22000L;
         public static readonly Stopwatch BossTimer = new Stopwatch();
 
         /// <summary>
@@ -195,6 +198,7 @@ namespace Bots.DungeonBuddy
         {
             _killedBossIds.Clear();
             _bosses.Clear();
+            _deadBossFirstSeenUtcMs.Clear();
 
             var profileBossEntries = new HashSet<uint>();
             if (profile != null)
@@ -281,8 +285,62 @@ namespace Bots.DungeonBuddy
             }
         }
 
+        public static bool IsMultiPhaseBoss(uint entryId) => _multiPhaseBossEntries.Contains(entryId);
+
+        internal static bool ShouldMarkObservedDeadBoss(
+            uint entryId,
+            bool unitIsDead,
+            bool isLfgCompleted,
+            long nowUtcMs,
+            ref long firstSeenUtcMs)
+        {
+            if (!unitIsDead)
+            {
+                firstSeenUtcMs = 0L;
+                return false;
+            }
+
+            if (!IsMultiPhaseBoss(entryId) || isLfgCompleted)
+                return true;
+
+            if (firstSeenUtcMs == 0L)
+            {
+                firstSeenUtcMs = nowUtcMs;
+                return false;
+            }
+
+            return nowUtcMs - firstSeenUtcMs >= MultiPhaseDeadBossGraceMs;
+        }
+
+        internal static int ReconcileAliveBosses(IEnumerable<uint> liveAliveEntries)
+        {
+            if (liveAliveEntries == null)
+                return 0;
+
+            var aliveSet = new HashSet<uint>(liveAliveEntries);
+            foreach (uint entry in aliveSet)
+                _deadBossFirstSeenUtcMs.Remove(entry);
+
+            int restored = 0;
+            foreach (var boss in _bosses)
+            {
+                if (boss.IsDead && aliveSet.Contains(boss.EntryId))
+                {
+                    boss.IsDead = false;
+                    _killedBossIds.Remove(boss.EntryId);
+                    ProfileManager.CurrentProfile?.BossEncounters
+                        .FirstOrDefault(b => b.Entry == boss.EntryId)
+                        ?.Reset();
+                    restored++;
+                }
+            }
+
+            return restored;
+        }
+
         public static void MarkBossDead(uint entryId)
         {
+            _deadBossFirstSeenUtcMs.Remove(entryId);
             _killedBossIds.Add(entryId);
 
             var boss = _bosses.FirstOrDefault(b => b.EntryId == entryId);
@@ -308,10 +366,26 @@ namespace Bots.DungeonBuddy
         public static Composite CreateCheckForDeadBossBehavior()
         {
             return new PrioritySelector(
-                new ContextChangeHandler(ctx => _bosses
-                    .Where(b => !b.IsDead)
-                    .Select(b => b.ToWoWUnit())
-                    .FirstOrDefault(u => u != null && u.IsDead)),
+                new ContextChangeHandler(ctx =>
+                {
+                    var units = ObjectManager.GetObjectsOfType<WoWUnit>();
+                    var aliveBossEntries = new List<uint>();
+                    foreach (var u in units)
+                    {
+                        if (u != null && u.IsValid && u.IsAlive)
+                            aliveBossEntries.Add(u.Entry);
+                    }
+                    int restored = ReconcileAliveBosses(aliveBossEntries);
+                    if (restored > 0)
+                    {
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] restored {0} boss(es) back to alive after observing living unit", restored));
+                    }
+
+                    return _bosses
+                        .Where(b => !b.IsDead)
+                        .Select(b => b.ToWoWUnit())
+                        .FirstOrDefault(u => u != null && u.IsDead);
+                }),
                 new Decorator(
                     ctx => ctx is WoWUnit,
                     new global::TreeSharp.Action(ctx =>
@@ -319,9 +393,24 @@ namespace Bots.DungeonBuddy
                         var bossUnit = ctx as WoWUnit;
                         if (bossUnit != null)
                         {
-                            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] dead boss observed: entry={0} guid={1} name='{2}' location={3}",
-                                bossUnit.Entry, bossUnit.Guid, bossUnit.Name, bossUnit.Location));
-                            MarkBossDead(bossUnit.Entry);
+                            long nowUtcMs = Environment.TickCount64;
+                            _deadBossFirstSeenUtcMs.TryGetValue(bossUnit.Entry, out long firstSeen);
+                            bool shouldMark = ShouldMarkObservedDeadBoss(
+                                bossUnit.Entry,
+                                unitIsDead: true,
+                                isLfgCompleted: LfgManager.DungeonCompletedReason != CompleteReason.None,
+                                nowUtcMs: nowUtcMs,
+                                ref firstSeen);
+                            if (shouldMark)
+                            {
+                                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] dead boss observed: entry={0} guid={1} name='{2}' location={3}",
+                                    bossUnit.Entry, bossUnit.Guid, bossUnit.Name, bossUnit.Location));
+                                MarkBossDead(bossUnit.Entry);
+                                return RunStatus.Success;
+                            }
+
+                            _deadBossFirstSeenUtcMs[bossUnit.Entry] = firstSeen;
+                            return RunStatus.Failure;
                         }
 
                         return RunStatus.Success;
@@ -387,6 +476,19 @@ namespace Bots.DungeonBuddy
             }
         }
 
+        public static void ResetBoss(uint entryId)
+        {
+            _killedBossIds.Remove(entryId);
+            _deadBossFirstSeenUtcMs.Remove(entryId);
+            var boss = _bosses.FirstOrDefault(b => b.EntryId == entryId);
+            if (boss != null)
+                boss.IsDead = false;
+
+            ProfileManager.CurrentProfile?.BossEncounters
+                .FirstOrDefault(b => b.Entry == entryId)
+                ?.Reset();
+        }
+
         /// <summary>
         /// Remet un boss à vivant (par nom, utilisé par l'UI)
         /// </summary>
@@ -394,10 +496,7 @@ namespace Bots.DungeonBuddy
         {
             var boss = _bosses.FirstOrDefault(b => b.Name == name);
             if (boss != null)
-            {
-                boss.IsDead = false;
-                _killedBossIds.Remove(boss.EntryId);
-            }
+                ResetBoss(boss.EntryId);
         }
 
         /// <summary>
@@ -415,6 +514,7 @@ namespace Bots.DungeonBuddy
         {
             _killedBossIds.Clear();
             _bosses.Clear();
+            _deadBossFirstSeenUtcMs.Clear();
         }
     }
 }
