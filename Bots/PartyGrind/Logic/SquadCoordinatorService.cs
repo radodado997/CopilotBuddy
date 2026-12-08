@@ -347,7 +347,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             // 5. Evaluate combat, death/resurrection, looting, resting, provisioning, town run.
-            bool anyInCombat = rosterStates.Any(m => m.IsInCombat);
+            bool anyInCombat = rosterStates.Any(m => SquadPrePullCrowdControl.CountsAsActiveCombat(m.IsInCombat, m.PrePullCcTargetGuid));
             bool anyDead = rosterStates.Any(m => m.IsDead || m.IsGhost);
             bool allDead = rosterStates.Count > 0 && rosterStates.All(m => m.IsDead || m.IsGhost);
             bool hasLivingResCapable = rosterStates.Any(m =>
@@ -523,9 +523,26 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 bool anyNeedsTown = rosterStates.Any(m =>
                     !m.IsDead && !m.IsGhost && HasTownNeed(m));
-                if (!anyInCombat && !anyDead && !anyInsideDungeon &&
-                    _dungeonResetPhase == SquadDungeonResetPhase.Idle &&
-                    (townRequest != null || (settings.SyncTownRuns && anyNeedsTown)))
+                bool anyNeedsRepair = rosterStates.Any(m =>
+                    !m.IsDead && !m.IsGhost && m.NeedsRepair);
+                bool allowInDungeonRequest = IsManualOrRepairDungeonRequest(townRequest);
+                bool canStartTownRun = ShouldAllowDungeonTownRun(
+                    isDungeonMode,
+                    settings.DungeonEntryMode,
+                    isDungeonMode && anyInsideDungeon
+                        ? (dungeon == null || dungeon.HasRandomPartyMembers)
+                        : dungeon?.HasRandomPartyMembers == true,
+                    anyInsideDungeon,
+                    anyInCombat,
+                    anyDead,
+                    _dungeonResetPhase,
+                    _dungeonCompleted,
+                    _awaitingCompletionLoot,
+                    settings.SyncTownRuns && anyNeedsRepair,
+                    allowInDungeonRequest);
+                if (canStartTownRun &&
+                    ((anyInsideDungeon ? allowInDungeonRequest : townRequest != null) ||
+                     (settings.SyncTownRuns && (anyInsideDungeon ? anyNeedsRepair : anyNeedsTown))))
                 {
                     _inTownRun = true;
                     _allTownTasksComplete = false;
@@ -627,7 +644,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     isDungeonMode,
                     dungeon?.ActiveDungeonId ?? 0U,
                     dungeon?.EffectiveTankGuid ?? (settings.Role == SquadRole.TankLeader ? leaderLocal.Guid : 0UL),
-                    lootClear);
+                    lootClear,
+                    anyInsideDungeon);
             }
 
             SquadPhase phase;
@@ -698,6 +716,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                          (_assignedDungeonItems || _assignedHealthstone || dungeon?.HasRandomPartyMembers != true))
                 {
                     phase = SquadPhase.Provisioning;
+                }
+                else if (anyInsideDungeon && _inTownRun &&
+                         settings.DungeonEntryMode != SquadDungeonEntryMode.WalkInPortalFarm &&
+                         dungeon != null &&
+                         !dungeon.HasRandomPartyMembers &&
+                         !_dungeonCompleted &&
+                         !_awaitingCompletionLoot)
+                {
+                    phase = SquadPhase.TownRun;
                 }
                 else if (anyNeedsRest)
                 {
@@ -794,6 +821,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 InCombat = anyInCombat,
                 IsWaitingForFollower = _isWaitingForFollowerDebounced,
                 ResumeDistance = settings.ResumeDistance,
+                MaxPullGatherDistance = settings.MaxPullGatherDistance,
                 IsLootWindowActive = _inLootWindow,
                 IsDead = leaderLocal.IsDead,
                 IsGhost = leaderLocal.IsGhost,
@@ -818,6 +846,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 TownRallyZ = profile.TownRallyZ,
                 TownRallyMapId = profile.TownRallyMapId,
                 AllTownTasksComplete = _allTownTasksComplete,
+                IsTownRunActive = _inTownRun,
                 TownRunInterrupted = _inTownRun && (anyInCombat || anyDead),
                 TownRunRequestedByName = _townRunRequestedByName,
                 TownRunRequestReason = _townRunRequestReason,
@@ -1120,6 +1149,52 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _townRunRequestAckUtcMs[name] = request.RequestedUtcMs;
         }
 
+        internal static bool IsManualOrRepairDungeonRequest(SquadTownRunRequest? request)
+        {
+            if (request == null || string.IsNullOrWhiteSpace(request.Reason))
+                return false;
+
+            var tokens = request.Reason.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (string token in tokens)
+            {
+                if (string.Equals(token, "Repair", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (!string.Equals(token, "Sell", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(token, "Buy", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(token, "Train", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(token, "Mail", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool ShouldAllowDungeonTownRun(
+            bool isDungeonMode,
+            SquadDungeonEntryMode entryMode,
+            bool hasRandomPartyMembers,
+            bool anyInsideDungeon,
+            bool anyInCombat,
+            bool anyDead,
+            SquadDungeonResetPhase resetPhase,
+            bool dungeonCompleted,
+            bool awaitingCompletionLoot,
+            bool anyNeedsRepair,
+            bool hasExplicitTownRequest)
+        {
+            if (anyInCombat || anyDead || resetPhase != SquadDungeonResetPhase.Idle)
+                return false;
+            if (!anyInsideDungeon)
+                return true;
+            if (!isDungeonMode || entryMode == SquadDungeonEntryMode.WalkInPortalFarm || hasRandomPartyMembers)
+                return false;
+            if (dungeonCompleted || awaitingCompletionLoot)
+                return false;
+            return anyNeedsRepair || hasExplicitTownRequest;
+        }
+
         private static bool HasTownNeed(SquadMemberState m)
         {
             return m.NeedsSell || m.NeedsRepair || m.NeedsBuy || m.NeedsTrain || m.NeedsMail;
@@ -1265,6 +1340,25 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static bool CanProvideHealthstoneTo(SquadMemberState provider, SquadMemberState receiver) =>
             provider.CanProvideHealthstone && provider.HealthstoneMinReceiverLevel is int minLevel && receiver.Level >= minLevel;
 
+        internal static bool ShouldDeferMageProvisioningOutsideDungeon(
+            bool isDungeonMode,
+            bool anyInsideDungeon,
+            SquadSettings settings,
+            IReadOnlyList<SquadMemberState> rosterStates)
+        {
+            if (!isDungeonMode || anyInsideDungeon || !settings.EnableMageProvisioning || !settings.UseRitualTablesWhenAvailable)
+                return false;
+
+            bool hasRitualMage = rosterStates.Any(m =>
+                !m.IsDead && !m.IsGhost &&
+                m.Class == WoWClass.Mage && m.Level >= 70 &&
+                m.CanProvideRefreshmentRitual);
+            if (!hasRitualMage)
+                return false;
+
+            return rosterStates.Count(m => !m.IsDead && !m.IsGhost && (m.WantsFood || m.WantsDrink)) >= 2;
+        }
+
         private void EvaluateProvisioningArbitration(
             SquadSettings settings,
             List<SquadMemberState> rosterStates,
@@ -1273,7 +1367,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool isDungeonMode = false,
             uint activeDungeonId = 0U,
             ulong effectiveTankGuid = 0UL,
-            bool allowDungeonItems = false)
+            bool allowDungeonItems = false,
+            bool anyInsideDungeon = false)
         {
             if (!allowFoodAndDrink && (_assignedFood || _assignedDrink))
             {
@@ -1303,7 +1398,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         distance, allowFoodAndDrink, allowDungeonItems, recv?.IsResting, recv?.IsMounted));
                 }
 
-                if (_assignedHealthstone && recv != null && prov?.IsHealthstoneRitualPending == true)
+                bool ritualHardCapExceeded = (nowUtcMs - _provisionStartedUtcMs) > Math.Max(timeoutMs, 20000L);
+                if (!ritualHardCapExceeded && _assignedHealthstone && recv != null && prov?.IsHealthstoneRitualPending == true)
+                    return;
+
+                if (!ritualHardCapExceeded && (_assignedFood || _assignedDrink) && recv != null && prov?.IsRefreshmentRitualPending == true)
                     return;
 
                 bool timedOut = (nowUtcMs - _provisionStartedUtcMs) > timeoutMs;
@@ -1354,7 +1453,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     bool receiverStillNeeds = recv != null && ((_assignedFood && recv.WantsFood) ||
                         (_assignedDrink && recv.WantsDrink) || (_assignedHealthstone && recv.WantsHealthstone));
-                    bool stillNeeded = prov != null && (prov.IsProvisioningBusy || receiverStillNeeds);
+                    bool stillNeeded = prov != null && (prov.IsProvisioningBusy || (recv?.IsProvisioningBusy == true) || receiverStillNeeds);
 
                     bool healthstoneSupplyLost = _assignedHealthstone &&
                         (prov == null || (!prov.IsProvisioningBusy &&
@@ -1443,7 +1542,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             // Pick next provisioner -> target pair (Mage first, then Warlock).
-            if (allowFoodAndDrink && settings.EnableMageProvisioning)
+            if (allowFoodAndDrink && settings.EnableMageProvisioning &&
+                !ShouldDeferMageProvisioningOutsideDungeon(isDungeonMode, anyInsideDungeon, settings, rosterStates))
             {
                 foreach (var mage in rosterStates.Where(m => !m.IsDead && !m.IsGhost && (m.CanProvideMageFood || m.CanProvideMageDrink)))
                 {
@@ -1610,6 +1710,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 NeedsTown = m.NeedsSell || m.NeedsRepair || m.NeedsBuy || m.NeedsTrain || m.NeedsMail,
                 TownTasksComplete = m.TownTasksComplete,
                 KnownBlessings = m.KnownBlessings,
+                KnownCrowdControlSpells = m.KnownCrowdControlSpells,
+                PrePullCcTargetGuid = m.PrePullCcTargetGuid,
+                CombatCcTargetGuid = m.CombatCcTargetGuid,
                 CanMount = m.CanMount,
                 CanFly = m.CanFly,
                 IsMounted = m.IsMounted,

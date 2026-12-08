@@ -16,6 +16,7 @@ using Styx.Logic;
 using Styx.Logic.BehaviorTree;
 using Styx.Logic.Combat;
 using Styx.Logic.Common;
+using Styx.Logic.Inventory;
 using Styx.Logic.Inventory.Frames.LootFrame;
 using Styx.Logic.Pathing;
 using Styx.Logic.POI;
@@ -51,11 +52,16 @@ namespace CopilotBuddy.Bots.PartyGrind
         private long _lastIdleSnapshotUtcMs;
         private readonly DiagnosticThrottle _dungeonTickDiagnostic = new(5000L);
         private readonly DiagnosticThrottle _gatherDiagnostic = new(10000L);
+        private readonly DiagnosticThrottle _dungeonFollowBlockDiagnostic = new(5000L);
+        private static readonly DiagnosticThrottle RestDiagnostic = new(5000L);
+        private static readonly DiagnosticThrottle RestGateDiagnostic = new(5000L);
+        private static readonly DiagnosticThrottle RestNpcDiagnostic = new(10000L);
         private string _diagnosticBranch = "not-reached";
         private RunStatus? _diagnosticTickResult;
         private long _lastTownRallySearchUtcMs;
         private uint _cachedTownRallyMapId;
         private WoWPoint _cachedTownRallyPoint;
+        private bool _cachedTownRallyIsOutside;
         private string _cachedProfilePath = string.Empty;
         private string _cachedProfileHash = string.Empty;
         private string _lastAttemptedLeaderProfilePath = string.Empty;
@@ -75,6 +81,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         private bool _latchedBacklineHasLos;
         private long _reachedBacklineAtMs;
         private bool _wasMovingToBackline;
+        private bool _wasRetreatingFromCloseTarget;
 
         private const float BacklineEnterDistance = 8.0f;
         private const float BacklineExitDistance = 3.0f;
@@ -94,6 +101,8 @@ namespace CopilotBuddy.Bots.PartyGrind
         private const long DungeonAdvancePathRefreshMs = 500L;
         private const float RestThreatRadius = 15f;
         private const float RestMeleeThreatRadius = 10f;
+        private const uint UtgardeKeepMapId = 574;
+        private const uint DarkRangerMarrahEntry = 24137;
         private const long WorldTransitionGraceMs = 3000L;
         private const float DungeonForcedStepArrivalDistance = 2f;
         private const long GhostPortalStallWindowMs = 10000L;
@@ -116,6 +125,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         private float _ghostBestEntranceDistance = float.MaxValue;
         private long _lastGhostProgressUtcMs;
         private long _nextGhostPortalAttemptUtcMs;
+        private long _nextGhostApproachLogUtcMs;
         private long _nextGhostNoEntranceLogUtcMs;
         private long _nextGhostEntranceResolveUtcMs;
         private WoWPoint _ghostEntrance;
@@ -125,20 +135,40 @@ namespace CopilotBuddy.Bots.PartyGrind
         private uint _deathDungeonId;
         private WoWPoint _deathDungeonEntrance;
         private int _ghostPortalAttempts;
+        private int _ghostApproachAttempts;
         private WoWPoint _ghostPortalApproach = WoWPoint.Empty;
+        private WoWPoint _ghostPortalInitialApproach = WoWPoint.Empty;
+        private WoWPoint _ghostPortalStepTarget = WoWPoint.Empty;
+        private long _ghostPortalStepActiveUntilUtcMs;
+        private const int GhostPortalMaxAttemptsPerSource = 8;
+        private const long GhostPortalStepCommitMs = 3500L;
         private int _ghostPathFailures;
         private int _ghostBestRouteGeneration;
         private float _ghostBestRouteDistance = float.MaxValue;
         private readonly Dictionary<string, long> _rejectedGhostEntranceUntilUtcMs = new(StringComparer.OrdinalIgnoreCase);
-        private bool IsGhostSourceRejected(string source, long nowUtcMs) =>
-            _rejectedGhostEntranceUntilUtcMs.TryGetValue(source, out long until) && nowUtcMs < until;
+        private readonly List<(WoWPoint Point, long UntilUtcMs)> _rejectedGhostEntrancePoints = new();
+        private bool IsGhostSourceRejected(string source, WoWPoint candidate, long nowUtcMs)
+        {
+            if (_rejectedGhostEntranceUntilUtcMs.TryGetValue(source, out long until) && nowUtcMs < until)
+                return true;
+            return _rejectedGhostEntrancePoints.Any(p => nowUtcMs < p.UntilUtcMs && candidate.Distance2D(p.Point) <= 2f);
+        }
+        private ulong _lastObservedDungeonTankTargetGuid;
+        private long _lastFocusRetainDiagnosticUtcMs;
         private bool _dungeonScriptTicked;
         private bool _dungeonObjectScriptTicked;
+        private bool _dungeonObjectAvoidanceTicked;
+        private int _lootResetGeneration;
         private bool _localWasNeedingRest;
         private long _dungeonAdvanceBlockedSinceUtcMs;
         private uint _dungeonAdvanceBlockedMapId;
         private WoWPoint _dungeonAdvanceBlockedObjective = WoWPoint.Zero;
         private long _dungeonAdvanceLastHoldEvalUtcMs;
+        private long _dungeonAdvanceSafeMoveBlockedSinceUtcMs;
+        private long _dungeonAdvanceSafeMoveLastEvalUtcMs;
+        private WoWPoint _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
+        private WoWPoint _dungeonAdvanceForcedSafetyBlockedStep = WoWPoint.Zero;
+        private long _dungeonAdvanceForcedSafetyBlockedSinceUtcMs;
         private WoWPoint _dungeonForcedStep = WoWPoint.Zero;
         private WoWPoint _dungeonForcedStepObjective = WoWPoint.Zero;
         private ulong _dungeonForcedStepLeaderGuid;
@@ -147,6 +177,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         private float _dungeonForcedObjectiveBestDist = float.MaxValue;
         private long _dungeonForcedStepLastProgressUtcMs;
         private bool _dungeonForcedStepBypassTrashGrace;
+        private bool _dungeonForcedStepBypassIdleHostileVeto;
         private bool _dungeonForcedStepWasHeldForTrash;
         private float _dungeonForcedStepMovePrecision;
         private WoWPoint _dungeonStepFailureObjective = WoWPoint.Zero;
@@ -199,10 +230,15 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _combatTicked = _combatBuffTicked = _preCombatBuffTicked = _restTicked = _healTicked = false;
                 _bot._dungeonScriptTicked = false;
                 _bot._dungeonObjectScriptTicked = false;
+                _bot._dungeonObjectAvoidanceTicked = false;
                 _bot._diagnosticBranch = "unattributed";
                 _bot._diagnosticTickResult = null;
                 try
                 {
+                    if (!IsTransientWorldTransition(StyxWoW.IsInWorld, _bot._lastMapChangeUtcMs,
+                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), AreLocalDescriptorsStable()) &&
+                        !IsSpiritOfRedemption(StyxWoW.Me))
+                        SquadPetGuard.Pulse();
                     RunStatus result = base.Tick(context);
                     _bot._diagnosticTickResult = result;
                     return result;
@@ -218,6 +254,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     if (!_restTicked) StopRoutine(ref _activeRestRoutine);
                     if (!_bot._dungeonScriptTicked) _bot._dungeon.StopActiveEncounterScriptBehavior();
                     if (!_bot._dungeonObjectScriptTicked) _bot._dungeon.StopActiveObjectBehavior();
+                    if (!_bot._dungeonObjectAvoidanceTicked) _bot._dungeon.StopActiveObjectAvoidanceBehavior();
                     _bot.LogDungeonTickDiagnostic();
                 }
             }
@@ -233,7 +270,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
         private void LogDungeonTickDiagnostic()
         {
-            if (!SquadContext.IsDungeonModeActive || !_dungeonTickDiagnostic.TryAcquire(Environment.TickCount64))
+            if (!StyxWoW.IsInWorld || !SquadContext.IsDungeonModeActive || !_dungeonTickDiagnostic.TryAcquire(Environment.TickCount64))
                 return;
             try
             {
@@ -242,13 +279,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                     return;
                 var leader = SquadContext.GetLeaderStateSnapshot();
                 var boss = global::Bots.DungeonBuddy.BossManager.CurrentBoss;
-                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] tick: utcMs={0} character={1} map={2} position={3} moving={4} combat={5} casting={6} phase={7} branch={8} focus={9} boss={10}:{11} tankGuid={12} poi={13}:{14} navDestination={15} encounterTicked={16} objectTicked={17} provisioner={18} tradeTarget={19} needsRest={20} ipcConnected={21} tickResult={22} stunned={23}",
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] tick: utcMs={0} character={1} map={2} position={3} moving={4} combat={5} casting={6} phase={7} branch={8} focus={9} boss={10}:{11} tankGuid={12} poi={13}:{14} navDestination={15} encounterTicked={16} objectTicked={17} provisioner={18} tradeTarget={19} needsRest={20} ipcConnected={21} tickResult={22} stunned={23} castId={24} channelId={25}",
                     DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), me.Name, me.MapId, me.Location, me.IsMoving,
                     me.Combat, me.IsCasting || me.IsChanneling, leader?.Phase.ToString() ?? "unknown", _diagnosticBranch,
                     leader?.FocusTargetGuid ?? 0UL, boss?.Entry ?? 0U, boss?.Name ?? "-", leader?.EffectiveTankGuid ?? 0UL,
                     BotPoi.Current.Type, BotPoi.Current.Location, Navigator.Destination, _dungeonScriptTicked,
                     _dungeonObjectScriptTicked, leader?.ActiveProvisionerName ?? "-", leader?.ActiveTradeTargetName ?? "-",
-                    SquadContext.GetLocalMemberStateSnapshot()?.NeedsRest ?? false, SquadContext.IsIpcConnected, _diagnosticTickResult?.ToString() ?? "exception", me.Stunned));
+                    SquadContext.GetLocalMemberStateSnapshot()?.NeedsRest ?? false, SquadContext.IsIpcConnected, _diagnosticTickResult?.ToString() ?? "exception", me.Stunned,
+                    me.NonChanneledCastingSpellId, me.ChanneledCastingSpellId));
             }
             catch (Exception ex)
             {
@@ -338,11 +376,17 @@ namespace CopilotBuddy.Bots.PartyGrind
             _lastAttemptedLeaderProfilePath = string.Empty;
             _currentFocusGuid = 0;
             _currentSecondaryGuid = 0;
+            _lastObservedDungeonTankTargetGuid = 0;
+            _lastFocusRetainDiagnosticUtcMs = 0;
             _focusChangedUtcMs = 0;
             _pullStartedUtcMs = 0;
             ClearPullCommit();
             ResetBacklineState();
             _wasInCombat = false;
+            _lastTownRallySearchUtcMs = 0;
+            _cachedTownRallyMapId = 0;
+            _cachedTownRallyPoint = WoWPoint.Zero;
+            _cachedTownRallyIsOutside = false;
             _townTasksCompleteLocal = false;
             _townRunRequestPending = false;
             _townRunRequestAcknowledgedUtcMs = 0;
@@ -353,23 +397,17 @@ namespace CopilotBuddy.Bots.PartyGrind
             _deathStartedUtcMs = 0;
             _diedInsideDungeon = null;
             _lastGhostPosition = WoWPoint.Empty;
-            _ghostBestEntranceDistance = float.MaxValue;
-            _lastGhostProgressUtcMs = 0;
-            _nextGhostPortalAttemptUtcMs = 0;
             _nextGhostNoEntranceLogUtcMs = 0;
             _nextGhostEntranceResolveUtcMs = 0;
             _ghostEntrance = WoWPoint.Empty;
             _ghostEntranceDungeonId = 0;
             _ghostEntranceSource = string.Empty;
-            _ghostApproachStageTarget = WoWPoint.Empty;
             _deathDungeonId = 0;
             _deathDungeonEntrance = WoWPoint.Empty;
-            _ghostPortalAttempts = 0;
             _ghostPortalApproach = WoWPoint.Empty;
-            _ghostPathFailures = 0;
-            _ghostBestRouteGeneration = 0;
-            _ghostBestRouteDistance = float.MaxValue;
+            ResetGhostPortalProgressState();
             _rejectedGhostEntranceUntilUtcMs.Clear();
+            _rejectedGhostEntrancePoints.Clear();
             _localWasNeedingRest = false;
             _hasObservedMapId = false;
             _lastObservedMapId = 0;
@@ -379,8 +417,14 @@ namespace CopilotBuddy.Bots.PartyGrind
             ResetDungeonStepFailures();
             ClearDungeonAdvanceCache();
             _packPullHoldSinceUtcMs = 0;
+            SquadPrePullCrowdControl.Reset();
+            SquadCombatCrowdControl.Reset();
+            SquadTankBridge.Reset();
+            SquadPetGuard.Reset();
+            GroundCastSafety.Shared.Reset();
             LootRetry.Clear();
             ClearPendingLootState();
+            _lootResetGeneration = _dungeon.SyncedResetGeneration;
 
             try
             {
@@ -454,6 +498,11 @@ namespace CopilotBuddy.Bots.PartyGrind
             Cleanup(() => { _partySync.DetachEvents(); });
             Cleanup(() => { StopIpc(); });
             Cleanup(() => { SquadOverlay.Detach(); });
+            Cleanup(() => { SquadPrePullCrowdControl.Reset(); });
+            Cleanup(() => { SquadCombatCrowdControl.Reset(); });
+            Cleanup(() => { SquadTankBridge.Reset(); });
+            Cleanup(() => { SquadPetGuard.Reset(); });
+            Cleanup(() => { GroundCastSafety.Shared.Reset(); });
             Cleanup(() => { SquadContext.Reset(); });
             Cleanup(() => { _coordinator.Reset(); });
             Cleanup(() => { _townRun.Reset(); });
@@ -474,6 +523,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             ResetBacklineState();
             _dungeon.StopActiveEncounterScriptBehavior();
             _dungeon.StopActiveObjectBehavior();
+            _dungeon.StopActiveObjectAvoidanceBehavior();
             global::Bots.DungeonBuddy.DungeonManager.ReleaseEntranceMovement();
             _coordinator.IsPausedManually = true;
             _coordinator.ManualPauseReason = "Bot paused";
@@ -557,7 +607,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
         public override void Pulse()
         {
-            if (!SquadContext.IsActive || StyxWoW.Me == null)
+            if (!SquadContext.IsActive || !StyxWoW.IsInWorld || StyxWoW.Me == null)
                 return;
 
             Navigator.PathPrecision = Math.Clamp(StyxWoW.Me.MovementInfo.CurrentSpeed * 0.15f, 1.5f, 10f);
@@ -566,6 +616,9 @@ namespace CopilotBuddy.Bots.PartyGrind
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
             _dungeon.PulseEnvironment(settings, SquadContext.GetLeaderStateSnapshot(), now);
+            if (ResetTransientLootOnGenerationChange(ref _lootResetGeneration, _dungeon.SyncedResetGeneration,
+                    LootRetry, ClearPendingLootState))
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] reset transient loot state: generation={0}", _lootResetGeneration));
 
             SquadMemberState localState = CaptureLocalMemberState(settings, now);
             SquadContext.UpdateLocalMemberState(localState);
@@ -917,6 +970,11 @@ namespace CopilotBuddy.Bots.PartyGrind
             return true;
         }
 
+        private static bool IsEligiblePullTarget(WoWUnit? unit) =>
+            unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
+            !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
+            unit.ControllingPlayer == null;
+
         private void UpdateCoordinatorTargets(long now, SquadLeaderState decision)
         {
             var me = StyxWoW.Me;
@@ -937,13 +995,14 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (anotherTankDrives)
             {
                 var pugTank = ObjectManager.GetObjectByGuid<WoWPlayer>(decision.EffectiveTankGuid);
-                if (pugTank != null && pugTank.IsValid && pugTank.Combat && pugTank.CurrentTarget != null &&
-                    !pugTank.CurrentTarget.Dead && !pugTank.CurrentTarget.IsFriendly &&
-                    ((!bossPullBlocked && !allyInCombat) || pugTank.CurrentTarget.Combat || pugTank.CurrentTarget.IsTargetingMyPartyMember))
+                WoWUnit? pugTarget = pugTank?.CurrentTarget;
+                if (pugTank != null && pugTank.IsValid && pugTank.Combat &&
+                    IsEligiblePullTarget(pugTarget) && !pugTarget!.IsCrowdControlled &&
+                    ((!bossPullBlocked && !allyInCombat) || pugTarget.Combat || pugTarget.IsTargetingMyPartyMember))
                 {
-                    if (_currentFocusGuid != pugTank.CurrentTargetGuid)
+                    if (_currentFocusGuid != pugTarget!.Guid)
                         _pullStartedUtcMs = now;
-                    _currentFocusGuid = pugTank.CurrentTargetGuid;
+                    _currentFocusGuid = pugTarget.Guid;
                     _currentSecondaryGuid = 0UL;
                     return;
                 }
@@ -958,23 +1017,47 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return;
             }
 
+            WoWUnit? engagedBoss = Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                IsEligiblePullTarget(unit) && !unit!.IsCrowdControlled &&
+                !IsTargetProtectedForPullFocus(unit.Guid, _currentFocusGuid) &&
+                unit.Combat &&
+                SquadDungeonService.IsKnownBossUnit(unit));
+
             WoWUnit? focus = me.CurrentTarget;
-            if (focus == null || !focus.IsValid || focus.Dead || focus.IsFriendly)
+            if (!IsEligiblePullTarget(focus) || focus!.IsCrowdControlled ||
+                IsTargetProtectedForPullFocus(focus.Guid, _currentFocusGuid))
             {
-                focus = Targeting.Instance.FirstUnit;
+                focus = engagedBoss ?? Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                    IsEligiblePullTarget(unit) && !unit!.IsCrowdControlled &&
+                    !IsTargetProtectedForPullFocus(unit.Guid, _currentFocusGuid));
+            }
+            else if (engagedBoss != null && !SquadDungeonService.IsKnownBossUnit(focus))
+            {
+                focus = engagedBoss;
             }
 
             if (focus != null && !focus.Combat && !focus.IsTargetingMyPartyMember &&
                 !IsEligiblePullCandidateDistance(me.Location.Distance(focus.Location)))
             {
                 focus = Targeting.Instance.TargetList.FirstOrDefault(u =>
-                    u != null && u.IsValid && !u.Dead && u.Attackable && !u.IsFriendly &&
+                    IsEligiblePullTarget(u) && !u!.IsCrowdControlled &&
+                    !IsTargetProtectedForPullFocus(u.Guid, _currentFocusGuid) &&
                     (u.Combat || u.IsTargetingMyPartyMember || IsEligiblePullCandidateDistance(me.Location.Distance(u.Location))));
             }
 
-            ulong resolvedFocusGuid = (focus != null && focus.IsValid && !focus.Dead && !focus.IsFriendly) ? focus.Guid : 0UL;
+            if (focus == null && (me.Combat || allyInCombat))
+            {
+                focus = Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                    IsEligiblePullTarget(unit) &&
+                    !unit!.IsCrowdControlled &&
+                    !IsTargetProtectedForPullFocus(unit.Guid, _currentFocusGuid) &&
+                    (unit.Combat || unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet));
+            }
+
+            ulong resolvedFocusGuid = IsEligiblePullTarget(focus) ? focus!.Guid : 0UL;
             var local = SquadContext.GetLocalMemberStateSnapshot();
-            bool localCannotPull = local == null || local.IsDead || local.IsGhost || local.IsInCombat ||
+            bool localCannotPull = local == null || local.IsDead || local.IsGhost ||
+                                   SquadPrePullCrowdControl.CountsAsActiveCombat(local.IsInCombat, local.PrePullCcTargetGuid) ||
                                    local.NeedsRest || local.IsLooting || allyInCombat;
             bool commitActive = _pullCommittedGuid != 0 && now < _pullCommittedUntilMs;
             bool canInitiatePull = !bossPullBlocked && !anotherTankDrives && !allyInCombat &&
@@ -991,27 +1074,51 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _pullCommittedGuid,
                 commitActive);
 
-            if (newFocusGuid != 0 && _currentFocusGuid != 0 && newFocusGuid != _currentFocusGuid && !commitActive)
+            var prevUnitForHold = _currentFocusGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(_currentFocusGuid) : null;
+            bool prevHoldEligible = IsEligiblePullTarget(prevUnitForHold) && !prevUnitForHold!.IsCrowdControlled &&
+                !IsTargetProtectedForPullFocus(prevUnitForHold.Guid);
+            bool retainIdlePrePullFocus = prevHoldEligible &&
+                decision.BotMode == SquadBotMode.Dungeon &&
+                (focus == null || (!focus.Combat && !focus.IsTargetingMyPartyMember)) &&
+                SquadPrePullCrowdControl.ShouldHoldPull(_currentFocusGuid, now);
+
+            if (retainIdlePrePullFocus && newFocusGuid != _currentFocusGuid && !commitActive)
             {
-                var prevUnit = ObjectManager.GetObjectByGuid<WoWUnit>(_currentFocusGuid);
-                bool prevStillActiveInCombat = prevUnit != null && prevUnit.IsValid && !prevUnit.Dead &&
-                                               !prevUnit.IsFriendly && prevUnit.Attackable &&
+                newFocusGuid = _currentFocusGuid;
+                focus = prevUnitForHold;
+                resolvedFocusGuid = _currentFocusGuid;
+                focusIdle = prevUnitForHold != null && !prevUnitForHold.Combat && !prevUnitForHold.IsTargetingMyPartyMember;
+            }
+            else if (newFocusGuid != 0 && _currentFocusGuid != 0 && newFocusGuid != _currentFocusGuid && !commitActive)
+            {
+                var prevUnit = prevUnitForHold;
+                bool prevStillActiveInCombat = IsEligiblePullTarget(prevUnit) && !prevUnit!.IsCrowdControlled &&
                                                (prevUnit.Combat || prevUnit.IsTargetingMyPartyMember || prevUnit.IsTargetingMeOrPet);
                 bool newTargetsHealer = focus != null && focus.CurrentTargetGuid != 0 &&
                                         SquadContext.IsMemberRole(focus.CurrentTargetGuid, SquadRole.Healer);
                 bool prevTargetsHealer = prevUnit != null && prevUnit.CurrentTargetGuid != 0 &&
                                          SquadContext.IsMemberRole(prevUnit.CurrentTargetGuid, SquadRole.Healer);
-                if (ShouldRetainCombatFocus(
+                bool candidateIsBoss = SquadDungeonService.IsKnownBossUnit(focus);
+                bool prevIsBoss = SquadDungeonService.IsKnownBossUnit(prevUnit);
+                bool retainFocus = ShouldRetainCombatFocus(
                         _currentFocusGuid,
                         newFocusGuid,
                         prevStillActiveInCombat,
                         newTargetsHealer,
                         prevTargetsHealer,
+                        candidateIsBoss,
+                        prevIsBoss,
                         _focusChangedUtcMs,
-                        now))
+                        now);
+                if (decision.BotMode == SquadBotMode.Dungeon &&
+                    (!retainFocus || now - _lastFocusRetainDiagnosticUtcMs >= 2000L))
                 {
-                    newFocusGuid = _currentFocusGuid;
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] focus-choice old={0} candidate={1} retain={2} previousActive={3} candidateTargetsHealer={4} previousTargetsHealer={5} focusAgeMs={6}",
+                        _currentFocusGuid, newFocusGuid, retainFocus, prevStillActiveInCombat, newTargetsHealer, prevTargetsHealer, now - _focusChangedUtcMs));
+                    _lastFocusRetainDiagnosticUtcMs = now;
                 }
+                if (retainFocus)
+                    newFocusGuid = _currentFocusGuid;
             }
 
             if (newFocusGuid != 0 && newFocusGuid != _currentFocusGuid && !commitActive)
@@ -1020,7 +1127,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                 if (focus != null && focus.Guid == newFocusGuid && focusIdle &&
                     IsEligiblePullCandidateDistance(me.Location.Distance(focus.Location)))
                 {
-                    BeginPullCommit(newFocusGuid, now);
+                    bool prepullCcHold = decision.BotMode == SquadBotMode.Dungeon &&
+                        SquadPrePullCrowdControl.ShouldHoldPull(newFocusGuid, now);
+                    if (!prepullCcHold)
+                        BeginPullCommit(newFocusGuid, now);
                 }
             }
             else if (newFocusGuid == 0)
@@ -1031,6 +1141,10 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (newFocusGuid != _currentFocusGuid)
             {
                 Logging.WriteDebug("[PartyGrind Focus] {0} -> {1}", _currentFocusGuid, newFocusGuid);
+                if (decision.BotMode == SquadBotMode.Dungeon)
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] focus old={0} new={1} candidate={2}:{3} candidateCombat={4} candidateTarget={5} commit={6} commitActive={7} allyCombat={8} canPull={9} waitingFollower={10}",
+                        _currentFocusGuid, newFocusGuid, focus?.Name ?? "none", resolvedFocusGuid, focus?.Combat ?? false,
+                        focus?.CurrentTargetGuid ?? 0UL, _pullCommittedGuid, commitActive, allyInCombat, canInitiatePull, _coordinator.IsWaitingForFollowerDebounced));
                 _focusChangedUtcMs = now;
                 SquadPartySyncService.MarkActivity();
             }
@@ -1038,16 +1152,22 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             var memberGuids = SquadContext.GetKnownMemberGuids();
             WoWUnit? secondary = Targeting.Instance.TargetList
-                .FirstOrDefault(u => u != null && u.IsValid && !u.Dead && u.CanSelect && u.Guid != _currentFocusGuid &&
+                .Where(u => IsEligiblePullTarget(u) && u!.CanSelect && u.Guid != _currentFocusGuid &&
+                    !u.IsCrowdControlled && !IsTargetProtectedForPullFocus(u.Guid, _currentFocusGuid) &&
                     u.Combat &&
                     (u.IsTargetingMyPartyMember || u.IsTargetingMeOrPet || u.TaggedByMe ||
-                     (u.CurrentTargetGuid != 0 && memberGuids.Contains(u.CurrentTargetGuid))));
+                     SquadDungeonService.IsKnownBossUnit(u) || SquadTankBridge.IsPriorityEncounterTrapUnit(u) ||
+                     (u.CurrentTargetGuid != 0 && memberGuids.Contains(u.CurrentTargetGuid))))
+                .OrderByDescending(u => SquadTankBridge.IsPriorityEncounterTrapUnit(u) ? 1 : 0)
+                .ThenByDescending(u => SquadDungeonService.IsKnownBossUnit(u) ? 1 : 0)
+                .FirstOrDefault();
             _currentSecondaryGuid = secondary?.Guid ?? 0UL;
         }
 
         private static bool HasLivingAllyInCombat(SquadLeaderState? leader, ulong localGuid)
         {
-            return leader?.Members?.Any(m => m.Guid != localGuid && m.IsConnected && !m.IsDead && !m.IsGhost && m.IsInCombat) == true;
+            return leader?.Members?.Any(m => m.Guid != localGuid && m.IsConnected && !m.IsDead && !m.IsGhost &&
+                SquadPrePullCrowdControl.CountsAsActiveCombat(m.IsInCombat, m.PrePullCcTargetGuid)) == true;
         }
 
         /// <summary>
@@ -1122,8 +1242,11 @@ namespace CopilotBuddy.Bots.PartyGrind
             _dungeonForcedObjectiveBestDist = float.MaxValue;
             _dungeonForcedStepLastProgressUtcMs = 0;
             _dungeonForcedStepBypassTrashGrace = false;
+            _dungeonForcedStepBypassIdleHostileVeto = false;
             _dungeonForcedStepWasHeldForTrash = false;
             _dungeonForcedStepMovePrecision = 0f;
+            _dungeonAdvanceForcedSafetyBlockedStep = WoWPoint.Zero;
+            _dungeonAdvanceForcedSafetyBlockedSinceUtcMs = 0;
         }
 
         private void ResetDungeonCorridorBlock()
@@ -1132,6 +1255,46 @@ namespace CopilotBuddy.Bots.PartyGrind
             _dungeonAdvanceBlockedMapId = 0;
             _dungeonAdvanceBlockedObjective = WoWPoint.Zero;
             _dungeonAdvanceLastHoldEvalUtcMs = 0;
+            _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
+            _dungeonAdvanceSafeMoveLastEvalUtcMs = 0;
+            _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
+        }
+
+        internal static bool IsPostGraceAdvanceHoldStalled(
+            ref long holdStartedUtcMs,
+            long nowUtcMs,
+            long stallTimeoutMs = SquadDungeonService.DungeonStepStallTimeoutMs)
+        {
+            if (holdStartedUtcMs <= 0)
+            {
+                holdStartedUtcMs = nowUtcMs;
+                return false;
+            }
+
+            if (nowUtcMs < holdStartedUtcMs || nowUtcMs - holdStartedUtcMs < stallTimeoutMs)
+                return false;
+
+            holdStartedUtcMs = 0;
+            return true;
+        }
+
+        internal static bool ShouldForcePastPostGraceIdleHostileBlock(
+            bool hasPullFocus,
+            bool inCombat,
+            bool canNavigateStep,
+            SquadTankBridge.TankMoveBlockReason blockReason,
+            ref long holdStartedUtcMs,
+            long nowUtcMs,
+            long stallTimeoutMs = SquadDungeonService.DungeonStepStallTimeoutMs)
+        {
+            if (hasPullFocus || inCombat || !canNavigateStep ||
+                blockReason != SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
+            {
+                holdStartedUtcMs = 0;
+                return false;
+            }
+
+            return IsPostGraceAdvanceHoldStalled(ref holdStartedUtcMs, nowUtcMs, stallTimeoutMs);
         }
 
         internal static bool EvaluateDungeonCorridorBlock(
@@ -1617,7 +1780,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             WoWPoint objective,
             ulong leaderGuid,
             long nowUtcMs,
-            bool bypassTrashGrace = false)
+            bool bypassTrashGrace = false,
+            bool bypassIdleHostileVeto = false)
         {
             var me = StyxWoW.Me;
             if (me == null)
@@ -1660,6 +1824,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             _dungeonForcedObjectiveBestDist = objective != WoWPoint.Zero ? me.Location.Distance(objective) : float.MaxValue;
             _dungeonForcedStepLastProgressUtcMs = nowUtcMs;
             _dungeonForcedStepBypassTrashGrace = bypassTrashGrace;
+            _dungeonForcedStepBypassIdleHostileVeto = bypassIdleHostileVeto;
             _dungeonForcedStepMovePrecision = stepPrecision;
             return result;
         }
@@ -1687,8 +1852,27 @@ namespace CopilotBuddy.Bots.PartyGrind
             return false;
         }
 
+        internal static bool HasStablePlayerDescriptors(bool isInGame, bool isInWorld, int level, WoWPowerType powerType) =>
+            isInGame && isInWorld && level > 0 && level <= 255 && WoWUnit.IsSupportedPowerType(powerType);
+
+        private static bool AreLocalDescriptorsStable()
+        {
+            if (!StyxWoW.IsInGame || !StyxWoW.IsInWorld)
+                return false;
+            var me = StyxWoW.Me;
+            if (me == null)
+                return false;
+            return HasStablePlayerDescriptors(true, true, me.Level, me.PowerType);
+        }
+
         internal static bool IsTransientWorldTransition(bool isInWorld, long mapChangeUtcMs, long nowUtcMs) =>
             !isInWorld || (mapChangeUtcMs > 0 && nowUtcMs - mapChangeUtcMs < WorldTransitionGraceMs);
+
+        internal static bool IsTransientWorldTransition(bool isInWorld, long mapChangeUtcMs, long nowUtcMs, bool descriptorsStable) =>
+            IsTransientWorldTransition(isInWorld, mapChangeUtcMs, nowUtcMs) || !descriptorsStable;
+
+        internal static bool CanReadLiveUnitAuras(bool isInWorld, bool inWorldTransition) =>
+            isInWorld && !inWorldTransition;
 
         internal static bool IsSameMapForNavigation(uint localMapId, uint targetMapId) =>
             localMapId == targetMapId;
@@ -1803,6 +1987,32 @@ namespace CopilotBuddy.Bots.PartyGrind
         internal static bool ShouldDeferRest(bool hostileAggroNearby, bool hostileInMeleeRange, bool partyMemberInCombat) =>
             partyMemberInCombat || hostileAggroNearby || hostileInMeleeRange;
 
+        private static bool IsTargetProtectedForPullFocus(ulong unitGuid, ulong existingFocusGuid = 0UL) =>
+            unitGuid != 0 &&
+            (SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(unitGuid, existingFocusGuid) ||
+             SquadCombatCrowdControl.IsTargetReservedForCombatCc(unitGuid, existingFocusGuid));
+
+        internal static bool IsNonThreateningDungeonRestNpc(bool dungeonMode, uint mapId, uint entry,
+            bool isHorde, bool inCombat, bool targetingSquad) =>
+            dungeonMode && mapId == UtgardeKeepMapId && entry == DarkRangerMarrahEntry && isHorde &&
+            !inCombat && !targetingSquad;
+
+        internal static bool IsNonThreateningDungeonRestNpc(bool dungeonMode, uint mapId, uint entry,
+            bool isHorde, bool inCombat, bool targetingSquad, NpcFlags npcFlags, WoWUnitReaction myReaction)
+        {
+            if (!dungeonMode || inCombat || targetingSquad)
+                return false;
+            if (IsNonThreateningDungeonRestNpc(dungeonMode, mapId, entry, isHorde, inCombat, targetingSquad))
+                return true;
+
+            const NpcFlags nonCombatNpcFlags =
+                NpcFlags.Gossip | NpcFlags.QuestGiver | NpcFlags.Trainer | NpcFlags.TrainerClass |
+                NpcFlags.TrainerProfession | NpcFlags.Vendor | NpcFlags.VendorAmmo | NpcFlags.VendorFood |
+                NpcFlags.VendorPoison | NpcFlags.VendorReagent | NpcFlags.Repair | NpcFlags.FlightMaster |
+                NpcFlags.Innkeeper | NpcFlags.Banker;
+            return (npcFlags & nonCombatNpcFlags) != 0 && myReaction >= WoWUnitReaction.Neutral;
+        }
+
         private static float LowestPartyManaPercent(SquadLeaderState? leader)
         {
             if (leader?.Members == null)
@@ -1835,13 +2045,16 @@ namespace CopilotBuddy.Bots.PartyGrind
             return sawHealer ? healerLowest : anyLowest;
         }
 
-        private static bool HostilesNearbyForRest(out bool aggro, out bool inMeleeRange)
+        private static void HostilesNearbyForRest(out bool aggro, out bool inMeleeRange,
+            out WoWUnit? nearestThreat, out float nearestDistance)
         {
             aggro = false;
             inMeleeRange = false;
+            nearestThreat = null;
+            nearestDistance = float.MaxValue;
             var me = StyxWoW.Me;
             if (me == null)
-                return false;
+                return;
 
             foreach (var unit in ObjectManager.CachedUnits)
             {
@@ -1855,13 +2068,28 @@ namespace CopilotBuddy.Bots.PartyGrind
                 float distance = unit.Location.Distance(me.Location);
                 if (distance > RestThreatRadius)
                     continue;
-                if (distance <= RestMeleeThreatRadius)
-                    inMeleeRange = true;
-                if (unit.IsTargetingMyPartyMember || (unit.Combat && unit.CurrentTargetGuid == me.Guid))
-                    aggro = true;
+                bool unitCombat = unit.Combat;
+                bool targetingParty = unit.IsTargetingMyPartyMember || (unitCombat && unit.CurrentTargetGuid == me.Guid);
+                if (IsNonThreateningDungeonRestNpc(
+                        SquadContext.IsDungeonModeActive, me.MapId, unit.Entry, me.IsHorde, unitCombat,
+                        targetingParty || unit.IsTargetingMeOrPet, (NpcFlags)unit.NpcFlags, unit.MyReaction))
+                {
+                    if (RestNpcDiagnostic.TryAcquire(Environment.TickCount64))
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                            "[Dungeon Rest Gate] ignored-quest-npc owner={0} map={1} npc={2}:{3} entry={4} distance={5:F1} combat={6} target={7} npcFlags={8} faction={9} myReaction={10} otherReaction={11}",
+                            me.Name, me.MapId, unit.Name, unit.Guid, unit.Entry, distance, unitCombat, unit.CurrentTargetGuid,
+                            unit.NpcFlags, unit.FactionId, unit.MyReaction, unit.OtherReaction));
+                    continue;
+                }
+                bool melee = distance <= RestMeleeThreatRadius;
+                inMeleeRange |= melee;
+                aggro |= targetingParty;
+                if ((melee || targetingParty) && distance < nearestDistance)
+                {
+                    nearestThreat = unit;
+                    nearestDistance = distance;
+                }
             }
-
-            return aggro || inMeleeRange;
         }
 
         private void StopMovementUnlessDungeonForcedStep(ulong leaderGuid, long nowUtcMs)
@@ -1929,10 +2157,37 @@ namespace CopilotBuddy.Bots.PartyGrind
             long focusChangedUtcMs,
             long nowUtcMs)
         {
+            return ShouldRetainCombatFocus(
+                currentFocusGuid,
+                candidateFocusGuid,
+                currentFocusActiveInCombat,
+                candidateTargetsHealer,
+                currentTargetsHealer,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs,
+                nowUtcMs);
+        }
+
+        internal static bool ShouldRetainCombatFocus(
+            ulong currentFocusGuid,
+            ulong candidateFocusGuid,
+            bool currentFocusActiveInCombat,
+            bool candidateTargetsHealer,
+            bool currentTargetsHealer,
+            bool candidateIsBoss,
+            bool currentIsBoss,
+            long focusChangedUtcMs,
+            long nowUtcMs)
+        {
             if (currentFocusGuid == 0 || candidateFocusGuid == 0 || currentFocusGuid == candidateFocusGuid)
                 return false;
             if (!currentFocusActiveInCombat)
                 return false;
+            if (candidateIsBoss && !currentIsBoss)
+                return false;
+            if (currentIsBoss && !candidateIsBoss)
+                return true;
             if (candidateTargetsHealer && !currentTargetsHealer)
                 return false;
             return focusChangedUtcMs > 0 && (nowUtcMs - focusChangedUtcMs) < CombatFocusStickyMs;
@@ -1970,6 +2225,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             _latchedBacklineHasLos = false;
             _reachedBacklineAtMs = 0;
             _wasMovingToBackline = false;
+            _wasRetreatingFromCloseTarget = false;
         }
 
         private bool IsPullCommitReleased(long nowUtcMs)
@@ -2056,10 +2312,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                 ? grindArea.CurrentHotSpot.Position
                 : (StyxWoW.Me?.Location ?? WoWPoint.Zero);
 
-            if ((now - _lastTownRallySearchUtcMs) > 10000L || _cachedTownRallyPoint == WoWPoint.Zero)
+            bool inDungeonMap = StyxWoW.Me != null && StyxWoW.IsInWorld && SquadDungeonService.IsInDungeonMap(StyxWoW.Me);
+            if (StyxWoW.Me != null && StyxWoW.IsInWorld && !inDungeonMap &&
+                ((now - _lastTownRallySearchUtcMs) > 10000L || !_cachedTownRallyIsOutside || _cachedTownRallyPoint == WoWPoint.Zero))
             {
                 _lastTownRallySearchUtcMs = now;
                 (_cachedTownRallyMapId, _cachedTownRallyPoint) = SquadTownRunService.ResolveTownRallyPoint();
+                _cachedTownRallyIsOutside = _cachedTownRallyPoint != WoWPoint.Zero;
             }
 
             WoWPoint safeRes = StyxWoW.Me != null && (StyxWoW.Me.Dead || StyxWoW.Me.IsGhost)
@@ -2079,10 +2338,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                 HotspotX = hotspot.X,
                 HotspotY = hotspot.Y,
                 HotspotZ = hotspot.Z,
-                TownRallyMapId = _cachedTownRallyMapId,
-                TownRallyX = _cachedTownRallyPoint.X,
-                TownRallyY = _cachedTownRallyPoint.Y,
-                TownRallyZ = _cachedTownRallyPoint.Z,
+                TownRallyMapId = _cachedTownRallyIsOutside ? _cachedTownRallyMapId : null,
+                TownRallyX = _cachedTownRallyIsOutside ? _cachedTownRallyPoint.X : 0f,
+                TownRallyY = _cachedTownRallyIsOutside ? _cachedTownRallyPoint.Y : 0f,
+                TownRallyZ = _cachedTownRallyIsOutside ? _cachedTownRallyPoint.Z : 0f,
                 SafeCorpseRallyX = safeRes.X,
                 SafeCorpseRallyY = safeRes.Y,
                 SafeCorpseRallyZ = safeRes.Z
@@ -2109,9 +2368,16 @@ namespace CopilotBuddy.Bots.PartyGrind
                     Navigator.Clear();
                 }
             }
-            bool inWorldTransition = IsTransientWorldTransition(StyxWoW.IsInWorld, _lastMapChangeUtcMs, now);
-            bool isDead = me.Dead && !me.IsGhost && !inWorldTransition;
-            bool isGhost = me.IsGhost && !inWorldTransition;
+            bool canReadBasicDescriptors = StyxWoW.IsInGame && StyxWoW.IsInWorld;
+            int rawLevel = canReadBasicDescriptors ? me.Level : 0;
+            WoWPowerType rawPowerType = canReadBasicDescriptors ? me.PowerType : WoWPowerType.Mana;
+            bool descriptorsStable = HasStablePlayerDescriptors(StyxWoW.IsInGame, StyxWoW.IsInWorld, rawLevel, rawPowerType);
+            int safeLevel = descriptorsStable ? rawLevel : 0;
+            WoWPowerType safePowerType = WoWUnit.IsSupportedPowerType(rawPowerType) ? rawPowerType : WoWPowerType.Mana;
+            bool inWorldTransition = IsTransientWorldTransition(StyxWoW.IsInWorld, _lastMapChangeUtcMs, now, descriptorsStable);
+            bool canReadAuras = CanReadLiveUnitAuras(StyxWoW.IsInWorld, inWorldTransition);
+            bool spiritOfRedemption = canReadAuras && IsSpiritOfRedemption(me);
+            var (isDead, isGhost) = GetMemberLifeState(me.Dead, me.IsGhost, spiritOfRedemption, inWorldTransition);
             bool insideDungeon = SquadDungeonService.IsInDungeonMap(me);
             if (isDead)
             {
@@ -2127,14 +2393,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _ghostEntrance = WoWPoint.Empty;
                 _ghostEntranceDungeonId = 0;
                 _ghostEntranceSource = string.Empty;
-                _ghostApproachStageTarget = WoWPoint.Empty;
-                _ghostPortalAttempts = 0;
                 _ghostPortalApproach = WoWPoint.Empty;
-                _ghostPathFailures = 0;
-                _ghostBestRouteGeneration = 0;
-                _ghostBestRouteDistance = float.MaxValue;
-                _ghostBestEntranceDistance = float.MaxValue;
+                ResetGhostPortalProgressState();
                 _rejectedGhostEntranceUntilUtcMs.Clear();
+                _rejectedGhostEntrancePoints.Clear();
                 _lastGhostPosition = WoWPoint.Empty;
                 _lastGhostProgressUtcMs = 0;
                 if (!global::Bots.DungeonBuddy.DungeonManager.IsSurfaceDiveActive &&
@@ -2244,10 +2506,11 @@ namespace CopilotBuddy.Bots.PartyGrind
             }
 
             var currentSub = ProfileManager.CurrentOuterProfile != null ? ProfileManager.CurrentProfile : null;
-            bool isResting = !me.Combat && (me.HasAura("Food") || me.HasAura("Drink") || _localWasNeedingRest);
-            bool isLooting = me.FreeNormalBagSlots > 0 && !me.Combat && !isDead && !isGhost &&
+            bool isResting = !isDead && !isGhost && !me.Combat &&
+                (_localWasNeedingRest || (canReadAuras && (me.HasAura("Food") || me.HasAura("Drink"))));
+            bool isLooting = canReadAuras && me.FreeNormalBagSlots > 0 && !me.Combat && !isDead && !isGhost &&
                 (LootFrame.Instance.IsVisible || FindEligibleLoot() != null);
-            bool hasPendingDungeonLoot = insideDungeon && !me.Combat && !isDead && !isGhost &&
+            bool hasPendingDungeonLoot = canReadAuras && insideDungeon && !me.Combat && !isDead && !isGhost &&
                 me.FreeNormalBagSlots > 0 && HasPendingLocalDungeonLoot(me);
             uint telemetryDungeonId = SquadContext.IsDungeonModeActive
                 ? (leader != null && leader.ActiveDungeonId != 0U
@@ -2262,20 +2525,20 @@ namespace CopilotBuddy.Bots.PartyGrind
                 Guid = me.Guid,
                 Role = settings.Role,
                 Class = me.Class,
-                Level = StyxWoW.IsInGame ? me.Level : 0,
+                Level = safeLevel,
                 CurrentXp = me.XP,
                 NextLevelXp = me.NextLevelXP,
                 XpPerHour = GameStats.XPPerHour,
                 MapId = me.MapId,
-                HasValidMap = StyxWoW.IsInWorld,
+                HasValidMap = StyxWoW.IsInWorld && descriptorsStable,
                 ZoneId = me.ZoneId,
                 X = me.Location.X,
                 Y = me.Location.Y,
                 Z = me.Location.Z,
-                HealthPercent = (float)me.HealthPercent,
-                PowerPercent = (float)me.PowerPercent,
-                ManaPercent = (float)me.ManaPercent,
-                PowerType = me.PowerType,
+                HealthPercent = descriptorsStable ? (float)me.HealthPercent : 0f,
+                PowerPercent = descriptorsStable ? (float)me.PowerPercent : 0f,
+                ManaPercent = descriptorsStable ? (float)me.ManaPercent : 0f,
+                PowerType = safePowerType,
                 IsDead = isDead,
                 IsGhost = isGhost,
                 CorpseMapId = me.MapId,
@@ -2291,10 +2554,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                 IsLooting = isLooting,
                 HasPendingDungeonLoot = hasPendingDungeonLoot,
                 KnownBlessings = new[] { "Blessing of Sanctuary", "Blessing of Kings", "Blessing of Might", "Blessing of Wisdom" }.Where(SpellManager.HasSpell).ToList(),
+                KnownCrowdControlSpells = new[] { "Polymorph", "Hibernate", "Banish", "Repentance", "Shackle Undead" }.Where(SquadPrePullCrowdControl.ShouldAdvertiseLocalCrowdControlSpell).ToList(),
+                PrePullCcTargetGuid = SquadPrePullCrowdControl.GetLocalControlledTargetGuid(),
+                CombatCcTargetGuid = SquadCombatCrowdControl.GetLocalControlledTargetGuid(),
                 CanResurrect = SquadHealBridge.GetResurrectionSpell(me.Class) is string resSpell && SpellManager.HasSpell(resSpell),
-                CanMount = me.Level >= 20,
-                CanFly = me.Level >= 60,
-                MaxMountSpeed = me.Level >= 40 ? 100f : (me.Level >= 20 ? 60f : 0f),
+                CanMount = safeLevel >= 20,
+                CanFly = safeLevel >= 60,
+                MaxMountSpeed = safeLevel >= 40 ? 100f : (safeLevel >= 20 ? 60f : 0f),
                 IsMounted = me.Mounted,
                 FoodCount = foodCount,
                 DrinkCount = drinkCount,
@@ -2304,12 +2570,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                 WantsHealthstone = provNeeds.WantsHealthstone,
                 HeldDungeonItems = heldDungeonItems,
                 TradableDungeonItems = tradableDungeonItems,
-                IsProvisioningBusy = _provisioning.IsTradeBusy,
+                IsProvisioningBusy = _provisioning.IsTradeBusy || _provisioning.IsRitualOrTableBusy(now),
                 CanProvideMageFood = me.Class == WoWClass.Mage && settings.EnableMageProvisioning && SpellManager.HasSpell("Conjure Food"),
                 CanProvideMageDrink = me.Class == WoWClass.Mage && settings.EnableMageProvisioning && SpellManager.HasSpell("Conjure Water"),
+                CanProvideRefreshmentRitual = SquadProvisioningService.CanMageCastRefreshmentRitual(me, settings),
                 CanProvideHealthstone = healthstoneMinReceiverLevel.HasValue,
                 HealthstoneMinReceiverLevel = healthstoneMinReceiverLevel,
                 IsHealthstoneRitualPending = _provisioning.IsSoulwellPending(now),
+                IsRefreshmentRitualPending = _provisioning.IsRefreshmentRitualPending(now),
                 NeedsSell = townNeeds.NeedsSell,
                 NeedsRepair = townNeeds.NeedsRepair,
                 NeedsBuy = townNeeds.NeedsBuy,
@@ -2337,9 +2605,26 @@ namespace CopilotBuddy.Bots.PartyGrind
             };
         }
 
+        internal static bool ShouldWaitForOutOfCombatCast(bool inCombat, bool casting, bool channeling) =>
+            !inCombat && (casting || channeling);
+
         private Composite BuildRootBehavior()
         {
             return new RoutineAwareRoot(this,
+                new Decorator(
+                    ctx => IsTransientWorldTransition(
+                        StyxWoW.IsInWorld,
+                        _lastMapChangeUtcMs,
+                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        AreLocalDescriptorsStable()),
+                    new Action(ctx =>
+                    {
+                        _diagnosticBranch = "world-transition";
+                        SquadPartySyncService.LogAction("Waiting: world transition");
+                        return RunStatus.Success;
+                    })
+                ),
+
                 // 1. Paused or follower disconnected safety pause
                 new Decorator(
                     ctx => ShouldPauseMovement(),
@@ -2354,16 +2639,15 @@ namespace CopilotBuddy.Bots.PartyGrind
                 ),
 
                 new Decorator(
-                    ctx => IsTransientWorldTransition(
-                        StyxWoW.IsInWorld,
-                        _lastMapChangeUtcMs,
-                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+                    ctx => IsSpiritOfRedemption(StyxWoW.Me),
                     new Action(ctx =>
                     {
-                        _diagnosticBranch = "world-transition";
-                        SquadPartySyncService.LogAction("Waiting: world transition");
+                        _diagnosticBranch = "spirit-of-redemption";
+                        if (Navigator.HasActivePath)
+                            Navigator.Clear();
                         if (StyxWoW.Me?.IsMoving == true)
                             WoWMovement.MoveStop();
+                        SquadHealBridge.RunSpiritOfRedemptionTick(SquadContext.GetLeaderStateSnapshot());
                         return RunStatus.Success;
                     })
                 ),
@@ -2382,6 +2666,15 @@ namespace CopilotBuddy.Bots.PartyGrind
                     {
                         var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
                         var leader = SquadContext.GetLeaderStateSnapshot();
+                        if (SquadContext.IsDungeonModeActive &&
+                            SquadDungeonService.IsInDungeonMap(StyxWoW.Me) &&
+                            _dungeon.RunTownTeleportOutTick(settings, leader, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
+                        {
+                            _townTasksCompleteLocal = false;
+                            _diagnosticBranch = "town-teleport-out";
+                            SquadPartySyncService.LogAction("Dungeon: teleporting out for town run");
+                            return RunStatus.Success;
+                        }
                         if (_townRun.RunTownTick(settings, leader, out bool complete))
                         {
                             _townTasksCompleteLocal = complete;
@@ -2397,6 +2690,16 @@ namespace CopilotBuddy.Bots.PartyGrind
                 new Decorator(
                     ctx => SquadContext.IsDungeonModeActive && _dungeon.TryRunAvoidanceStep(),
                     new Action(ctx => { _diagnosticBranch = "ground-avoidance"; return RunStatus.Success; })
+                ),
+
+                new Decorator(
+                    ctx => SquadContext.IsDungeonModeActive,
+                    new Action(ctx =>
+                    {
+                        _dungeonObjectAvoidanceTicked = true;
+                        return TraceDungeonBranch("object-avoidance", () => _dungeon.TryRunObjectAvoidanceBehaviors()
+                            ? RunStatus.Success : RunStatus.Failure);
+                    })
                 ),
 
                 new Decorator(
@@ -2449,6 +2752,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                     })
                 ),
 
+                new Decorator(
+                    ctx => !((SquadContext.ActiveSettings ?? SquadSettings.Instance).Role == SquadRole.Healer &&
+                             SquadHealBridge.HasHealCandidate(SquadContext.GetLeaderStateSnapshot(), emergencyOnly: true)) &&
+                           SquadPrePullCrowdControl.TryRunLocalTick(SquadContext.GetLeaderStateSnapshot()?.FocusTargetGuid ?? 0UL),
+                    new Action(ctx => { _diagnosticBranch = "prepull-crowd-control"; return RunStatus.Success; })
+                ),
+
                 // 4. Combat & Role Bridges (Healing, Tank Peel/Combat, DPS Focus & Positioning)
                 new Decorator(
                     ctx => IsCombatOrHealNeeded(),
@@ -2459,6 +2769,30 @@ namespace CopilotBuddy.Bots.PartyGrind
                 new Decorator(
                     ctx => StyxWoW.Me != null && !StyxWoW.Me.Combat && SquadHealBridge.RunPostCombatResurrectionTick(),
                     new Action(ctx => { _diagnosticBranch = "resurrection"; return RunStatus.Success; })
+                ),
+
+                new Decorator(
+                    ctx =>
+                    {
+                        var me = StyxWoW.Me;
+                        return me != null && ShouldWaitForOutOfCombatCast(
+                            me.Combat, me.IsCasting, me.ChanneledCastingSpellId != 0);
+                    },
+                    new Action(ctx => { _diagnosticBranch = "out-of-combat-cast"; return RunStatus.Success; })
+                ),
+
+                new Decorator(
+                    ctx =>
+                    {
+                        var me = StyxWoW.Me;
+                        var phase = SquadContext.GetLeaderStateSnapshot()?.Phase;
+                        return me != null && !me.IsCasting && !me.HasAura("Drink") && !me.HasAura("Food") &&
+                            (phase == SquadPhase.Grinding ||
+                             phase == SquadPhase.DungeonClearing ||
+                             phase == SquadPhase.Resting) &&
+                            _provisioning.TryUseSoulwellWhileGrinding(SquadContext.ActiveSettings ?? SquadSettings.Instance);
+                    },
+                    new Action(ctx => { _diagnosticBranch = "soulwell"; return RunStatus.Success; })
                 ),
 
                 // 6. Synchronized Resting (Food / Drink / Routine Rest)
@@ -2501,13 +2835,6 @@ namespace CopilotBuddy.Bots.PartyGrind
                             ? RunStatus.Success
                             : RunStatus.Failure);
                     })
-                ),
-
-                new Decorator(
-                    ctx => (SquadContext.GetLeaderStateSnapshot()?.Phase == SquadPhase.Grinding ||
-                            SquadContext.GetLeaderStateSnapshot()?.Phase == SquadPhase.DungeonClearing) &&
-                        _provisioning.TryUseSoulwellWhileGrinding(SquadContext.ActiveSettings ?? SquadSettings.Instance),
-                    new Action(ctx => { _diagnosticBranch = "soulwell"; return RunStatus.Success; })
                 ),
 
                 // 8. Cross-party Buffs out of combat
@@ -2593,12 +2920,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (me == null)
                 return RunStatus.Failure;
 
-            if (IsTransientWorldTransition(StyxWoW.IsInWorld, _lastMapChangeUtcMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
-            {
-                if (me.IsMoving)
-                    WoWMovement.MoveStop();
+            if (IsTransientWorldTransition(StyxWoW.IsInWorld, _lastMapChangeUtcMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), AreLocalDescriptorsStable()))
                 return RunStatus.Success;
-            }
 
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
             var leader = SquadContext.GetLeaderStateSnapshot();
@@ -2646,19 +2969,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                 if (insideDungeon)
                 {
                     _lastGhostPosition = WoWPoint.Empty;
-                    _ghostBestEntranceDistance = float.MaxValue;
-                    _lastGhostProgressUtcMs = 0;
-                    _nextGhostPortalAttemptUtcMs = 0;
                     _nextGhostEntranceResolveUtcMs = 0;
                     _ghostEntrance = WoWPoint.Empty;
                     _ghostEntranceDungeonId = 0;
-                    _ghostApproachStageTarget = WoWPoint.Empty;
-                    _ghostPortalAttempts = 0;
                     _ghostPortalApproach = WoWPoint.Empty;
-                    _ghostPathFailures = 0;
-                    _ghostBestRouteGeneration = 0;
-                    _ghostBestRouteDistance = float.MaxValue;
+                    ResetGhostPortalProgressState();
                     _rejectedGhostEntranceUntilUtcMs.Clear();
+                    _rejectedGhostEntrancePoints.Clear();
                     if (!me.IsSwimming && !me.IsFlying &&
                         (me.MovementInfo.IsDescending ||
                          (WoWMovement.ActiveInputControl.Flags & (WoWMovement.MovementDirection.PitchDown | WoWMovement.MovementDirection.Descend)) != WoWMovement.MovementDirection.None))
@@ -2672,7 +2989,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                     if (dungeonEntrance != WoWPoint.Zero)
                     {
                         float entranceDistance = me.Location.Distance(dungeonEntrance);
-                        if (entranceDistance > 6f)
+                        if (entranceDistance <= 25f && _ghostPortalInitialApproach == WoWPoint.Empty)
+                            _ghostPortalInitialApproach = ghostPosition;
+
+                        bool hasActivePortalStep = _ghostPortalStepTarget != WoWPoint.Empty &&
+                                                   ghostNowUtcMs < _ghostPortalStepActiveUntilUtcMs &&
+                                                   entranceDistance <= 25f;
+                        if (entranceDistance > 6f && !hasActivePortalStep)
                         {
                             _ghostPortalApproach = ghostPosition;
                             _lastGhostPosition = ghostPosition;
@@ -2717,42 +3040,42 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 ref _lastGhostProgressUtcMs,
                                 ghostNowUtcMs);
 
-                            if (result != MoveResult.ReachedDestination && (stalled || ghostNowUtcMs >= _nextGhostPortalAttemptUtcMs))
+                            if (result != MoveResult.ReachedDestination && (stalled || ghostNowUtcMs >= _nextGhostApproachLogUtcMs))
                             {
-                                _nextGhostPortalAttemptUtcMs = ghostNowUtcMs + 5000L;
+                                _nextGhostApproachLogUtcMs = ghostNowUtcMs + 5000L;
                                 Logging.WriteDebug("[PartyGrind CorpseRun {0}] Portal approach distance={1:F1} result={2} stalled={3} pos=({4:F1},{5:F1},{6:F1}) portal=({7:F1},{8:F1},{9:F1}) step=({10:F1},{11:F1},{12:F1}) attempt={13}",
                                     me.Name, entranceDistance, result, stalled, me.Location.X, me.Location.Y, me.Location.Z,
                                     dungeonEntrance.X, dungeonEntrance.Y, dungeonEntrance.Z,
-                                    approachTarget.X, approachTarget.Y, approachTarget.Z, ++_ghostPortalAttempts);
+                                    approachTarget.X, approachTarget.Y, approachTarget.Z, ++_ghostApproachAttempts);
                             }
 
                             bool failedMove = result == MoveResult.PathGenerationFailed || result == MoveResult.Failed;
                             if (stalled || (failedMove && ++_ghostPathFailures >= GhostPortalMaxFailedMoves))
-                            {
-                                global::Bots.DungeonBuddy.DungeonManager.ReleaseEntranceMovement();
-                                if (!string.IsNullOrEmpty(_ghostEntranceSource))
-                                    _rejectedGhostEntranceUntilUtcMs[_ghostEntranceSource] = ghostNowUtcMs + 30000L;
-                                _ghostEntrance = WoWPoint.Empty;
-                                _ghostEntranceSource = string.Empty;
-                                _ghostApproachStageTarget = WoWPoint.Empty;
-                                _nextGhostEntranceResolveUtcMs = 0;
-                                _ghostPathFailures = 0;
-                                _ghostBestRouteGeneration = 0;
-                                _ghostBestRouteDistance = float.MaxValue;
-                                _ghostBestEntranceDistance = float.MaxValue;
-                                _lastGhostProgressUtcMs = 0;
-                                Navigator.Clear();
-                            }
+                                RejectCurrentGhostEntranceSource(ghostNowUtcMs);
                             else if (result is MoveResult.Moved or MoveResult.ReachedDestination)
-                            {
                                 _ghostPathFailures = 0;
-                            }
+
                             return RunStatus.Success;
                         }
 
                         global::Bots.DungeonBuddy.DungeonManager.ReleaseEntranceMovement();
-                        if (ghostNowUtcMs >= _nextGhostPortalAttemptUtcMs)
+                        if (hasActivePortalStep)
                         {
+                            if (me.Location.Distance(_ghostPortalStepTarget) > 1.5f)
+                                MoveAlongGhostPortalStep(me.Location, _ghostPortalStepTarget);
+                            else
+                                _ghostPortalStepActiveUntilUtcMs = 0;
+                        }
+                        else if (ghostNowUtcMs >= _nextGhostPortalAttemptUtcMs)
+                        {
+                            if (ShouldRejectGhostEntranceSource(_ghostPortalAttempts, GhostPortalMaxAttemptsPerSource))
+                            {
+                                Logging.WriteDebug("[PartyGrind CorpseRun {0}] Exhausted {1} portal crossing attempts on source={2}; switching source.",
+                                    me.Name, _ghostPortalAttempts, _ghostEntranceSource);
+                                RejectCurrentGhostEntranceSource(ghostNowUtcMs);
+                                return RunStatus.Success;
+                            }
+
                             var portalObject = ObjectManager.GetObjectsOfType<WoWGameObject>()
                                 .FirstOrDefault(o => o != null && o.IsValid && IsDungeonPortalEntry(o.Entry) &&
                                                      o.Location.Distance(me.Location) <= 40f);
@@ -2766,17 +3089,26 @@ namespace CopilotBuddy.Bots.PartyGrind
                             }
                             else
                             {
-                                WoWPoint approachHeading = me.Location.Distance(dungeonEntrance) > 0.5f
-                                    ? me.Location
+                                WoWPoint approachOrigin = IsUsablePoint(_ghostPortalInitialApproach)
+                                    ? _ghostPortalInitialApproach
                                     : (_ghostPortalApproach != WoWPoint.Empty ? _ghostPortalApproach : me.Location);
-                                WoWPoint stepThrough = ComputePortalStepThrough(approachHeading, dungeonEntrance);
+                                IReadOnlyList<WoWPoint> triggerCandidates = Styx.WoWInternals.DBC.AreaTrigger.FindTriggerPointsNear(me.MapId, dungeonEntrance, 45f, 20f);
+                                WoWPoint rawStep = SelectGhostPortalSweepTarget(
+                                    approachOrigin,
+                                    me.Location,
+                                    dungeonEntrance,
+                                    _ghostPortalAttempts,
+                                    triggerCandidates);
+                                WoWPoint stepThrough = global::Bots.DungeonBuddy.Avoidance.Helpers.SnapToNavHeight(rawStep);
+                                _ghostPortalStepTarget = stepThrough;
+                                _ghostPortalStepActiveUntilUtcMs = ghostNowUtcMs + GhostPortalStepCommitMs;
                                 SquadPartySyncService.LogAction("Dungeon CorpseRun: stepping through entrance portal");
-                                WoWMovement.ClickToMove(stepThrough);
-                                Logging.WriteDebug("[PartyGrind CorpseRun {0}] Portal step attempt={1} map={2} pos=({3:F1},{4:F1},{5:F1}) portal=({6:F1},{7:F1},{8:F1}) step=({9:F1},{10:F1},{11:F1})",
-                                    me.Name, ++_ghostPortalAttempts, me.MapId, me.Location.X, me.Location.Y, me.Location.Z,
+                                MoveAlongGhostPortalStep(me.Location, stepThrough);
+                                Logging.WriteDebug("[PartyGrind CorpseRun {0}] Portal step attempt={1} map={2} source={3} pos=({4:F1},{5:F1},{6:F1}) portal=({7:F1},{8:F1},{9:F1}) step=({10:F1},{11:F1},{12:F1})",
+                                    me.Name, ++_ghostPortalAttempts, me.MapId, _ghostEntranceSource, me.Location.X, me.Location.Y, me.Location.Z,
                                     dungeonEntrance.X, dungeonEntrance.Y, dungeonEntrance.Z, stepThrough.X, stepThrough.Y, stepThrough.Z);
                             }
-                            _nextGhostPortalAttemptUtcMs = ghostNowUtcMs + 5000L;
+                            _nextGhostPortalAttemptUtcMs = ghostNowUtcMs + GhostPortalStepCommitMs;
                         }
                         return RunStatus.Success;
                     }
@@ -2829,6 +3161,107 @@ namespace CopilotBuddy.Bots.PartyGrind
                 : entrance;
         }
 
+        internal static bool ShouldRejectGhostEntranceSource(int attemptCount, int maxAttempts = GhostPortalMaxAttemptsPerSource) =>
+            attemptCount >= maxAttempts;
+
+        internal static WoWPoint SelectGhostPortalSweepTarget(
+            WoWPoint initialApproach,
+            WoWPoint current,
+            WoWPoint entrance,
+            int attemptIndex,
+            IReadOnlyList<WoWPoint>? areaTriggerCandidates = null)
+        {
+            WoWPoint anchor = IsUsablePoint(initialApproach) && initialApproach.Distance2D(entrance) > 0.5f
+                ? initialApproach
+                : current;
+            float dx = entrance.X - anchor.X;
+            float dy = entrance.Y - anchor.Y;
+            float len = MathF.Sqrt(dx * dx + dy * dy);
+            float fx = len > 0.1f ? dx / len : 0f;
+            float fy = len > 0.1f ? dy / len : 1f;
+
+            var candidates = new List<WoWPoint>();
+            void AddUnique(WoWPoint candidate)
+            {
+                if (IsUsablePoint(candidate) && !candidates.Any(existing => existing.Distance2D(candidate) <= 1.5f))
+                    candidates.Add(candidate);
+            }
+
+            AddUnique(new WoWPoint(entrance.X + fx * 5f, entrance.Y + fy * 5f, entrance.Z));
+            AddUnique(new WoWPoint(entrance.X + fx * 11f, entrance.Y + fy * 11f, entrance.Z));
+
+            if (areaTriggerCandidates != null)
+            {
+                int addedTriggers = 0;
+                for (int i = 0; i < areaTriggerCandidates.Count && addedTriggers < 4; i++)
+                {
+                    WoWPoint trigger = areaTriggerCandidates[i];
+                    if (!IsUsablePoint(trigger) || trigger.Distance2D(entrance) <= 1.5f)
+                        continue;
+
+                    float tdx = trigger.X - anchor.X;
+                    float tdy = trigger.Y - anchor.Y;
+                    float tlen = MathF.Sqrt(tdx * tdx + tdy * tdy);
+                    WoWPoint through = tlen > 0.1f
+                        ? new WoWPoint(trigger.X + tdx / tlen * 2.5f, trigger.Y + tdy / tlen * 2.5f, trigger.Z)
+                        : trigger;
+                    AddUnique(through);
+                    addedTriggers++;
+                }
+            }
+
+            float baseAngle = MathF.Atan2(fy, fx);
+            float[] sweepDegrees = { 35f, -35f, 75f, -75f, 120f, -120f, 180f };
+            foreach (float deg in sweepDegrees)
+            {
+                float rad = baseAngle + deg * (MathF.PI / 180f);
+                AddUnique(new WoWPoint(entrance.X + MathF.Cos(rad) * 9.5f, entrance.Y + MathF.Sin(rad) * 9.5f, entrance.Z));
+            }
+
+            int index = Math.Clamp(attemptIndex, 0, candidates.Count - 1);
+            return candidates[index];
+        }
+
+        private void ResetGhostPortalProgressState()
+        {
+            _ghostApproachStageTarget = WoWPoint.Empty;
+            _ghostPortalAttempts = 0;
+            _ghostApproachAttempts = 0;
+            _ghostPortalInitialApproach = WoWPoint.Empty;
+            _ghostPortalStepTarget = WoWPoint.Empty;
+            _ghostPortalStepActiveUntilUtcMs = 0;
+            _nextGhostPortalAttemptUtcMs = 0;
+            _nextGhostApproachLogUtcMs = 0;
+            _ghostBestRouteGeneration = 0;
+            _ghostBestRouteDistance = float.MaxValue;
+            _ghostBestEntranceDistance = float.MaxValue;
+            _lastGhostProgressUtcMs = 0;
+            _ghostPathFailures = 0;
+        }
+
+        private void RejectCurrentGhostEntranceSource(long nowUtcMs)
+        {
+            global::Bots.DungeonBuddy.DungeonManager.ReleaseEntranceMovement();
+            if (!string.IsNullOrEmpty(_ghostEntranceSource) &&
+                !string.Equals(_ghostEntranceSource, "area-trigger", StringComparison.Ordinal))
+                _rejectedGhostEntranceUntilUtcMs[_ghostEntranceSource] = nowUtcMs + 30000L;
+            if (IsUsablePoint(_ghostEntrance))
+                _rejectedGhostEntrancePoints.Add((_ghostEntrance, nowUtcMs + 30000L));
+            _ghostEntrance = WoWPoint.Empty;
+            _ghostEntranceSource = string.Empty;
+            _nextGhostEntranceResolveUtcMs = 0;
+            ResetGhostPortalProgressState();
+            Navigator.Clear();
+        }
+
+        private static void MoveAlongGhostPortalStep(WoWPoint currentLocation, WoWPoint stepTarget)
+        {
+            if (Navigator.NavigationProvider != null && Navigator.CanNavigateFully(currentLocation, stepTarget))
+                Navigator.MoveTo(stepTarget, "Dungeon CorpseRun: entering portal");
+            else
+                WoWMovement.ClickToMove(stepTarget);
+        }
+
         private uint ResolveGhostDungeonId(SquadLeaderState? leader) =>
             _deathDungeonId != 0
                 ? _deathDungeonId
@@ -2845,56 +3278,76 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             _nextGhostEntranceResolveUtcMs = now + 5000L;
             _ghostEntranceDungeonId = dungeonId;
+            _rejectedGhostEntrancePoints.RemoveAll(p => now >= p.UntilUtcMs);
             WoWPoint previousEntrance = _ghostEntrance;
             string previousSource = _ghostEntranceSource;
-            string source;
+            string source = "none";
+            WoWPoint selected = WoWPoint.Zero;
+
+            WoWPoint dungeonScriptEntrance = dungeonId != 0
+                ? global::Bots.DungeonBuddy.DungeonManager.GetEntranceForDungeon(dungeonId)
+                : WoWPoint.Zero;
+            WoWPoint recentOutside = dungeonId != 0 ? _dungeon.GetRecentOutsideEntrance(dungeonId, me.MapId) : WoWPoint.Zero;
+            WoWPoint leaderPortal = _dungeon.GetGhostDungeonEntranceTarget();
+            WoWPoint ghostCorpse = me.InstanceCorpseLocation;
 
             var portalObject = ObjectManager.GetObjectsOfType<WoWGameObject>()
                 .FirstOrDefault(o => o != null && o.IsValid && IsDungeonPortalEntry(o.Entry) &&
                                      o.Location.Distance(me.Location) <= 60f);
-            if (portalObject != null && !IsGhostSourceRejected("portal-object", now))
+            if (portalObject != null && !IsGhostSourceRejected("portal-object", portalObject.Location, now))
             {
-                _ghostEntrance = portalObject.Location;
+                selected = portalObject.Location;
                 source = "portal-object";
             }
-            else if (IsUsablePoint(_deathDungeonEntrance) && !IsGhostSourceRejected("death-script", now))
+            else if (IsUsablePoint(_deathDungeonEntrance) && !IsGhostSourceRejected("death-script", _deathDungeonEntrance, now))
             {
-                _ghostEntrance = _deathDungeonEntrance;
+                selected = _deathDungeonEntrance;
                 source = "death-script";
             }
-            else if (dungeonId != 0 && IsUsablePoint(global::Bots.DungeonBuddy.DungeonManager.GetEntranceForDungeon(dungeonId)) && !IsGhostSourceRejected("dungeon-script", now))
+            else if (IsUsablePoint(dungeonScriptEntrance) && !IsGhostSourceRejected("dungeon-script", dungeonScriptEntrance, now))
             {
-                _ghostEntrance = global::Bots.DungeonBuddy.DungeonManager.GetEntranceForDungeon(dungeonId);
+                selected = dungeonScriptEntrance;
                 source = "dungeon-script";
             }
-            else if (IsUsablePoint(_dungeon.GetGhostDungeonEntranceTarget()) && !IsGhostSourceRejected("leader-portal", now))
+            else if (IsUsablePoint(recentOutside) && !IsGhostSourceRejected("recent-outside", recentOutside, now))
             {
-                _ghostEntrance = _dungeon.GetGhostDungeonEntranceTarget();
+                selected = recentOutside;
+                source = "recent-outside";
+            }
+            else if (IsUsablePoint(leaderPortal) && !IsGhostSourceRejected("leader-portal", leaderPortal, now))
+            {
+                selected = leaderPortal;
                 source = "leader-portal";
             }
-            else if (IsUsablePoint(me.InstanceCorpseLocation) && !IsGhostSourceRejected("ghost-entrance", now))
+            else if (IsUsablePoint(ghostCorpse) && !IsGhostSourceRejected("ghost-entrance", ghostCorpse, now))
             {
-                _ghostEntrance = me.InstanceCorpseLocation;
+                selected = ghostCorpse;
                 source = "ghost-entrance";
             }
             else
             {
-                _ghostEntrance = WoWPoint.Zero;
-                source = "none";
+                WoWPoint anchor = IsUsablePoint(dungeonScriptEntrance)
+                    ? dungeonScriptEntrance
+                    : (IsUsablePoint(ghostCorpse) ? ghostCorpse : me.Location);
+                foreach (WoWPoint trigger in Styx.WoWInternals.DBC.AreaTrigger.FindTriggerPointsNear(me.MapId, anchor, 50f, 20f))
+                {
+                    if (!IsGhostSourceRejected("area-trigger", trigger, now))
+                    {
+                        selected = trigger;
+                        source = "area-trigger";
+                        break;
+                    }
+                }
             }
 
+            _ghostEntrance = selected;
             if (!string.Equals(source, previousSource, StringComparison.Ordinal) ||
                 _ghostEntrance.Distance(previousEntrance) > 1f)
             {
                 Logging.WriteDebug("[PartyGrind CorpseRun {0}] Entrance target source={1} dungeonId={2} target=({3:F1},{4:F1},{5:F1})",
                     me.Name, source, dungeonId, _ghostEntrance.X, _ghostEntrance.Y, _ghostEntrance.Z);
                 _ghostEntranceSource = source;
-                _ghostApproachStageTarget = WoWPoint.Empty;
-                _ghostBestRouteGeneration = 0;
-                _ghostBestRouteDistance = float.MaxValue;
-                _ghostBestEntranceDistance = float.MaxValue;
-                _lastGhostProgressUtcMs = 0;
-                _ghostPathFailures = 0;
+                ResetGhostPortalProgressState();
             }
 
             return _ghostEntrance;
@@ -2985,7 +3438,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             {
                 if (candidate == null || !candidate.IsValid || candidate.Dead || !candidate.CanSelect || candidate.Guid == primaryGuid)
                     return;
-                if (!candidate.Attackable || candidate.IsFriendly || candidate.IsPlayer)
+                if (!candidate.Attackable || candidate.IsFriendly || candidate.IsPlayer ||
+                    candidate.IsCrowdControlled || IsTargetProtectedForPullFocus(candidate.Guid, primaryGuid))
                     return;
                 bool engagedWithSquad = candidate.Combat &&
                                         (candidate.IsTargetingMyPartyMember ||
@@ -3244,6 +3698,18 @@ namespace CopilotBuddy.Bots.PartyGrind
             switch (settings.Role)
             {
                 case SquadRole.TankLeader:
+                    if (SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me))
+                    {
+                        ulong observedTarget = me.CurrentTargetGuid;
+                        if (observedTarget != _lastObservedDungeonTankTargetGuid)
+                        {
+                            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] observed-target old={0} new={1} name={2} coordinatorFocus={3} combat={4} position={5} navDestination={6}",
+                                _lastObservedDungeonTankTargetGuid, observedTarget, me.CurrentTarget?.Name ?? "none", leader?.FocusTargetGuid ?? 0UL,
+                                me.Combat, me.Location, Navigator.Destination));
+                            _lastObservedDungeonTankTargetGuid = observedTarget;
+                        }
+                        SquadTankBridge.StopUnsafeTankCombatMove();
+                    }
                     SquadTankBridge.EnsureTankDefensiveStanceOrAura(settings);
                     if (SquadTankBridge.TryTauntLooseMob())
                         return EndCombatAndRoleTick(RunStatus.Success);
@@ -3253,6 +3719,16 @@ namespace CopilotBuddy.Bots.PartyGrind
                     if (!me.Combat && SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me) &&
                         (leader == null || leader.EffectiveTankGuid == 0 || leader.EffectiveTankGuid == me.Guid))
                     {
+                        if (tankFocusGuid != 0 && SquadPrePullCrowdControl.ShouldHoldPull(
+                            tankFocusGuid, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
+                        {
+                            if (me.IsMoving || Navigator.HasActivePath)
+                            {
+                                Navigator.Clear();
+                                WoWMovement.MoveStop();
+                            }
+                            return EndCombatAndRoleTick(RunStatus.Success);
+                        }
                         if (SquadTankBridge.TryExecuteSafeDungeonPull(tankFocusGuid))
                             return EndCombatAndRoleTick(RunStatus.Success);
                         if (AbandonBlacklistedIdlePull(me, tankFocusGuid))
@@ -3267,6 +3743,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                         return RunStatus.Success;
                     }
                     if (PositionBackline(settings.HealerStandoffDistance, leader, me))
+                        return RunStatus.Success;
+                    if (SquadCombatCrowdControl.TryRunLocalTick(leader?.FocusTargetGuid ?? 0UL))
                         return RunStatus.Success;
                     if (SquadHealBridge.TryHealerAssistDps(settings, leader))
                     {
@@ -3304,16 +3782,22 @@ namespace CopilotBuddy.Bots.PartyGrind
             var local = SquadContext.GetLocalMemberStateSnapshot();
 
             // 1. Aggro Peel Rule: if a non-tank pulled aggro and tank is alive nearby, run within 12 yd of Tank.
+            bool needsPeelNearTank = false;
             if (local != null && local.NeedsPeel && leader != null && leader.MapId == me.MapId && !leader.IsDead && !leader.IsGhost)
             {
                 var tankPos = new WoWPoint(leader.X, leader.Y, leader.Z);
-                if (me.Location.Distance(tankPos) > 12f)
+                float distToTank = me.Location.Distance(tankPos);
+                if (distToTank > 12f)
                 {
                     SquadPartySyncService.LogAction("Moving to tank with aggro");
                     Navigator.MoveTo(tankPos, "Bringing aggro to Tank");
                     return RunStatus.Success;
                 }
+                needsPeelNearTank = true;
             }
+
+            if (SquadCombatCrowdControl.TryRunLocalTick(leader?.FocusTargetGuid ?? 0UL))
+                return RunStatus.Success;
 
             // 2. Respect DpsEngageDelayMs after tank starts pull (unless already fighting or mob targets squad).
             if (leader != null && leader.FocusTargetGuid != 0 && leader.PullStartedUtcMs > 0)
@@ -3329,8 +3813,10 @@ namespace CopilotBuddy.Bots.PartyGrind
             // Resolve the leader's focus first, then the secondary target when the
             // focus unit is missing, dead, unattackable or friendly; fall back to
             // ordinary targeting only when neither leader target is usable.
-            WoWUnit? focus = null;
-            if (leader != null)
+            WoWUnit? focus = Targeting.Instance.TargetList.FirstOrDefault(u =>
+                u != null && u.IsValid && !u.Dead && u.Combat && u.Attackable && !u.IsFriendly &&
+                SquadTankBridge.IsPriorityEncounterTrapUnit(u) && u.Distance <= 40.0);
+            if (focus == null && leader != null)
             {
                 foreach (ulong guid in new[] { leader.FocusTargetGuid, leader.SecondaryTargetGuid })
                 {
@@ -3395,7 +3881,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                     {
                         var memberGuids = SquadContext.GetKnownMemberGuids();
                         WoWUnit? currentUnit = me.CurrentTarget;
-                        bool keepCurrentEngagedAdd = currentUnit != null &&
+                        bool keepCurrentEngagedAdd = !SquadTankBridge.IsPriorityEncounterTrapUnit(focus) &&
+                                                     currentUnit != null &&
                                                      currentUnit.IsValid &&
                                                      !currentUnit.Dead &&
                                                      currentUnit.CanSelect &&
@@ -3403,6 +3890,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                                                      !currentUnit.IsFriendly &&
                                                      !currentUnit.IsPlayer &&
                                                      currentUnit.Guid != focus.Guid &&
+                                                     !currentUnit.IsCrowdControlled &&
+                                                     !IsTargetProtectedForPullFocus(currentUnit.Guid, focus.Guid) &&
                                                      currentUnit.Combat &&
                                                      (currentUnit.IsTargetingMyPartyMember ||
                                                       currentUnit.IsTargetingMeOrPet ||
@@ -3421,6 +3910,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         float meleeGateReach = GetTrueDungeonMeleeReach(me.CombatReach, combatTarget.CombatReach, combatTarget.IsPlayer);
                         bool inTrueMelee = IsDungeonMeleeInTrueSpellRange((float)combatTarget.Distance, me.CombatReach, combatTarget.CombatReach, combatTarget.IsPlayer);
                         if (!inTrueMelee && tankKnown && combatTarget.Guid == focus.Guid &&
+                            !SquadTankBridge.IsPriorityEncounterTrapUnit(combatTarget) &&
                             TrySelectNearbyEngagedDungeonAdd(
                                 me,
                                 tankKnown,
@@ -3620,7 +4110,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 }
                 else
                 {
-                    if (me.CurrentTargetGuid != focus.Guid && !currentTargetIsValidAdd)
+                    if (me.CurrentTargetGuid != focus.Guid &&
+                        (!currentTargetIsValidAdd || SquadTankBridge.IsPriorityEncounterTrapUnit(focus)))
                         focus.Target();
 
                     if (me.GotAlivePet)
@@ -3628,7 +4119,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         WoWPetControl.Attack(petTarget);
                     }
 
-                    if (PositionBackline(settings.RangedStandoffDistance, leader, me, focus))
+                    if (PositionBackline(settings.RangedStandoffDistance, leader, me, focus, suppressCloseRetreat: needsPeelNearTank))
                         return RunStatus.Success;
                 }
 
@@ -3638,18 +4129,44 @@ namespace CopilotBuddy.Bots.PartyGrind
             return RunStatus.Failure;
         }
 
-        private bool PositionBackline(float standoffDistance, SquadLeaderState? leader, LocalPlayer me, WoWUnit? selectedTarget = null)
+        internal static float GetRangedRetreatExitRange(float combatReach)
+        {
+            float enterRange = Math.Max(8.5f, combatReach + 5.0f);
+            return Math.Max(14.0f, enterRange + 4.5f);
+        }
+
+        internal static bool ShouldRetreatRangedFromCloseTarget(
+            SquadRole role,
+            bool engaged,
+            bool inLineOfSpellSight,
+            float targetDistance,
+            float combatReach,
+            bool wasRetreating)
+        {
+            if (role is not (SquadRole.DpsRanged or SquadRole.Healer) || !engaged || !inLineOfSpellSight)
+                return false;
+
+            float enterRange = Math.Max(8.5f, combatReach + 5.0f);
+            float exitRange = GetRangedRetreatExitRange(combatReach);
+            float threshold = wasRetreating ? exitRange : enterRange;
+            return targetDistance <= threshold;
+        }
+
+        private bool PositionBackline(float standoffDistance, SquadLeaderState? leader, LocalPlayer me, WoWUnit? selectedTarget = null, bool suppressCloseRetreat = false)
         {
             if (leader == null || !leader.HasValidMap || leader.MapId != me.MapId || leader.IsDead || leader.IsGhost)
+            {
+                _wasRetreatingFromCloseTarget = false;
                 return false;
+            }
 
             if (SquadContext.IsDungeonModeActive && !global::Bots.DungeonBuddy.Helpers.ScriptHelpers.MovementEnabled)
+            {
+                _wasRetreatingFromCloseTarget = false;
                 return false;
+            }
 
             if (me.IsCasting || me.ChanneledCastingSpellId != 0)
-                return false;
-
-            if (_activeCombatRoutine != null)
                 return false;
 
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
@@ -3662,23 +4179,40 @@ namespace CopilotBuddy.Bots.PartyGrind
                     : null;
             }
 
+            bool hasValidGuard = guardTarget != null && guardTarget.IsValid && !guardTarget.Dead && !guardTarget.IsFriendly;
+            bool engaged = hasValidGuard && (me.Combat || guardTarget!.Combat || guardTarget.IsTargetingMyPartyMember);
+            bool inLos = hasValidGuard && guardTarget!.InLineOfSpellSight;
+            bool closeRetreatNeeded = !suppressCloseRetreat && hasValidGuard && ShouldRetreatRangedFromCloseTarget(
+                settings.Role, engaged, inLos, (float)guardTarget!.Distance, guardTarget.CombatReach, _wasRetreatingFromCloseTarget);
+
+            if (!closeRetreatNeeded)
+            {
+                if (_wasRetreatingFromCloseTarget)
+                {
+                    _wasRetreatingFromCloseTarget = false;
+                    Navigator.Clear();
+                    WoWMovement.MoveStop();
+                }
+
+                if (_activeCombatRoutine != null)
+                    return false;
+            }
+
             bool indoorDungeon = SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me);
             var (effectiveTankKnown, effectiveTankPos) = TryGetEffectiveTankPosition(leader, me.MapId);
             var tankPos = effectiveTankKnown ? effectiveTankPos : new WoWPoint(leader.X, leader.Y, leader.Z);
             BacklineCornerAction cornerAction = BacklineCornerAction.None;
 
-            if (guardTarget != null && guardTarget.IsValid && !guardTarget.Dead && !guardTarget.IsFriendly)
+            if (hasValidGuard)
             {
-                bool engaged = me.Combat || guardTarget.Combat || guardTarget.IsTargetingMyPartyMember;
                 float engageRange = settings.Role == SquadRole.Healer ? BacklineCombatRangeHealer : BacklineCombatRangeRanged;
-                bool inLos = guardTarget.InLineOfSpellSight;
-                if (ShouldYieldBacklineToCombat(engaged, (float)guardTarget.Distance, inLos, engageRange))
+                if (!closeRetreatNeeded && ShouldYieldBacklineToCombat(engaged, (float)guardTarget!.Distance, inLos, engageRange))
                 {
                     _wasMovingToBackline = false;
                     return false;
                 }
 
-                if (indoorDungeon)
+                if (indoorDungeon && !closeRetreatNeeded)
                 {
                     float distanceToTank = effectiveTankKnown ? (float)me.Location.Distance(effectiveTankPos) : 0f;
                     cornerAction = EvaluateEngagedNoLosBacklineAction(
@@ -3691,21 +4225,16 @@ namespace CopilotBuddy.Bots.PartyGrind
                         _wasMovingToBackline = false;
                         return false;
                     }
-                    if (cornerAction == BacklineCornerAction.MoveTowardTankForLos)
-                    {
-                        _latchedBacklinePos = WoWPoint.Zero;
-                        _wasMovingToBackline = true;
-                        SquadPartySyncService.LogAction("Moving around corner to Tank for line of sight");
-                        MoveResult moveResult = Navigator.MoveTo(effectiveTankPos, "Moving to Tank for line of sight");
-                        if (moveResult == MoveResult.PathGenerationFailed || moveResult == MoveResult.Failed)
-                        {
-                            _wasMovingToBackline = false;
-                            return false;
-                        }
-                        return true;
-                    }
                 }
             }
+
+            IReadOnlyList<WoWPoint> idleHostileLocations = indoorDungeon
+                ? SquadTankBridge.GetIdleHostileUnits().Select(u => u.Location).ToArray()
+                : Array.Empty<WoWPoint>();
+
+            bool IsBacklineCandidateSafe(WoWPoint candidate) =>
+                !global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(candidate) &&
+                SquadTankBridge.IsPointSafeFromIdleHostiles(candidate, idleHostileLocations, 22f, me.Location);
 
             WoWPoint? focusPos = null;
             if (selectedTarget != null && selectedTarget.IsValid && !selectedTarget.Dead)
@@ -3726,10 +4255,10 @@ namespace CopilotBuddy.Bots.PartyGrind
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             WoWPoint slotPos;
             if (_latchedBacklinePos != WoWPoint.Zero &&
-                (!indoorDungeon || !focusPos.HasValue || (_latchedBacklinePos.Distance(focusPos.Value) >= 16f &&
+                (!indoorDungeon || (IsBacklineCandidateSafe(_latchedBacklinePos) && (!focusPos.HasValue || (_latchedBacklinePos.Distance(focusPos.Value) >= 16f &&
                     (!_latchedBacklineHasLos || ObjectManager.Executor == null || Styx.WoWInternals.World.GameWorld.IsInLineOfSpellSight(
                         new WoWPoint(_latchedBacklinePos.X, _latchedBacklinePos.Y, _latchedBacklinePos.Z + 1.5f),
-                        new WoWPoint(focusPos.Value.X, focusPos.Value.Y, focusPos.Value.Z + 1.5f))))) &&
+                        new WoWPoint(focusPos.Value.X, focusPos.Value.Y, focusPos.Value.Z + 1.5f))))))) &&
                 IsBacklineLatchValid(_latchedBacklineTargetGuid, latchGuid, _latchedBacklineTankPos, tankPos, _latchedBacklineUntilMs, now))
             {
                 slotPos = _latchedBacklinePos;
@@ -3748,7 +4277,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         ? candidate => Navigator.NavigationProvider != null && Navigator.CanNavigateFully(me.Location, candidate)
                         : null;
                     slotPos = SquadFormationService.ComputeDungeonStandoffPosition(
-                        tankPos, leader.Facing, focusPos, leader.Breadcrumbs, leader.MapId, standoffDistance, slotIdx, slotCount, losCheck, reachableCheck);
+                        tankPos, leader.Facing, focusPos, leader.Breadcrumbs, leader.MapId, standoffDistance, slotIdx, slotCount, losCheck, reachableCheck, IsBacklineCandidateSafe);
                 }
                 else
                 {
@@ -3768,29 +4297,118 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _latchedBacklineUntilMs = slotHasLos ? now + BacklineLatchMs : now + 1500L;
             }
 
-            if (slotPos == WoWPoint.Zero || (cornerAction == BacklineCornerAction.YieldToCombatRoutine && !_latchedBacklineHasLos))
+            bool IsBacklineRouteSafe(WoWPoint destination, WoWPoint? focusHazardCenter)
             {
-                _wasMovingToBackline = false;
-                return false;
+                if (!IsBacklineCandidateSafe(destination))
+                    return false;
+                if (!indoorDungeon)
+                    return true;
+
+                WoWPoint[]? routeWaypoints = Navigator.IsNavigatorLoaded
+                    ? Navigator.ComputeRawPath(me.Location, destination, out _)
+                    : null;
+                IReadOnlyList<WoWPoint> pathCheckPoints = routeWaypoints is { Length: > 0 }
+                    ? routeWaypoints
+                    : new[] { destination };
+
+                if (!SquadTankBridge.IsTankChasePathSafe(me.Location, pathCheckPoints, idleHostileLocations, 20f))
+                    return false;
+
+                if (!engaged)
+                    return true;
+
+                var activeAvoids = global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.Avoids
+                    .Where(a => a != null && a.IsValid && a.Radius > 0f && a.Location != WoWPoint.Zero)
+                    .Select(a => new global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.AvoidZone(a.Location, a.Radius))
+                    .ToArray();
+
+                return !DoesBacklinePathCrossBossOrHazard(
+                    me.Location,
+                    destination,
+                    focusHazardCenter,
+                    hasValidGuard ? guardTarget!.CombatReach : 0f,
+                    activeAvoids,
+                    routeWaypoints);
             }
 
-            float distanceToSlot = indoorDungeon ? (float)me.Location.Distance(slotPos) : me.Location.Distance2D(slotPos);
-            BacklineMovement movement = EvaluateBacklineMovement(distanceToSlot, _wasMovingToBackline, _reachedBacklineAtMs, now, out _reachedBacklineAtMs);
-            if (movement == BacklineMovement.MoveToSlot)
+            if (cornerAction == BacklineCornerAction.MoveTowardTankForLos &&
+                (slotPos == WoWPoint.Zero || !_latchedBacklineHasLos))
             {
+                if (!IsBacklineRouteSafe(effectiveTankPos, focusPos))
+                {
+                    if (_wasMovingToBackline || _wasRetreatingFromCloseTarget || me.IsMoving)
+                    {
+                        Navigator.Clear();
+                        WoWMovement.MoveStop();
+                    }
+                    _latchedBacklinePos = WoWPoint.Zero;
+                    _wasMovingToBackline = false;
+                    return false;
+                }
+                _latchedBacklinePos = WoWPoint.Zero;
                 _wasMovingToBackline = true;
-                SquadPartySyncService.LogAction("Moving to backline position");
-                MoveResult moveResult = Navigator.MoveTo(slotPos, "Holding backline standoff");
+                SquadPartySyncService.LogAction("Moving around corner to Tank for line of sight");
+                MoveResult moveResult = Navigator.MoveTo(effectiveTankPos, "Moving to Tank for line of sight");
                 if (moveResult == MoveResult.PathGenerationFailed || moveResult == MoveResult.Failed)
                 {
-                    _latchedBacklinePos = WoWPoint.Zero;
                     _wasMovingToBackline = false;
                     return false;
                 }
                 return true;
             }
 
+            float requiredSafeDistance = hasValidGuard ? GetRangedRetreatExitRange(guardTarget!.CombatReach) : 14.0f;
+            if (slotPos == WoWPoint.Zero ||
+                (closeRetreatNeeded && focusPos.HasValue && slotPos.Distance(focusPos.Value) < requiredSafeDistance) ||
+                (cornerAction == BacklineCornerAction.YieldToCombatRoutine && !_latchedBacklineHasLos))
+            {
+                _wasMovingToBackline = false;
+                _wasRetreatingFromCloseTarget = false;
+                return false;
+            }
+
+            float distanceToSlot = indoorDungeon ? (float)me.Location.Distance(slotPos) : me.Location.Distance2D(slotPos);
+            float closeRetreatStopDistance = MathF.Max(BacklineExitDistance, Navigator.PathPrecision + 0.25f);
+            BacklineMovement movement = closeRetreatNeeded
+                ? (distanceToSlot > closeRetreatStopDistance ? BacklineMovement.MoveToSlot : BacklineMovement.HoldPosition)
+                : EvaluateBacklineMovement(distanceToSlot, _wasMovingToBackline, _reachedBacklineAtMs, now, out _reachedBacklineAtMs);
+            if (movement == BacklineMovement.MoveToSlot)
+            {
+                if (indoorDungeon && !IsBacklineRouteSafe(slotPos, closeRetreatNeeded ? null : focusPos))
+                {
+                    if (_wasMovingToBackline || _wasRetreatingFromCloseTarget || me.IsMoving)
+                    {
+                        Navigator.Clear();
+                        WoWMovement.MoveStop();
+                    }
+                    _latchedBacklinePos = WoWPoint.Zero;
+                    _wasMovingToBackline = false;
+                    _wasRetreatingFromCloseTarget = false;
+                    return false;
+                }
+
+                _wasMovingToBackline = true;
+                if (closeRetreatNeeded)
+                    _wasRetreatingFromCloseTarget = true;
+                SquadPartySyncService.LogAction(closeRetreatNeeded ? "Retreating to ranged backline" : "Moving to backline position");
+                MoveResult moveResult = Navigator.MoveTo(slotPos, "Holding backline standoff");
+                if (moveResult == MoveResult.PathGenerationFailed || moveResult == MoveResult.Failed)
+                {
+                    _latchedBacklinePos = WoWPoint.Zero;
+                    _wasMovingToBackline = false;
+                    _wasRetreatingFromCloseTarget = false;
+                    return false;
+                }
+                return true;
+            }
+
             _wasMovingToBackline = false;
+            if (_wasRetreatingFromCloseTarget)
+            {
+                _wasRetreatingFromCloseTarget = false;
+                Navigator.Clear();
+                WoWMovement.MoveStop();
+            }
             return false;
         }
 
@@ -3851,17 +4469,100 @@ namespace CopilotBuddy.Bots.PartyGrind
             return wasMoving ? BacklineMovement.MoveToSlot : BacklineMovement.HoldPosition;
         }
 
+        internal static bool DoesBacklinePathCrossBossOrHazard(
+            WoWPoint from,
+            WoWPoint destination,
+            WoWPoint? bossLocation,
+            float bossCombatReach,
+            IReadOnlyList<global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.AvoidZone>? avoids,
+            IReadOnlyList<WoWPoint>? routeWaypoints = null)
+        {
+            if (from == WoWPoint.Zero || destination == WoWPoint.Zero || from.Distance2D(destination) <= 0.5f)
+                return false;
+
+            float bossClearance = bossLocation.HasValue && bossLocation.Value != WoWPoint.Zero
+                ? MathF.Max(10f, bossCombatReach + 7f)
+                : 0f;
+            bool checkBoss = bossClearance > 0f && from.Distance2D(bossLocation!.Value) >= bossClearance;
+
+            bool SegmentCrossesObstacle(WoWPoint segStart, WoWPoint segEnd)
+            {
+                float segLength = segStart.Distance2D(segEnd);
+                if (segLength <= 0.25f)
+                    return false;
+
+                if (checkBoss)
+                {
+                    float dist = SquadDungeonService.DistanceToCorridorSegment(
+                        bossLocation!.Value, segStart, segEnd, out float alongTrack, out float projectedZ);
+                    if (dist <= bossClearance && alongTrack > 0f && alongTrack <= segLength &&
+                        MathF.Abs(bossLocation.Value.Z - projectedZ) <= 8f)
+                        return true;
+                }
+
+                if (avoids != null)
+                {
+                    foreach (var avoid in avoids)
+                    {
+                        if (avoid.Location == WoWPoint.Zero || avoid.Radius <= 0f)
+                            continue;
+                        if (from.Distance2D(avoid.Location) <= avoid.Radius + 0.5f)
+                            continue;
+
+                        float dist = SquadDungeonService.DistanceToCorridorSegment(
+                            avoid.Location, segStart, segEnd, out float alongTrack, out float projectedZ);
+                        if (dist <= avoid.Radius + 1.5f && alongTrack > 0f && alongTrack <= segLength &&
+                            MathF.Abs(avoid.Location.Z - projectedZ) <= 8f)
+                            return true;
+                    }
+                }
+
+                return false;
+            }
+
+            if (routeWaypoints != null && routeWaypoints.Count > 1)
+            {
+                WoWPoint cursor = from;
+                for (int i = 0; i < routeWaypoints.Count; i++)
+                {
+                    WoWPoint wp = routeWaypoints[i];
+                    if (wp == WoWPoint.Zero || cursor.Distance2D(wp) <= 0.25f)
+                        continue;
+                    if (SegmentCrossesObstacle(cursor, wp))
+                        return true;
+                    cursor = wp;
+                }
+                if (cursor.Distance2D(destination) > 0.25f && SegmentCrossesObstacle(cursor, destination))
+                    return true;
+                return false;
+            }
+
+            return SegmentCrossesObstacle(from, destination);
+        }
+
+        internal static bool CanPrepareMissingPetDuringPull(bool inDungeon, bool hasLivingPet, bool hasPetClass,
+            bool leaderReady, bool idlePullTarget) =>
+            inDungeon && !hasLivingPet && hasPetClass && leaderReady && idlePullTarget;
+
         private static bool RunPreCombatBuffBehavior()
         {
             var me = StyxWoW.Me;
             if (me == null || me.Combat || me.Dead || me.IsGhost || me.Mounted)
                 return false;
 
-            if (SquadContext.ActivePullCommitGuid != 0)
-                return false;
-
             var leader = SquadContext.GetLeaderStateSnapshot();
-            if (leader != null && (leader.InCombat || leader.FocusTargetGuid != 0 || leader.IsWaitingForFollower))
+            var pullTarget = leader?.FocusTargetGuid > 0
+                ? ObjectManager.GetObjectByGuid<WoWUnit>(leader.FocusTargetGuid) : null;
+            bool petPreparation = CanPrepareMissingPetDuringPull(
+                SquadPetGuard.Active, me.GotAlivePet,
+                me.Class == WoWClass.Hunter || me.Class == WoWClass.Warlock ||
+                    (me.Class == WoWClass.Mage && SpellManager.HasSpell("Summon Water Elemental")),
+                leader != null && !leader.InCombat && !leader.IsWaitingForFollower,
+                pullTarget != null && pullTarget.IsValid && !pullTarget.Dead && pullTarget.Attackable &&
+                    !pullTarget.IsFriendly && !pullTarget.Combat && !pullTarget.IsTargetingMeOrPet &&
+                    !pullTarget.IsTargetingMyPartyMember);
+            if (!petPreparation && (SquadContext.ActivePullCommitGuid != 0 ||
+                (leader != null && (leader.InCombat || leader.FocusTargetGuid != 0 || leader.IsWaitingForFollower))))
                 return false;
 
             var preBuff = RoutineManager.Current?.PreCombatBuffBehavior;
@@ -3880,6 +4581,34 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return RunStatus.Failure;
 
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
+            bool localPrePullCcActive = SquadPrePullCrowdControl.GetLocalControlledTargetGuid() != 0;
+            var leader = SquadContext.GetLeaderStateSnapshot();
+            bool squadPrePullCcHoldActive = localPrePullCcActive ||
+                (settings.Role != SquadRole.TankLeader &&
+                 SquadContext.IsDungeonModeActive &&
+                 leader?.Members?.Any(member => member.PrePullCcTargetGuid != 0) == true);
+            if (squadPrePullCcHoldActive)
+            {
+                ulong activeFocusGuid = focusGuid != 0 ? focusGuid : leader?.FocusTargetGuid ?? 0UL;
+                var activeFocus = activeFocusGuid != 0
+                    ? ObjectManager.GetObjectByGuid<WoWUnit>(activeFocusGuid)
+                    : null;
+                bool focusReservedForCc = activeFocusGuid != 0 && leader?.Members?.Any(member =>
+                    member.PrePullCcTargetGuid == activeFocusGuid) == true;
+                if (localPrePullCcActive &&
+                    (activeFocus == null || !activeFocus.IsValid || activeFocus.Dead || activeFocus.IsCrowdControlled || focusReservedForCc))
+                    return RunStatus.Success;
+                bool focusEngaged = activeFocus != null &&
+                    (activeFocus.Combat || activeFocus.IsTargetingMyPartyMember || activeFocus.IsTargetingMeOrPet);
+                bool onlyLocalPrePullCcCombat = localPrePullCcActive &&
+                    !SquadPrePullCrowdControl.HasUnrelatedHostileTargetingMe(
+                        me,
+                        SquadPrePullCrowdControl.GetLocalControlledTargetGuid(),
+                        activeFocusGuid);
+                if (settings.Role != SquadRole.TankLeader && !focusEngaged && (!me.Combat || onlyLocalPrePullCcCombat))
+                    return RunStatus.Success;
+            }
+
             if (!me.Combat && IsBossPullBlocked(settings, SquadContext.GetLeaderStateSnapshot(), me))
             {
                 var target = focusGuid == 0 ? me.CurrentTarget : ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid);
@@ -3893,6 +4622,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                                      me.CurrentTarget != null &&
                                      me.CurrentTarget.IsValid &&
                                      !me.CurrentTarget.Dead &&
+                                     !me.CurrentTarget.IsCrowdControlled &&
+                                     !IsTargetProtectedForPullFocus(me.CurrentTargetGuid, focusGuid) &&
                                      me.CurrentTarget.Combat &&
                                      !me.CurrentTarget.IsFriendly &&
                                      (me.IsCasting || me.ChanneledCastingSpellId != 0 || _activeCombatRoutine != null);
@@ -3925,11 +4656,19 @@ namespace CopilotBuddy.Bots.PartyGrind
                                   me.CurrentTarget != null &&
                                   (me.CurrentTarget.Combat || me.CurrentTarget.IsTargetingMyPartyMember || me.CurrentTarget.CurrentTargetGuid != 0));
 
+            bool isDungeonInMap = SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me);
+            bool guardTankCombat = settings.Role == SquadRole.TankLeader && isDungeonInMap &&
+                (me.Combat || me.CurrentTarget?.Combat == true || me.CurrentTarget?.IsTargetingMyPartyMember == true ||
+                 me.CurrentTarget?.IsTargetingMeOrPet == true);
+            bool guardFollowerCombat = settings.Role != SquadRole.TankLeader && isDungeonInMap && treatAsCombat;
+            if (guardTankCombat)
+                SquadTankBridge.StopUnsafeTankCombatMove();
+
             Composite? buffBehavior = treatAsCombat ? routine.CombatBuffBehavior : routine.PullBuffBehavior;
             if (buffBehavior != null)
             {
                 _combatBuffTicked = true;
-                RunStatus buffStatus = TickRoutine(ref _activeCombatBuffRoutine, buffBehavior);
+                RunStatus buffStatus = TickTankGuardedRoutine(ref _activeCombatBuffRoutine, buffBehavior, guardTankCombat, guardFollowerCombat, settings.Role);
                 if (buffStatus == RunStatus.Running)
                     return RunStatus.Running;
             }
@@ -3944,24 +4683,258 @@ namespace CopilotBuddy.Bots.PartyGrind
             SquadPartySyncService.LogAction((treatAsCombat ? "Combat routine" : "Pull routine") +
                 (me.CurrentTarget != null ? ": " + me.CurrentTarget.Name : string.Empty));
             _combatTicked = true;
-            RunStatus status = TickRoutine(ref _activeCombatRoutine, behavior);
+            RunStatus status = TickTankGuardedRoutine(ref _activeCombatRoutine, behavior, guardTankCombat, guardFollowerCombat, settings.Role);
             return status == RunStatus.Failure ? RunStatus.Success : status;
+        }
+
+        internal static DungeonTankFollowAction EvaluateDungeonTankFollowAction(
+            SquadRole role,
+            float distanceToTank,
+            bool tankInLineOfSight,
+            float standoffDistance) =>
+            EvaluateDungeonTankFollowAction(role, distanceToTank, tankInLineOfSight, standoffDistance, float.PositiveInfinity);
+
+        internal static DungeonTankFollowAction EvaluateDungeonTankFollowAction(
+            SquadRole role,
+            float distanceToTank,
+            bool tankInLineOfSight,
+            float standoffDistance,
+            float maxPullGatherDistance)
+        {
+            bool hasFiniteGatherLimit = maxPullGatherDistance > 0f && !float.IsPositiveInfinity(maxPullGatherDistance);
+            if (role is SquadRole.DpsRanged or SquadRole.Healer)
+            {
+                float followStandoff = Math.Clamp(standoffDistance, 14f, 20f);
+                float moveThreshold = followStandoff + 4.0f;
+                float stopThreshold = followStandoff + 1.0f;
+                if (hasFiniteGatherLimit)
+                {
+                    float gatherSafeMove = MathF.Max(10.0f, maxPullGatherDistance - 3.5f);
+                    moveThreshold = MathF.Min(moveThreshold, gatherSafeMove);
+                    stopThreshold = MathF.Min(stopThreshold, MathF.Max(8.5f, moveThreshold - 2.0f));
+                }
+                bool shouldMove = tankInLineOfSight
+                    ? distanceToTank > moveThreshold
+                    : distanceToTank > 10.0f;
+                if (shouldMove)
+                    return DungeonTankFollowAction.Move;
+                if (tankInLineOfSight && distanceToTank <= stopThreshold)
+                    return DungeonTankFollowAction.Stop;
+                return DungeonTankFollowAction.Keep;
+            }
+
+            float meleeMoveThreshold = hasFiniteGatherLimit
+                ? MathF.Min(10.0f, MathF.Max(6.5f, maxPullGatherDistance - 3.5f))
+                : 10.0f;
+            if (distanceToTank > meleeMoveThreshold)
+                return DungeonTankFollowAction.Move;
+            if (distanceToTank <= 5.5f)
+                return DungeonTankFollowAction.Stop;
+            return DungeonTankFollowAction.Keep;
+        }
+
+        internal static float? ResolveDungeonFollowStandoffDistance(float standoffDistance, float maxPullGatherDistance)
+        {
+            if (maxPullGatherDistance > 0f && !float.IsPositiveInfinity(maxPullGatherDistance))
+            {
+                float maxAllowedStandoff = maxPullGatherDistance - 5.5f;
+                if (maxAllowedStandoff < 16.0f)
+                    return null;
+                return MathF.Min(standoffDistance, maxAllowedStandoff);
+            }
+            return standoffDistance;
+        }
+
+        internal static WoWPoint SelectDungeonTankFollowDestination(
+            WoWPoint currentLocation,
+            WoWPoint tankLocation,
+            bool tankInLineOfSight,
+            bool tankPointSafe,
+            WoWPoint computedBackGoal,
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            uint mapId,
+            float pathPrecision,
+            Func<WoWPoint, bool> isPointSafe,
+            Func<WoWPoint, bool>? isPathSafe = null)
+        {
+            bool IsGoalUsable(WoWPoint pt) =>
+                pt != WoWPoint.Zero && isPointSafe(pt) && (isPathSafe == null || isPathSafe(pt));
+
+            float minProgressDist = MathF.Max(3.5f, pathPrecision + 1.0f);
+            if (IsGoalUsable(computedBackGoal) &&
+                (tankInLineOfSight ||
+                 computedBackGoal.Distance(currentLocation) > minProgressDist))
+            {
+                return computedBackGoal;
+            }
+
+            if (breadcrumbs != null && breadcrumbs.Count > 0)
+            {
+                float currentDistToTank = currentLocation.Distance(tankLocation);
+                float minStepFromMe = MathF.Max(2.5f, pathPrecision + 0.5f);
+                WoWPoint? bestCrumb = null;
+                float bestCrumbTankDist = float.MaxValue;
+                foreach (var bc in breadcrumbs)
+                {
+                    if (bc.MapId != mapId)
+                        continue;
+                    var bcPt = new WoWPoint(bc.X, bc.Y, bc.Z);
+                    float distFromMe = bcPt.Distance(currentLocation);
+                    if (distFromMe < minStepFromMe)
+                        continue;
+                    float distToTank = bcPt.Distance(tankLocation);
+                    if (distToTank > currentDistToTank - 2.0f || distToTank < 4.0f)
+                        continue;
+                    if (distToTank >= bestCrumbTankDist)
+                        continue;
+                    if (IsGoalUsable(bcPt))
+                    {
+                        bestCrumb = bcPt;
+                        bestCrumbTankDist = distToTank;
+                    }
+                }
+
+                if (bestCrumb.HasValue)
+                    return bestCrumb.Value;
+            }
+
+            return tankLocation;
+        }
+
+        internal static bool ShouldBlockRangedRoutineMove(
+            WoWPoint currentLocation,
+            WoWPoint destination,
+            WoWPoint? targetLocation,
+            bool targetInLineOfSight,
+            float currentTargetDistance,
+            IReadOnlyList<WoWPoint> idleHostiles,
+            bool destinationInAvoidance)
+        {
+            if (destinationInAvoidance)
+                return true;
+
+            if (!SquadTankBridge.IsPointSafeFromIdleHostiles(destination, idleHostiles, 22f, currentLocation))
+                return true;
+
+            if (targetLocation.HasValue && targetInLineOfSight && currentTargetDistance <= 29.5f &&
+                destination.Distance(targetLocation.Value) < currentLocation.Distance(targetLocation.Value) - 0.5f)
+                return true;
+
+            return false;
+        }
+
+        private static RunStatus TickTankGuardedRoutine(
+            ref Composite? active,
+            Composite behavior,
+            bool guardTank,
+            bool guardFollower = false,
+            SquadRole role = SquadRole.DpsMelee)
+        {
+            if (!guardTank && !guardFollower)
+                return TickRoutine(ref active, behavior);
+
+            var previous = Navigator.ScopedMoveGuard;
+            Navigator.ScopedMoveGuard = destination =>
+            {
+                if (previous != null && !previous(destination))
+                    return false;
+                if (guardTank)
+                {
+                    if (SquadTankBridge.IsSafeTankCombatMove(destination))
+                        return true;
+                }
+                else if (guardFollower)
+                {
+                    var me = StyxWoW.Me;
+                    if (me == null)
+                        return true;
+                    var idleHostiles = SquadTankBridge.GetIdleHostileUnits(me.CurrentTargetGuid).Select(u => u.Location).ToArray();
+                    bool destInAvoid = global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(destination);
+                    if (role is SquadRole.DpsRanged or SquadRole.Healer)
+                    {
+                        var target = me.CurrentTarget;
+                        WoWPoint? targetPos = target != null && target.IsValid && !target.Dead ? target.Location : null;
+                        bool inLos = target != null && target.IsValid && target.InLineOfSpellSight;
+                        float targetDist = target != null && target.IsValid ? (float)target.Distance : float.MaxValue;
+                        if (!ShouldBlockRangedRoutineMove(me.Location, destination, targetPos, inLos, targetDist, idleHostiles, destInAvoid))
+                            return true;
+                    }
+                    else if (!destInAvoid && SquadTankBridge.IsPointSafeFromIdleHostiles(destination, idleHostiles, 20f, me.Location))
+                    {
+                        return true;
+                    }
+                }
+                if (StyxWoW.Me?.IsMoving == true)
+                {
+                    Navigator.Clear();
+                    WoWMovement.MoveStop();
+                }
+                return false;
+            };
+            ulong oldTarget = 0UL;
+            try
+            {
+                oldTarget = StyxWoW.Me?.CurrentTargetGuid ?? 0UL;
+                return TickRoutine(ref active, behavior);
+            }
+            finally
+            {
+                Navigator.ScopedMoveGuard = previous;
+                DiagnosticLog.TryWrite(() =>
+                {
+                    ulong newTarget = StyxWoW.Me?.CurrentTargetGuid ?? 0UL;
+                    if (oldTarget != newTarget)
+                        Logging.WriteDiagnostic("[Dungeon Tank Decision] routine-target old={0} new={1} coordinatorFocus={2}",
+                            oldTarget, newTarget, SquadContext.GetLeaderStateSnapshot()?.FocusTargetGuid ?? 0UL);
+                });
+            }
+        }
+
+        internal static (bool IsDead, bool IsGhost) GetMemberLifeState(
+            bool dead, bool ghost, bool spiritOfRedemption, bool inWorldTransition) =>
+            ((spiritOfRedemption || (dead && !ghost)) && !inWorldTransition,
+             ghost && !spiritOfRedemption && !inWorldTransition);
+
+        internal static bool IsSpiritOfRedemption(WoWClass playerClass, ShapeshiftForm form, bool hasSpiritAura) =>
+            playerClass == WoWClass.Priest && (form == ShapeshiftForm.SpiritOfRedemption || hasSpiritAura);
+
+        internal static bool IsSpiritOfRedemption(WoWUnit? unit)
+        {
+            if (unit == null || unit.Class != WoWClass.Priest)
+                return false;
+            var form = unit.Shapeshift;
+            return IsSpiritOfRedemption(unit.Class, form,
+                form != ShapeshiftForm.SpiritOfRedemption && unit.HasAura(27827));
         }
 
         private static bool IsRestingPhaseActive()
         {
             var me = StyxWoW.Me;
-            if (me == null || me.Combat || me.Dead || me.IsGhost || me.IsSwimming)
+            if (me == null || me.Combat || me.Dead || me.IsGhost || me.IsSwimming || IsSpiritOfRedemption(me))
                 return false;
 
             var leader = SquadContext.GetLeaderStateSnapshot();
             if (leader?.AwaitingCompletionLoot == true && FindEligibleLoot() != null)
                 return false;
 
-            bool partyMemberInCombat = leader?.Members?.Any(m => m.Guid != me.Guid && m.IsConnected && !m.IsDead && !m.IsGhost && m.IsInCombat) == true;
-            if (HostilesNearbyForRest(out bool hostileAggroNearby, out bool hostileInMeleeRange) &&
-                ShouldDeferRest(hostileAggroNearby, hostileInMeleeRange, partyMemberInCombat))
+            bool partyMemberInCombat = HasLivingAllyInCombat(leader, me.Guid);
+            HostilesNearbyForRest(out bool hostileAggroNearby, out bool hostileInMeleeRange,
+                out WoWUnit? nearestThreat, out float nearestDistance);
+            if (ShouldDeferRest(hostileAggroNearby, hostileInMeleeRange, partyMemberInCombat))
+            {
+                if (SquadContext.IsDungeonModeActive &&
+                    (leader?.Phase == SquadPhase.Resting || SquadContext.GetLocalMemberStateSnapshot()?.NeedsRest == true) &&
+                    RestGateDiagnostic.TryAcquire(Environment.TickCount64))
+                {
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                        "[Dungeon Rest Gate] owner={0} phase={1} localNeedsRest={2} health={3:F1} mana={4:F1} combat={5} partyCombat={6} hostileAggro={7} hostileMelee={8} position={9} threat={10}:{11} threatDistance={12:F1} threatPosition={13}",
+                        me.Name, leader?.Phase.ToString() ?? "none", SquadContext.GetLocalMemberStateSnapshot()?.NeedsRest == true,
+                        me.HealthPercent, me.ManaPercent, me.Combat, partyMemberInCombat,
+                        hostileAggroNearby, hostileInMeleeRange, me.Location, nearestThreat?.Name ?? "none",
+                        nearestThreat?.Guid ?? 0UL, nearestThreat == null ? -1f : nearestDistance, nearestThreat?.Location));
+                }
                 return false;
+            }
 
             if (leader != null && leader.Phase == SquadPhase.Resting)
                 return true;
@@ -3978,6 +4951,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                 ? SquadDungeonService.GetBossReadinessManaPercent(settings)
                 : 0;
 
+        internal static bool ShouldDrinkDuringRest(bool usesMana, float currentManaPct, int manaTarget, bool hasDrinkAura) =>
+            usesMana && currentManaPct < manaTarget && !hasDrinkAura;
+
         private static RunStatus RunRestBehavior()
         {
             SquadPartySyncService.LogAction("Resting");
@@ -3988,11 +4964,22 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return RunStatus.Failure;
             }
 
-            if (me.IsMoving)
+            bool dungeonRest = SquadContext.IsDungeonModeActive;
+            if (me.IsMoving || (dungeonRest && Navigator.HasActivePath))
+            {
+                if (dungeonRest)
+                    Navigator.Clear();
                 WoWMovement.MoveStop();
+                if (dungeonRest)
+                    return RunStatus.Success;
+            }
 
             if (me.Mounted)
+            {
                 Mount.Dismount("Resting");
+                if (dungeonRest)
+                    return RunStatus.Success;
+            }
 
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
             if (SquadProvisioningService.TryConjureForSelf(settings))
@@ -4005,10 +4992,26 @@ namespace CopilotBuddy.Bots.PartyGrind
             float currentManaPct = isDruid && me.MaxMana > 0 ? (float)me.ManaPercent : (float)me.PowerPercent;
             int manaTarget = Math.Max(settings.ResumeRestManaPct,
                 GetBossRecoveryManaTarget(settings, SquadContext.GetLeaderStateSnapshot(), me));
-            if (usesMana && currentManaPct < manaTarget && !me.HasAura("Drink") && !me.HasAura("Refreshment"))
+            bool hasDrinkAura = me.HasAura("Drink") || me.HasAura("Refreshment");
+            bool shouldDrink = ShouldDrinkDuringRest(usesMana, currentManaPct, manaTarget, hasDrinkAura);
+            if (dungeonRest && RestDiagnostic.TryAcquire(Environment.TickCount64))
+            {
+                DiagnosticLog.TryWrite(() =>
+                {
+                    var drink = Consumable.GetBestDrink(false);
+                    Logging.WriteDiagnostic("[Dungeon Rest Decision] owner={0} mana={1:F1} target={2} powerType={3} form={4} drinkAura={5} candidate={6} shouldDrink={7} noDrink={8}",
+                        me.Name, currentManaPct, manaTarget, me.PowerType, me.Shapeshift, hasDrinkAura,
+                        drink?.Name ?? "none", shouldDrink, Rest.NoDrink);
+                });
+            }
+            if (shouldDrink)
             {
                 if (isDruid && me.Shapeshift != ShapeshiftForm.Normal)
+                {
                     Mount.ClearShapeshift();
+                    if (dungeonRest)
+                        return RunStatus.Success;
+                }
 
                 if (me.PowerType == WoWPowerType.Mana || me.Shapeshift == ShapeshiftForm.Normal)
                     Rest.DrinkImmediate();
@@ -4030,7 +5033,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (me == null || me.Combat || me.Dead || me.IsGhost)
                 return false;
 
-            if (_provisioning.IsTradeBusy)
+            if (_provisioning.IsTradeBusy || _provisioning.IsRitualOrTableBusy(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
                 return true;
 
             var leader = SquadContext.GetLeaderStateSnapshot();
@@ -4088,6 +5091,17 @@ namespace CopilotBuddy.Bots.PartyGrind
         private static int _pendingLootInteractCount;
         private static long _lastLootInteractSentUtcMs;
 
+        internal static bool ResetTransientLootOnGenerationChange(
+            ref int observedGeneration, int currentGeneration, Dictionary<ulong, long> retry, System.Action clearPending)
+        {
+            if (observedGeneration == currentGeneration)
+                return false;
+            observedGeneration = currentGeneration;
+            retry.Clear();
+            clearPending();
+            return true;
+        }
+
         private static void ClearPendingLootState()
         {
             _pendingLootGuid = 0UL;
@@ -4128,6 +5142,13 @@ namespace CopilotBuddy.Bots.PartyGrind
         internal static bool IsDungeonMechanismExcludedFromLoot(uint mapId, uint objectEntry) =>
             mapId == 542U && objectEntry == 181982U;
 
+        internal static bool IsScriptMechanismExcludedFromLoot(bool inDungeon, bool hasObjectHandler, bool isChest, bool isAvoidance) =>
+            inDungeon && (isAvoidance || (hasObjectHandler && !isChest));
+
+        private static bool IsScriptObjectExcludedFromLoot(WoWGameObject go, HashSet<uint>? scriptEntries) =>
+            IsScriptMechanismExcludedFromLoot(true, scriptEntries?.Contains(go.Entry) == true, go.IsChest,
+                global::Bots.DungeonBuddy.DungeonManager.IsObjectAvoidanceEntry(go.Entry));
+
         private static void SquadIncludeLootsFilter(List<WoWObject> incomingObjects, HashSet<WoWObject> outgoingObjects)
         {
             LevelBot.LevelbotIncludeLootsFilter(incomingObjects, outgoingObjects);
@@ -4141,11 +5162,14 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             HashSet<uint> scriptEntries = GetDungeonScriptObjectEntries();
             var excludedMechanism = incomingObjects.FirstOrDefault(o =>
-                o is WoWGameObject go && IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry));
+                o is WoWGameObject go && (IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry) ||
+                    IsScriptObjectExcludedFromLoot(go, scriptEntries)));
             if (excludedMechanism != null && LootMechanismDiagnostic.TryAcquire(Environment.TickCount64))
                 DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] loot mechanism excluded: map={0} entry={1} guid={2}",
                     me.MapId, excludedMechanism.Entry, excludedMechanism.Guid));
-            outgoingObjects.RemoveWhere(o => o is WoWGameObject go && IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry));
+            outgoingObjects.RemoveWhere(o => o is WoWGameObject go &&
+                (IsDungeonMechanismExcludedFromLoot(me.MapId, go.Entry) ||
+                 IsScriptObjectExcludedFromLoot(go, scriptEntries)));
             bool chestLooter = IsLocalDesignatedDungeonChestLooter();
             if (!chestLooter)
             {
@@ -4162,6 +5186,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                     continue;
                 bool scriptObject = scriptEntries.Count > 0 && scriptEntries.Contains(gameObj.Entry) &&
                     global::Bots.DungeonBuddy.DungeonManager.IsObjectHandlerSuppressed?.Invoke(gameObj) != true;
+                if (IsScriptObjectExcludedFromLoot(gameObj, scriptEntries))
+                    continue;
                 if (!gameObj.IsChest && !scriptObject)
                     continue;
                 if (gameObj.Locked && !scriptObject)
@@ -4261,6 +5287,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return false;
             bool scriptObject = scriptObjectEntries != null && scriptObjectEntries.Count > 0 &&
                                 scriptObjectEntries.Contains(o.Entry);
+            if (o is WoWGameObject mechanism && SquadContext.IsDungeonModeActive && me != null &&
+                SquadDungeonService.IsInDungeonMap(me) && IsScriptObjectExcludedFromLoot(mechanism, scriptObjectEntries))
+                return false;
             bool allowLocked = allowLockedChest || scriptObject;
             float maxLeaderDistance = MaxLootDistanceFromLeader(o, scriptObject);
             if (leader != null && (me == null || !leader.HasValidMap || !IsSameMapForNavigation(me.MapId, leader.MapId) ||
@@ -4501,7 +5530,8 @@ namespace CopilotBuddy.Bots.PartyGrind
 
                 if (_pullCommittedGuid != 0)
                 {
-                    bool followerCombat = leader?.Members?.Any(m => m.IsConnected && !m.IsDead && !m.IsGhost && m.IsInCombat) == true;
+                    bool followerCombat = leader?.Members?.Any(m => m.IsConnected && !m.IsDead && !m.IsGhost &&
+                        SquadPrePullCrowdControl.CountsAsActiveCombat(m.IsInCombat, m.PrePullCcTargetGuid)) == true;
                     if (followerCombat)
                     {
                         ClearPullCommit();
@@ -4511,6 +5541,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                         var committed = ObjectManager.GetObjectByGuid<WoWUnit>(_pullCommittedGuid);
                         if (committed != null && committed.IsValid && !committed.Dead && !committed.IsFriendly)
                         {
+                            if (SquadPrePullCrowdControl.ShouldHoldPull(committed.Guid, now))
+                            {
+                                if (me.IsMoving)
+                                    WoWMovement.MoveStop();
+                                return RunStatus.Success;
+                            }
+
                             if (me.CurrentTargetGuid != committed.Guid)
                                 committed.Target();
                             if (!me.Combat && isDungeon && !anotherTankDrives)
@@ -4572,12 +5609,21 @@ namespace CopilotBuddy.Bots.PartyGrind
                         return RunStatus.Success;
                     }
 
-                    bool followerCombat = leader?.Members?.Any(m => m.IsConnected && !m.IsDead && !m.IsGhost && m.IsInCombat) == true;
+                    bool followerCombat = leader?.Members?.Any(m => m.IsConnected && !m.IsDead && !m.IsGhost &&
+                        SquadPrePullCrowdControl.CountsAsActiveCombat(m.IsInCombat, m.PrePullCcTargetGuid)) == true;
                     if (!followerCombat && SquadTankBridge.CanInitiatePull(leader, settings.MaxPullGatherDistance))
                     {
-                        WoWUnit? dungeonTarget = Targeting.Instance.FirstUnit;
-                        if (dungeonTarget != null && dungeonTarget.IsValid && !dungeonTarget.Dead &&
-                            dungeonTarget.Attackable && !dungeonTarget.IsFriendly)
+                        WoWUnit? heldTarget = _currentFocusGuid != 0 && SquadPrePullCrowdControl.ShouldHoldPull(_currentFocusGuid, now)
+                            ? ObjectManager.GetObjectByGuid<WoWUnit>(_currentFocusGuid)
+                            : null;
+                        bool keepHeldFocus = IsEligiblePullTarget(heldTarget) && !heldTarget!.IsCrowdControlled &&
+                            !IsTargetProtectedForPullFocus(heldTarget.Guid);
+                        WoWUnit? dungeonTarget = keepHeldFocus
+                            ? heldTarget
+                            : Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                                IsEligiblePullTarget(unit) && !unit!.IsCrowdControlled &&
+                                !IsTargetProtectedForPullFocus(unit.Guid, _currentFocusGuid));
+                        if (!keepHeldFocus && IsEligiblePullTarget(dungeonTarget) && !dungeonTarget!.IsCrowdControlled)
                         {
                             WoWUnit? isolatedTarget = SquadTankBridge.SelectIsolatedPullTarget(
                                 dungeonTarget, me.Location, SquadTankBridge.MaxPullCandidateScanRadius);
@@ -4592,7 +5638,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 dungeonTarget = isolatedTarget;
                             }
                         }
-                        else
+                        else if (!keepHeldFocus)
                         {
                             dungeonTarget = null;
                         }
@@ -4619,6 +5665,19 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 return RunStatus.Success;
                             }
 
+                            if (SquadPrePullCrowdControl.ShouldHoldPull(dungeonTarget.Guid, now))
+                            {
+                                if (_currentFocusGuid != dungeonTarget.Guid)
+                                {
+                                    _currentFocusGuid = dungeonTarget.Guid;
+                                    _focusChangedUtcMs = now;
+                                    SquadPartySyncService.LogAction("Dungeon: preparing pre-pull CC for " + dungeonTarget.Name);
+                                }
+                                if (me.IsMoving)
+                                    WoWMovement.MoveStop();
+                                return RunStatus.Success;
+                            }
+
                             _packPullHoldSinceUtcMs = 0;
                             _currentFocusGuid = dungeonTarget.Guid;
                             BeginPullCommit(dungeonTarget.Guid, now);
@@ -4641,6 +5700,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                         LogDungeonGatherDiagnostic("pull-gather", leader, settings);
                         SquadPartySyncService.LogAction("Dungeon: waiting for squadmates to gather");
                         StopMovementUnlessDungeonForcedStep(leader.LeaderGuid, now);
+                        return RunStatus.Success;
+                    }
+
+                    if (followerCombat)
+                    {
+                        SquadPartySyncService.LogAction("Dungeon: holding advance while a squadmate is in combat");
+                        if (me.IsMoving)
+                            WoWMovement.MoveStop();
                         return RunStatus.Success;
                     }
 
@@ -4678,8 +5745,56 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 out bool graceExpired);
                             if (newlyBlocked)
                                 SquadPartySyncService.LogAction("Dungeon: clearing trash before " + (leader?.CurrentBossName ?? "next objective"));
-                            if (graceExpired)
+                            if (graceExpired && !_dungeonForcedStepBypassTrashGrace)
+                            {
+                                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=resume reason=trash-hold-expired position={0} step={1} objective={2} trashCount={3}",
+                                    me.Location, activeStep, nextDungeonPt, trashPoints.Count));
                                 _dungeonForcedStepBypassTrashGrace = true;
+                            }
+                            if ((graceExpired || _dungeonForcedStepBypassTrashGrace) &&
+                                !_dungeonForcedStepBypassIdleHostileVeto &&
+                                !SquadTankBridge.EvaluateSafeTankMove(activeStep, 0UL, "advance", out var forcedBlockReason))
+                            {
+                                _dungeonForcedStepWasHeldForTrash = true;
+                                _dungeonForcedStepIssuedUtcMs = now;
+                                if (_dungeonAdvanceForcedSafetyBlockedStep != activeStep)
+                                {
+                                    _dungeonAdvanceForcedSafetyBlockedStep = activeStep;
+                                    _dungeonAdvanceForcedSafetyBlockedSinceUtcMs = 0;
+                                }
+                                bool bypassedIdleVeto = false;
+                                if (forcedBlockReason == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
+                                {
+                                    if (ShouldForcePastPostGraceIdleHostileBlock(
+                                        _currentFocusGuid != 0,
+                                        me.Combat,
+                                        Navigator.CanNavigateFully(me.Location, activeStep),
+                                        forcedBlockReason,
+                                        ref _dungeonAdvanceForcedSafetyBlockedSinceUtcMs,
+                                        now))
+                                    {
+                                        _dungeonForcedStepBypassIdleHostileVeto = true;
+                                        _dungeonForcedStepLastProgressUtcMs = now;
+                                        bypassedIdleVeto = true;
+                                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=force-bypass reason=forced-step-idle-hold-expired position={0} step={1} objective={2}",
+                                            me.Location, activeStep, nextDungeonPt));
+                                    }
+                                }
+                                else if (IsPostGraceAdvanceHoldStalled(ref _dungeonAdvanceForcedSafetyBlockedSinceUtcMs, now))
+                                {
+                                    HandleFailedDungeonStep(activeStep, nextDungeonPt, me.MapId, now);
+                                    return RunStatus.Success;
+                                }
+
+                                if (!bypassedIdleVeto)
+                                {
+                                    if (me.IsMoving)
+                                        WoWMovement.MoveStop();
+                                    return RunStatus.Success;
+                                }
+                            }
+                            _dungeonAdvanceForcedSafetyBlockedStep = WoWPoint.Zero;
+                            _dungeonAdvanceForcedSafetyBlockedSinceUtcMs = 0;
 
                             if (!holdForTrash)
                             {
@@ -4750,8 +5865,25 @@ namespace CopilotBuddy.Bots.PartyGrind
                             nextDungeonPt,
                             trashPoints);
 
-                        bool bypassTrashGrace = false;
-                        if (EvaluateDungeonCorridorBlock(
+                        bool continuingPostGraceSafetyHold =
+                            _dungeonAdvanceSafeMoveBlockedSinceUtcMs > 0 &&
+                            _dungeonAdvanceSafeMoveBlockedObjective == nextDungeonPt &&
+                            (_dungeonAdvanceSafeMoveLastEvalUtcMs == 0 ||
+                             now - _dungeonAdvanceSafeMoveLastEvalUtcMs < DungeonCorridorInactivityResetMs);
+                        if (!continuingPostGraceSafetyHold)
+                        {
+                            _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
+                            _dungeonAdvanceSafeMoveLastEvalUtcMs = 0;
+                        }
+                        else
+                        {
+                            _dungeonAdvanceSafeMoveLastEvalUtcMs = now;
+                        }
+
+                        bool bypassTrashGrace = continuingPostGraceSafetyHold;
+                        bool graceElapsed = false;
+                        if (!continuingPostGraceSafetyHold &&
+                            EvaluateDungeonCorridorBlock(
                             bypassTrashGrace: false,
                             hasTrashOnSegment: advanceStep == WoWPoint.Zero,
                             me.MapId,
@@ -4762,16 +5894,20 @@ namespace CopilotBuddy.Bots.PartyGrind
                             ref _dungeonAdvanceBlockedSinceUtcMs,
                             now,
                             out bool blockedStarted,
-                            out bool graceElapsed))
+                            out graceElapsed))
                         {
                             if (blockedStarted)
                                 SquadPartySyncService.LogAction("Dungeon: clearing trash before " + (leader?.CurrentBossName ?? "next objective"));
                             StopMovementUnlessDungeonForcedStep(leaderGuid, now);
                             return RunStatus.Success;
                         }
-
-                        if (graceElapsed)
+                        else if (continuingPostGraceSafetyHold || graceElapsed)
                         {
+                            if (!continuingPostGraceSafetyHold)
+                            {
+                                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=consider-bypass reason=trash-hold-expired position={0} objective={1} trashCount={2}",
+                                    me.Location, nextDungeonPt, trashPoints.Count));
+                            }
                             bypassTrashGrace = true;
                             advanceStep = SquadDungeonService.ResolvePolylineAdvanceStep(
                                 me.Location,
@@ -4783,12 +5919,18 @@ namespace CopilotBuddy.Bots.PartyGrind
 
                         if (advanceStep == WoWPoint.Zero)
                         {
+                            _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
                             StopMovementUnlessDungeonForcedStep(leaderGuid, now);
                             return RunStatus.Success;
                         }
 
-                        bool primaryStepUsable = !_dungeon.IsDungeonNavigationPointBlacklisted(me.MapId, advanceStep, now) &&
-                                                 Navigator.CanNavigateFully(me.Location, advanceStep);
+                        bool canNavigatePrimaryStep = !_dungeon.IsDungeonNavigationPointBlacklisted(me.MapId, advanceStep, now) &&
+                                                      Navigator.CanNavigateFully(me.Location, advanceStep);
+                        var advanceSafetyBlock = SquadTankBridge.TankMoveBlockReason.None;
+                        bool primaryStepUsable = canNavigatePrimaryStep &&
+                                                 (!bypassTrashGrace ||
+                                                  SquadTankBridge.EvaluateSafeTankMove(advanceStep, 0UL, "advance", out advanceSafetyBlock));
+                        bool bypassIdleHostileVeto = false;
                         if (!primaryStepUsable)
                         {
                             WoWPoint fallbackPolyStep = WoWPoint.Zero;
@@ -4820,6 +5962,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                                     if (!bypassTrashGrace &&
                                         SquadDungeonService.HasTrashOnPolylineStep(me.Location, _cachedDungeonAdvancePath, candidate, trashPoints))
                                         continue;
+                                    if (bypassTrashGrace && !SquadTankBridge.IsSafeTankMove(candidate, 0UL, "advance"))
+                                        continue;
                                     if (Navigator.CanNavigateFully(me.Location, candidate))
                                     {
                                         fallbackPolyStep = candidate;
@@ -4828,19 +5972,72 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 }
                             }
 
-                            if (fallbackPolyStep == WoWPoint.Zero)
+                            if (fallbackPolyStep == WoWPoint.Zero &&
+                                bypassTrashGrace &&
+                                canNavigatePrimaryStep &&
+                                advanceSafetyBlock == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
                             {
-                                if (me.IsMoving)
-                                    WoWMovement.MoveStop();
-                                HandleFailedDungeonStep(advanceStep, nextDungeonPt, me.MapId, now);
-                                return RunStatus.Success;
+                                fallbackPolyStep = SquadDungeonService.ResolveSafePartialAdvanceStep(
+                                    me.Location,
+                                    _cachedDungeonAdvancePath,
+                                    advanceStep,
+                                    candidate => Navigator.CanNavigateFully(me.Location, candidate) &&
+                                                 SquadTankBridge.IsSafeTankMove(candidate, 0UL, "advance"),
+                                    isEligibleDestination: candidate => !_dungeon.IsDungeonNavigationPointBlacklisted(me.MapId, candidate, now));
                             }
 
-                            advanceStep = fallbackPolyStep;
+                            if (fallbackPolyStep == WoWPoint.Zero)
+                            {
+                                if (bypassTrashGrace &&
+                                    canNavigatePrimaryStep &&
+                                    advanceSafetyBlock == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
+                                {
+                                    if (ShouldForcePastPostGraceIdleHostileBlock(
+                                        _currentFocusGuid != 0,
+                                        me.Combat,
+                                        canNavigatePrimaryStep,
+                                        advanceSafetyBlock,
+                                        ref _dungeonAdvanceSafeMoveBlockedSinceUtcMs,
+                                        now))
+                                    {
+                                        _dungeonAdvanceSafeMoveLastEvalUtcMs = 0;
+                                        _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
+                                        bypassIdleHostileVeto = true;
+                                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=force-bypass reason=post-grace-idle-hold-expired position={0} step={1} objective={2}",
+                                            me.Location, advanceStep, nextDungeonPt));
+                                    }
+                                    else
+                                    {
+                                        _dungeonAdvanceSafeMoveLastEvalUtcMs = now;
+                                        _dungeonAdvanceSafeMoveBlockedObjective = nextDungeonPt;
+                                        if (me.IsMoving)
+                                            WoWMovement.MoveStop();
+                                        return RunStatus.Success;
+                                    }
+                                }
+                                else
+                                {
+                                    _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
+                                    _dungeonAdvanceSafeMoveLastEvalUtcMs = 0;
+                                    _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
+                                    if (me.IsMoving)
+                                        WoWMovement.MoveStop();
+                                    HandleFailedDungeonStep(advanceStep, nextDungeonPt, me.MapId, now);
+                                    return RunStatus.Success;
+                                }
+                            }
+                            else
+                            {
+                                advanceStep = fallbackPolyStep;
+                            }
                         }
 
+                        _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
+                        _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
                         SquadPartySyncService.LogAction("Dungeon: advancing toward " + (leader?.CurrentBossName ?? "next objective"));
-                        IssueDungeonForcedStep(advanceStep, nextDungeonPt, leaderGuid, now, bypassTrashGrace);
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=issue position={0} step={1} objective={2} trashCount={3} bypassTrash={4} bypassIdle={5}",
+                            me.Location, advanceStep, nextDungeonPt, trashPoints.Count, bypassTrashGrace, bypassIdleHostileVeto));
+                        IssueDungeonForcedStep(advanceStep, nextDungeonPt, leaderGuid, now, bypassTrashGrace, bypassIdleHostileVeto);
                     }
                     else if (me.IsMoving)
                     {
@@ -4876,11 +6073,12 @@ namespace CopilotBuddy.Bots.PartyGrind
                 }
 
                 // 4. Ready to pull?
-                bool followerCombatGrind = leader?.Members?.Any(m => m.IsConnected && !m.IsDead && !m.IsGhost && m.IsInCombat) == true;
+                bool followerCombatGrind = leader?.Members?.Any(m => m.IsConnected && !m.IsDead && !m.IsGhost &&
+                    SquadPrePullCrowdControl.CountsAsActiveCombat(m.IsInCombat, m.PrePullCcTargetGuid)) == true;
                 if (!followerCombatGrind && SquadTankBridge.CanInitiatePull(leader, settings.MaxPullGatherDistance))
                 {
                     WoWUnit? target = Targeting.Instance.TargetList.FirstOrDefault(u =>
-                        u != null && u.IsValid && !u.Dead && u.Attackable && !u.IsFriendly &&
+                        IsEligiblePullTarget(u) && !u!.IsCrowdControlled &&
                         IsEligiblePullCandidateDistance(me.Location.Distance(u.Location)));
                     if (target != null)
                     {
@@ -4927,12 +6125,107 @@ namespace CopilotBuddy.Bots.PartyGrind
                     if (tank != null && tank.IsValid && tank.IsAlive)
                     {
                         float dTank = me.Location.Distance(tank.Location);
-                        if (dTank > 10.0f)
+                        float standoff = settings.Role == SquadRole.Healer ? settings.HealerStandoffDistance : settings.RangedStandoffDistance;
+                        float effectiveGatherLimit = leader != null && leader.MaxPullGatherDistance > 0f
+                            ? MathF.Min(settings.MaxPullGatherDistance, leader.MaxPullGatherDistance)
+                            : settings.MaxPullGatherDistance;
+                        DungeonTankFollowAction followAction = EvaluateDungeonTankFollowAction(
+                            settings.Role, dTank, tank.InLineOfSpellSight, standoff, effectiveGatherLimit);
+                        if (followAction == DungeonTankFollowAction.Move)
                         {
+                            WoWPoint moveGoal = tank.Location;
+                            if (settings.Role is SquadRole.DpsRanged or SquadRole.Healer && isDungeon)
+                            {
+                                var idleUnitSnapshots = SquadTankBridge.GetIdleHostileUnits();
+                                var idleHostiles = idleUnitSnapshots.Select(u => u.Location).ToArray();
+                                var (followSlotIdx, followSlotCount) = SquadFormationService.ResolveSubRoleSlot(me.Name ?? string.Empty, settings.Role, leader);
+                                Func<WoWPoint, bool>? followReachable = ObjectManager.Executor != null && Navigator.NavigationProvider != null
+                                    ? followCandidate => Navigator.NavigationProvider != null && Navigator.CanNavigateFully(me.Location, followCandidate)
+                                    : null;
+                                bool isTankPointSafe(WoWPoint pt) =>
+                                    !global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(pt) &&
+                                    SquadTankBridge.IsPointSafeFromIdleHostiles(pt, idleHostiles, 22f, me.Location);
+                                float? backlineFollowStandoff = ResolveDungeonFollowStandoffDistance(standoff, effectiveGatherLimit);
+                                WoWPoint computedBackGoal = backlineFollowStandoff.HasValue
+                                    ? SquadFormationService.ComputeDungeonStandoffPosition(
+                                        tank.Location,
+                                        tank.Rotation,
+                                        null,
+                                        leader?.Breadcrumbs,
+                                        me.MapId,
+                                        backlineFollowStandoff.Value,
+                                        followSlotIdx,
+                                        followSlotCount,
+                                        null,
+                                        followReachable,
+                                        isTankPointSafe)
+                                    : WoWPoint.Zero;
+
+                                bool IsFollowPathSafe(WoWPoint destination, out IReadOnlyList<WoWPoint> checkedPath)
+                                {
+                                    WoWPoint[]? followWaypoints = Navigator.IsNavigatorLoaded
+                                        ? Navigator.ComputeRawPath(me.Location, destination, out _)
+                                        : null;
+                                    checkedPath = followWaypoints is { Length: > 0 }
+                                        ? followWaypoints
+                                        : new[] { destination };
+                                    return SquadTankBridge.IsTankChasePathSafe(me.Location, checkedPath, idleHostiles, 20f);
+                                }
+
+                                bool tankPointSafe = isTankPointSafe(tank.Location);
+                                moveGoal = SelectDungeonTankFollowDestination(
+                                    me.Location,
+                                    tank.Location,
+                                    tank.InLineOfSpellSight,
+                                    tankPointSafe,
+                                    computedBackGoal,
+                                    leader?.Breadcrumbs,
+                                    me.MapId,
+                                    Navigator.PathPrecision,
+                                    isTankPointSafe,
+                                    candidate => (followReachable == null || followReachable(candidate)) && IsFollowPathSafe(candidate, out _));
+
+                                bool HoldUnsafeTankFollow(string reason, WoWPoint targetPos, Func<WoWUnit, bool> matchBlocker, string fallbackBlocker)
+                                {
+                                    if (_dungeonFollowBlockDiagnostic.TryAcquire(Environment.TickCount64))
+                                    {
+                                        WoWUnit? blocker = idleUnitSnapshots.FirstOrDefault(matchBlocker);
+                                        string blockerInfo = blocker != null ? $"{blocker.Name ?? string.Empty}:{blocker.Entry}@{blocker.Location}" : fallbackBlocker;
+                                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                                            "[Dungeon Diagnostic] tank-follow-hold: character={0} tank={1} dTank={2:F1} moveGoal={3} reason={4} idleCount={5} blocker={6}",
+                                            me.Name ?? string.Empty, tank.Name ?? string.Empty, dTank, targetPos, reason, idleUnitSnapshots.Count, blockerInfo));
+                                    }
+                                    if (me.IsMoving)
+                                        WoWMovement.MoveStop();
+                                    return true;
+                                }
+
+                                if (moveGoal == tank.Location && !tankPointSafe &&
+                                    HoldUnsafeTankFollow(
+                                        "unsafe-tank-destination",
+                                        tank.Location,
+                                        u => u.Location != WoWPoint.Zero &&
+                                             MathF.Abs(u.Location.Z - tank.Location.Z) <= SquadTankBridge.TankChaseHeight &&
+                                             u.Location.Distance2D(tank.Location) < 22f,
+                                        "avoidance-or-origin"))
+                                {
+                                    return RunStatus.Success;
+                                }
+
+                                if (!IsFollowPathSafe(moveGoal, out IReadOnlyList<WoWPoint> followPathPoints) &&
+                                    HoldUnsafeTankFollow(
+                                        "unsafe-follow-path",
+                                        moveGoal,
+                                        u => !SquadTankBridge.IsTankChasePathSafe(me.Location, followPathPoints, new[] { u.Location }, 20f),
+                                        "unknown"))
+                                {
+                                    return RunStatus.Success;
+                                }
+                            }
                             SquadPartySyncService.LogAction("Dungeon: following tank " + tank.Name);
-                            Navigator.MoveTo(tank.Location, "Following dungeon tank " + tank.Name);
+                            Navigator.MoveTo(moveGoal, "Following dungeon tank " + tank.Name);
                         }
-                        else if (me.IsMoving && dTank <= 5.5f)
+                        else if (me.IsMoving && followAction == DungeonTankFollowAction.Stop)
                         {
                             WoWMovement.MoveStop();
                         }
@@ -4981,6 +6274,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return string.Empty;
             }
         }
+    }
+
+    internal enum DungeonTankFollowAction
+    {
+        Keep,
+        Move,
+        Stop
     }
 
     internal enum BacklineMovement

@@ -46,6 +46,18 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.NotNull(commonHelpers);
             Assert.NotNull(commonHelpers!.GetMethod("CreatePetAttack"));
 
+            Type? paladinCommon = compiledAssembly.GetType("Singular.ClassSpecific.Paladin.Common");
+            Assert.NotNull(paladinCommon);
+            Assert.NotNull(paladinCommon!.GetMethod(
+                "CreatePaladinCleanseBehavior",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
+
+            Type? druidBalance = compiledAssembly.GetType("Singular.ClassSpecific.Druid.Balance");
+            Assert.NotNull(druidBalance);
+            Assert.NotNull(druidBalance!.GetMethod(
+                "GetPartyPoisonTarget",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
+
             Type? destrType = compiledAssembly.GetType("Singular.ClassSpecific.Warlock.Destruction");
             Assert.NotNull(destrType);
             Assert.NotNull(destrType!.GetMethod("CreateDestructionWarlockNormalPull"));
@@ -56,6 +68,33 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.NotNull(compiledAssembly.GetType("Singular.ClassSpecific.Warlock.Affliction"));
             Assert.NotNull(compiledAssembly.GetType("Singular.ClassSpecific.Warlock.Demonology"));
             Assert.NotNull(compiledAssembly.GetType("Singular.ClassSpecific.Warlock.Lowbie"));
+
+            Type? demoType = compiledAssembly.GetType("Singular.ClassSpecific.Warlock.Demonology");
+            Assert.NotNull(demoType!.GetMethod(
+                "ShouldCastFelguardCleave",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
+
+            Type? petManagerType = compiledAssembly.GetType("Singular.Managers.PetManager");
+            Assert.NotNull(petManagerType);
+            Assert.NotNull(petManagerType!.GetMethod(
+                "IsPetSpellOnCooldown",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic));
+
+            Type? spellType = compiledAssembly.GetType("Singular.Helpers.Spell");
+            Assert.NotNull(spellType);
+            Assert.NotNull(spellType!.GetMethod(
+                "GetMeleeApproachRange",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
+
+            Type? groupType = compiledAssembly.GetType("Singular.Helpers.Group");
+            Assert.NotNull(groupType);
+            var isHealerCandidate = groupType!.GetMethod(
+                "IsEligibleNonRaidHealer",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            Assert.NotNull(isHealerCandidate);
+            Assert.Equal(false, isHealerCandidate!.Invoke(null, new object[] { Styx.Combat.CombatRoutine.WoWClass.Paladin, true }));
+            Assert.Equal(false, isHealerCandidate.Invoke(null, new object[] { Styx.Combat.CombatRoutine.WoWClass.Druid, true }));
+            Assert.Equal(true, isHealerCandidate.Invoke(null, new object[] { Styx.Combat.CombatRoutine.WoWClass.Priest, false }));
         }
 
         [Fact]

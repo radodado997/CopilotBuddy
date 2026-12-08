@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using Bots.DungeonBuddy.Attributes;
 using Bots.DungeonBuddy.Enums;
+using Bots.DungeonBuddy.Helpers;
 using Bots.DungeonBuddy.Profiles;
 using Styx;
 using Styx.Helpers;
@@ -32,6 +33,9 @@ namespace Bots.DungeonBuddy
         private static Composite? _currentDungeonBehavior;
         private static Composite? _currentEncounterHandlersBehavior;
         private static Composite? _currentObjectHandlersBehavior;
+        private static Composite? _currentPartyGrindObjectHandlersBehavior;
+        private static Composite? _currentObjectAvoidanceHandlersBehavior;
+        private static readonly HashSet<uint> _objectAvoidanceEntries = new();
 
         public static Func<WoWGameObject, bool>? IsObjectHandlerSuppressed { get; set; }
         internal static Func<Composite, bool>? IsObjectHandlerCompositeSuppressed { get; set; }
@@ -190,6 +194,55 @@ namespace Bots.DungeonBuddy
         public static Composite CurrentObjectHandlersBehavior =>
             _currentObjectHandlersBehavior ??= BuildDungeonBehavior(includeEncounterHandlers: false, includeObjectHandlers: true);
 
+        internal static Composite CurrentPartyGrindObjectHandlersBehavior
+        {
+            get
+            {
+                EnsurePartyGrindObjectBehaviors();
+                return _currentPartyGrindObjectHandlersBehavior!;
+            }
+        }
+
+        internal static Composite CurrentObjectAvoidanceHandlersBehavior
+        {
+            get
+            {
+                EnsurePartyGrindObjectBehaviors();
+                return _currentObjectAvoidanceHandlersBehavior!;
+            }
+        }
+
+        private static void EnsurePartyGrindObjectBehaviors()
+        {
+            if (_currentPartyGrindObjectHandlersBehavior != null)
+                return;
+            var avoidanceBehaviors = new List<Composite>();
+            _currentPartyGrindObjectHandlersBehavior = BuildDungeonBehavior(
+                includeEncounterHandlers: false, includeObjectHandlers: true, avoidanceBehaviors: avoidanceBehaviors);
+            _currentObjectAvoidanceHandlersBehavior = new PrioritySelector(avoidanceBehaviors.ToArray());
+        }
+
+        internal static bool IsObjectAvoidanceEntry(uint entry)
+        {
+            EnsurePartyGrindObjectBehaviors();
+            return _objectAvoidanceEntries.Contains(entry);
+        }
+
+        internal static bool IsPureObjectAvoidance(Composite? composite) =>
+            IsPureObjectAvoidance(composite, new HashSet<Composite>());
+
+        private static bool IsPureObjectAvoidance(Composite? composite, HashSet<Composite> visited)
+        {
+            if (composite == null || !visited.Add(composite))
+                return false;
+            if (composite is RunAwayFromBadBehavior)
+                return true;
+            if (composite.GetType() != typeof(PrioritySelector) || composite.HasContextChanger)
+                return false;
+            var group = (GroupComposite)composite;
+            return group.Children.Count > 0 && group.Children.All(child => IsPureObjectAvoidance(child, visited));
+        }
+
         private static void StopCachedBehavior(Composite? behavior)
         {
             if (behavior != null && behavior.IsRunning)
@@ -204,11 +257,21 @@ namespace Bots.DungeonBuddy
             StopCachedBehavior(_currentEncounterHandlersBehavior);
         }
 
+        internal static void StopObjectAvoidanceHandlersBehaviorIfRunning()
+        {
+            StopCachedBehavior(_currentObjectAvoidanceHandlersBehavior);
+        }
+
         private static void ResetCachedBehaviors()
         {
             StopCachedBehavior(_currentDungeonBehavior);
             StopCachedBehavior(_currentEncounterHandlersBehavior);
             StopCachedBehavior(_currentObjectHandlersBehavior);
+            StopCachedBehavior(_currentPartyGrindObjectHandlersBehavior);
+            StopCachedBehavior(_currentObjectAvoidanceHandlersBehavior);
+            _currentPartyGrindObjectHandlersBehavior = null;
+            _objectAvoidanceEntries.Clear();
+            _currentObjectAvoidanceHandlersBehavior = null;
             _currentDungeonBehavior = null;
             _currentEncounterHandlersBehavior = null;
             _currentObjectHandlersBehavior = null;
@@ -220,7 +283,7 @@ namespace Bots.DungeonBuddy
         /// Construit le comportement de script de donjon en enveloppant les handlers
         /// EncounterHandler et ObjectHandler avec leur contexte approprié.
         /// </summary>
-        private static Composite BuildDungeonBehavior(bool includeEncounterHandlers, bool includeObjectHandlers)
+        private static Composite BuildDungeonBehavior(bool includeEncounterHandlers, bool includeObjectHandlers, List<Composite>? avoidanceBehaviors = null)
         {
             if (_currentDungeon == null)
                 return new PrioritySelector();
@@ -270,6 +333,27 @@ namespace Bots.DungeonBuddy
                     }
                     else if (objectAttrs.Count > 0)
                     {
+                        if (avoidanceBehaviors != null && IsPureObjectAvoidance(composite))
+                        {
+                            foreach (var attr in objectAttrs)
+                                if (attr.ObjectEntry > 0)
+                                    _objectAvoidanceEntries.Add((uint)attr.ObjectEntry);
+                            if (objectAttrs[0].ObjectEntry == 0)
+                            {
+                                var objectRangeSqr = objectAttrs[0].ObjectRangeSqr;
+                                avoidanceBehaviors.Add(new PrioritySelector(
+                                    new ContextChangeHandler(context => ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
+                                        .Where(o => o.IsValid && o.DistanceSqr <= objectRangeSqr)),
+                                    composite));
+                            }
+                            else
+                            {
+                                avoidanceBehaviors.Add(new PrioritySelector(
+                                    new ContextChangeHandler(context => (object)FindNearestObject(objectAttrs, respectSuppression: false)!),
+                                    new Decorator(ctx => ctx != null, composite)));
+                            }
+                            continue;
+                        }
                         if (objectAttrs[0].ObjectEntry == 0)
                         {
                             var objectRangeSqr = objectAttrs[0].ObjectRangeSqr;
@@ -337,10 +421,10 @@ namespace Bots.DungeonBuddy
             return IsObjectHandlerSuppressed?.Invoke(obj) == true;
         }
 
-        private static WoWGameObject? FindNearestObject(List<ObjectHandlerAttribute> objectAttrs)
+        private static WoWGameObject? FindNearestObject(List<ObjectHandlerAttribute> objectAttrs, bool respectSuppression = true)
         {
             return ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
-                .Where(obj => obj.IsValid && !IsObjectSuppressed(obj) &&
+                .Where(obj => obj.IsValid && (!respectSuppression || !IsObjectSuppressed(obj)) &&
                               objectAttrs.Any(attr => obj.Entry == attr.ObjectEntry && obj.DistanceSqr <= attr.ObjectRangeSqr))
                 .OrderBy(obj => obj.DistanceSqr)
                 .FirstOrDefault();

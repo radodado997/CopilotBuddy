@@ -420,8 +420,33 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             float standoffDistance,
             int backlineSlotIndex,
             int totalBacklineCount,
+            Func<WoWPoint, WoWPoint, bool>? lineOfSightCheck,
+            Func<WoWPoint, bool>? isReachableCheck) =>
+            ComputeDungeonStandoffPosition(
+                tankPos,
+                tankFacingRadians,
+                focusTargetPos,
+                breadcrumbs,
+                mapId,
+                standoffDistance,
+                backlineSlotIndex,
+                totalBacklineCount,
+                lineOfSightCheck,
+                isReachableCheck,
+                null);
+
+        public static WoWPoint ComputeDungeonStandoffPosition(
+            WoWPoint tankPos,
+            float tankFacingRadians,
+            WoWPoint? focusTargetPos,
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            uint mapId,
+            float standoffDistance,
+            int backlineSlotIndex,
+            int totalBacklineCount,
             Func<WoWPoint, WoWPoint, bool>? lineOfSightCheck = null,
-            Func<WoWPoint, bool>? isReachableCheck = null)
+            Func<WoWPoint, bool>? isReachableCheck = null,
+            Func<WoWPoint, bool>? isPointSafe = null)
         {
             float dist = Math.Clamp(standoffDistance, 16f, 20f);
             float[] lateralOffsets = totalBacklineCount switch
@@ -432,9 +457,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             };
             float lateral = lateralOffsets[Math.Abs(backlineSlotIndex) % lateralOffsets.Length];
 
+            var checkedPoints = new List<WoWPoint>();
             Dictionary<(float X, float Y, float Z), bool>? reachabilityCache = isReachableCheck != null
                 ? new Dictionary<(float X, float Y, float Z), bool>()
                 : null;
+            bool IsAlreadyChecked(WoWPoint pt) =>
+                checkedPoints.Any(existing => existing.Distance2D(pt) <= 0.01f && MathF.Abs(existing.Z - pt.Z) <= 0.05f);
+
             bool CheckReachable(WoWPoint pt)
             {
                 if (isReachableCheck == null)
@@ -444,10 +473,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     return cached;
                 bool result = isReachableCheck(pt);
                 reachabilityCache[key] = result;
+                checkedPoints.Add(pt);
                 return result;
             }
 
+            bool IsCandidateSafe(WoWPoint pt) => isPointSafe == null || isPointSafe(pt);
+
             WoWPoint? fallbackCandidate = null;
+            WoWPoint? safeRearAnchor = null;
+            WoWPoint? fallbackSafeBreadcrumb = null;
             if (breadcrumbs != null && breadcrumbs.Count > 0)
             {
                 for (int i = breadcrumbs.Count - 1; i >= 0; i--)
@@ -457,6 +491,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         continue;
                     var bcPt = new WoWPoint(bc.X, bc.Y, bc.Z);
                     float dTank = tankPos.Distance(bcPt);
+                    if (dTank >= 6.0f && dTank <= 34.0f && IsCandidateSafe(bcPt))
+                    {
+                        if (!focusTargetPos.HasValue ||
+                            (bcPt.X - tankPos.X) * (tankPos.X - focusTargetPos.Value.X) +
+                            (bcPt.Y - tankPos.Y) * (tankPos.Y - focusTargetPos.Value.Y) > 0f)
+                        {
+                            safeRearAnchor ??= bcPt;
+                        }
+                        else if (bcPt.Distance2D(focusTargetPos.Value) > tankPos.Distance2D(focusTargetPos.Value))
+                        {
+                            fallbackSafeBreadcrumb ??= bcPt;
+                        }
+                    }
+
                     if (dTank < 4.0f || dTank > 26.0f)
                         continue;
                     if (focusTargetPos.HasValue && bcPt.Distance(focusTargetPos.Value) < focusTargetPos.Value.Distance(tankPos))
@@ -476,6 +524,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             tankPos.X + ux * clampedDist + px * lateral,
                             tankPos.Y + uy * clampedDist + py * lateral,
                             bcPt.Z);
+                        if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
+                            continue;
                         if (!focusTargetPos.HasValue || candidate.Distance(focusTargetPos.Value) >= dist)
                         {
                             bool reachable = CheckReachable(candidate);
@@ -490,37 +540,104 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
             }
 
+            WoWPoint? effectiveSafeBreadcrumb = safeRearAnchor ?? fallbackSafeBreadcrumb;
             float backAngle;
             if (focusTargetPos.HasValue)
             {
                 float dx = tankPos.X - focusTargetPos.Value.X;
                 float dy = tankPos.Y - focusTargetPos.Value.Y;
-                backAngle = (dx != 0f || dy != 0f)
-                    ? MathF.Atan2(dy, dx)
-                    : tankFacingRadians + MathF.PI;
+                bool useRearAnchor = false;
+                if (isPointSafe != null && safeRearAnchor.HasValue)
+                {
+                    float rdx = safeRearAnchor.Value.X - tankPos.X;
+                    float rdy = safeRearAnchor.Value.Y - tankPos.Y;
+                    if (rdx != 0f || rdy != 0f)
+                    {
+                        backAngle = MathF.Atan2(rdy, rdx);
+                        useRearAnchor = true;
+                    }
+                    else
+                    {
+                        backAngle = (dx != 0f || dy != 0f) ? MathF.Atan2(dy, dx) : tankFacingRadians + MathF.PI;
+                    }
+                }
+                else
+                {
+                    backAngle = (dx != 0f || dy != 0f)
+                        ? MathF.Atan2(dy, dx)
+                        : tankFacingRadians + MathF.PI;
+                }
+
+                if (!useRearAnchor && effectiveSafeBreadcrumb.HasValue && isPointSafe != null)
+                {
+                    float rdx = effectiveSafeBreadcrumb.Value.X - tankPos.X;
+                    float rdy = effectiveSafeBreadcrumb.Value.Y - tankPos.Y;
+                    float candX = tankPos.X + MathF.Cos(backAngle) * dist;
+                    float candY = tankPos.Y + MathF.Sin(backAngle) * dist;
+                    if (!IsCandidateSafe(new WoWPoint(candX, candY, tankPos.Z)) && (rdx != 0f || rdy != 0f))
+                        backAngle = MathF.Atan2(rdy, rdx);
+                }
+            }
+            else if (isPointSafe != null && effectiveSafeBreadcrumb.HasValue &&
+                     (effectiveSafeBreadcrumb.Value.X != tankPos.X || effectiveSafeBreadcrumb.Value.Y != tankPos.Y))
+            {
+                backAngle = MathF.Atan2(effectiveSafeBreadcrumb.Value.Y - tankPos.Y, effectiveSafeBreadcrumb.Value.X - tankPos.X);
             }
             else
             {
                 backAngle = tankFacingRadians + MathF.PI;
             }
 
-            float dirX = MathF.Cos(backAngle);
-            float dirY = MathF.Sin(backAngle);
-            float perpX = -dirY;
-            float perpY = dirX;
             float axial = MathF.Sqrt(MathF.Max(1.0f, dist * dist - lateral * lateral));
+            float[] sweepDegrees = isPointSafe != null
+                ? new[] { 0f, 30f, -30f, 60f, -60f, 90f, -90f, 120f, -120f, 150f, -150f, 180f }
+                : new[] { 0f };
 
-            var geometricCandidate = new WoWPoint(
-                tankPos.X + dirX * axial + perpX * lateral,
-                tankPos.Y + dirY * axial + perpY * lateral,
-                tankPos.Z);
-            bool geometricReachable = CheckReachable(geometricCandidate);
-            bool geometricHasLoS = lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(geometricCandidate, focusTargetPos.Value);
-            if (geometricReachable && geometricHasLoS)
-                return geometricCandidate;
+            WoWPoint? firstReachableCandidate = null;
+            foreach (float deg in sweepDegrees)
+            {
+                float angle = backAngle + deg * (MathF.PI / 180f);
+                float dirX = MathF.Cos(angle);
+                float dirY = MathF.Sin(angle);
+                float perpX = -dirY;
+                float perpY = dirX;
+                float stepAxial = axial;
+                if (isPointSafe != null && focusTargetPos.HasValue)
+                {
+                    float dotFocus = (focusTargetPos.Value.X - tankPos.X) * dirX +
+                                     (focusTargetPos.Value.Y - tankPos.Y) * dirY;
+                    if (dotFocus > 0f)
+                    {
+                        bool hasBreadcrumbInDirection = effectiveSafeBreadcrumb.HasValue &&
+                            (effectiveSafeBreadcrumb.Value.X - tankPos.X) * dirX +
+                            (effectiveSafeBreadcrumb.Value.Y - tankPos.Y) * dirY > 0f;
+                        if (!hasBreadcrumbInDirection)
+                            continue;
+                        stepAxial = MathF.Min(dist + 10f, MathF.Max(axial, dotFocus + dist));
+                    }
+                }
+
+                var candidate = new WoWPoint(
+                    tankPos.X + dirX * stepAxial + perpX * lateral,
+                    tankPos.Y + dirY * stepAxial + perpY * lateral,
+                    tankPos.Z);
+                if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
+                    continue;
+                if (focusTargetPos.HasValue && candidate.Distance(focusTargetPos.Value) < dist)
+                    continue;
+
+                bool reachable = CheckReachable(candidate);
+                if (!reachable)
+                    continue;
+
+                firstReachableCandidate ??= candidate;
+                if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
+                    return candidate;
+            }
+
             if (fallbackCandidate.HasValue)
                 return fallbackCandidate.Value;
-            return geometricReachable ? geometricCandidate : WoWPoint.Zero;
+            return firstReachableCandidate ?? WoWPoint.Zero;
         }
 
         /// <summary>

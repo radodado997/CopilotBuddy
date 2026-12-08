@@ -141,6 +141,9 @@ namespace Styx.PartyGrind.IPC
     {
         public bool HasTelemetry { get; set; } = true;
         public List<string> KnownBlessings { get; set; } = new();
+        public List<string> KnownCrowdControlSpells { get; set; } = new();
+        public ulong PrePullCcTargetGuid { get; set; }
+        public ulong CombatCcTargetGuid { get; set; }
         public string CharacterName { get; set; } = string.Empty;
         public ulong Guid { get; set; }
         public SquadRole Role { get; set; }
@@ -176,6 +179,7 @@ namespace Styx.PartyGrind.IPC
         public List<uint> TradableDungeonItems { get; set; } = new();
         public bool CanProvideMageFood { get; set; }
         public bool CanProvideMageDrink { get; set; }
+        public bool CanProvideRefreshmentRitual { get; set; }
         public bool CanProvideHealthstone { get; set; }
         public bool IsProvisioningBusy { get; set; }
         public bool IsInsideDungeon { get; set; }
@@ -218,6 +222,7 @@ namespace Styx.PartyGrind.IPC
         public bool InCombat { get; set; }
         public bool IsWaitingForFollower { get; set; }
         public float ResumeDistance { get; set; } = 20.0f;
+        public float MaxPullGatherDistance { get; set; }
         /// <summary>Authoritative bounded loot-window state from the coordinator.</summary>
         public bool IsLootWindowActive { get; set; }
         public bool IsDead { get; set; }
@@ -236,6 +241,7 @@ namespace Styx.PartyGrind.IPC
         public float TownRallyZ { get; set; }
         public uint? TownRallyMapId { get; set; }
         public bool AllTownTasksComplete { get; set; }
+        public bool IsTownRunActive { get; set; }
         /// <summary>True while combat/death recovery temporarily takes priority over an active town run.</summary>
         public bool TownRunInterrupted { get; set; }
         /// <summary>Last town-run announcement rebroadcast to the squad (empty when none).</summary>
@@ -300,6 +306,9 @@ namespace Styx.PartyGrind.IPC
     public class SquadMemberState
     {
         public List<string> KnownBlessings { get; set; } = new();
+        public List<string> KnownCrowdControlSpells { get; set; } = new();
+        public ulong PrePullCcTargetGuid { get; set; }
+        public ulong CombatCcTargetGuid { get; set; }
         public bool CanResurrect { get; set; }
         public string TownBlockedReason { get; set; } = string.Empty;
         // Identity & Progress
@@ -357,9 +366,11 @@ namespace Styx.PartyGrind.IPC
         public bool IsProvisioningBusy { get; set; }
         public bool CanProvideMageFood { get; set; }
         public bool CanProvideMageDrink { get; set; }
+        public bool CanProvideRefreshmentRitual { get; set; }
         public bool CanProvideHealthstone { get; set; }
         public int? HealthstoneMinReceiverLevel { get; set; }
         public bool IsHealthstoneRitualPending { get; set; }
+        public bool IsRefreshmentRitualPending { get; set; }
 
         // TownRun
         public bool NeedsSell { get; set; }

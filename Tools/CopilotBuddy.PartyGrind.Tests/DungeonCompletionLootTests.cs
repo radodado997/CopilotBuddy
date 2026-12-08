@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using CopilotBuddy.Bots.PartyGrind;
 using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx;
@@ -9,6 +10,7 @@ using Xunit;
 
 namespace CopilotBuddy.PartyGrind.Tests
 {
+    [Collection("DungeonBossManager")]
     public sealed class DungeonCompletionLootTests : IDisposable
     {
         public DungeonCompletionLootTests()
@@ -20,6 +22,30 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             SquadContext.Reset();
             global::Bots.DungeonBuddy.BossManager.Reset();
+        }
+
+        [Fact]
+        public void NewResetGenerationClearsOnlyTransientLootStateOnce()
+        {
+            int generation = 1;
+            var retry = new Dictionary<ulong, long> { [123UL] = 5000L };
+            int pendingClears = 0;
+            Assert.False(PartyGrindBot.ResetTransientLootOnGenerationChange(
+                ref generation, 1, retry, () => pendingClears++));
+            Assert.True(retry.ContainsKey(123UL));
+            Assert.Equal(0, pendingClears);
+
+            Assert.True(PartyGrindBot.ResetTransientLootOnGenerationChange(
+                ref generation, 2, retry, () => pendingClears++));
+            Assert.Equal(2, generation);
+            Assert.Empty(retry);
+            Assert.Equal(1, pendingClears);
+
+            retry[123UL] = 6000L;
+            Assert.False(PartyGrindBot.ResetTransientLootOnGenerationChange(
+                ref generation, 2, retry, () => pendingClears++));
+            Assert.True(retry.ContainsKey(123UL));
+            Assert.Equal(1, pendingClears);
         }
 
         [Fact]

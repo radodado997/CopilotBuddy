@@ -63,52 +63,56 @@ namespace Singular.ClassSpecific.Mage
                         Spell.BuffSelf("Frost Armor", ret => !SpellManager.HasSpell("Molten Armor") && !SpellManager.HasSpell("Mage Armor") && !SpellManager.HasSpell("Ice Armor")))),
 
 
-                new PrioritySelector(ctx => MageTable,
-                    new Decorator(ctx => ctx != null && CarriedMageFoodCount < 80 && StyxWoW.Me.FreeNormalBagSlots > 1,
-                        new Sequence(
-                            new Action(ctx => Logger.Write("Getting Mage food")),
-                // Move to the Mage table
-                            new DecoratorContinue(ctx => ((WoWGameObject)ctx).DistanceSqr > 5 * 5,
-                                new Action(ctx => Navigator.GetRunStatusFromMoveResult(Navigator.MoveTo(WoWMathHelper.CalculatePointFrom(StyxWoW.Me.Location, ((WoWGameObject)ctx).Location, 5))))),
-                // interact with the mage table
-                            new Action(ctx => ((WoWGameObject)ctx).Interact()),
-                            new WaitContinue(2, ctx => false, new ActionAlwaysSucceed())))),
-
-                new Decorator(ctx => SpellManager.CanCast("Ritual of Refreshment") && !Gotfood && ShouldSummonTable,
-                    new Sequence(
-                        new DecoratorContinue(ctx => StyxWoW.Me.IsMoving,
-                            new Sequence(
-                                new Action(ctx => WoWMovement.MoveStop()),
-                                new WaitContinue(2, ctx => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed()))),
-                        new Action(ctx => SpellManager.Cast("Ritual of Refreshment")),
-                        new WaitContinue(2, ctx => StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
-                        new WaitContinue(30, ctx => !StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()))),
-
-                Spell.BuffSelf("Conjure Refreshment", ret => !Gotfood && !ShouldSummonTable),
-                // WotLK: Conjure Food for levels below 74 (before Conjure Refreshment)
                 new Decorator(
-                    ret => SpellManager.CanCast("Conjure Food") && !Gotfood && !SpellManager.HasSpell("Conjure Refreshment"),
-                    new Sequence(
-                        new DecoratorContinue(ret => StyxWoW.Me.IsMoving,
+                    ret => !Styx.PartyGrind.SquadContext.IsActive ||
+                           !(Styx.PartyGrind.SquadContext.ActiveSettings?.EnableMageProvisioning ?? true),
+                    new PrioritySelector(
+                        new PrioritySelector(ctx => MageTable,
+                            new Decorator(ctx => ctx != null && CarriedMageFoodCount < 80 && StyxWoW.Me.FreeNormalBagSlots > 1,
+                                new Sequence(
+                                    new Action(ctx => Logger.Write("Getting Mage food")),
+                        // Move to the Mage table
+                                    new DecoratorContinue(ctx => ((WoWGameObject)ctx).DistanceSqr > 5 * 5,
+                                        new Action(ctx => Navigator.GetRunStatusFromMoveResult(Navigator.MoveTo(WoWMathHelper.CalculatePointFrom(StyxWoW.Me.Location, ((WoWGameObject)ctx).Location, 5))))),
+                        // interact with the mage table
+                                    new Action(ctx => ((WoWGameObject)ctx).Interact()),
+                                    new WaitContinue(2, ctx => false, new ActionAlwaysSucceed())))),
+
+                        new Decorator(ctx => SpellManager.CanCast("Ritual of Refreshment") && !Gotfood && ShouldSummonTable,
                             new Sequence(
-                                new Action(ret => WoWMovement.MoveStop()),
-                                new WaitContinue(2, ret => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed()))),
-                        new Action(ret => SpellManager.Cast("Conjure Food")),
-                        new WaitContinue(2, ret => StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
-                        new WaitContinue(10, ret => !StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
-                        new WaitContinue(2, ret => Gotfood, new ActionAlwaysSucceed()))),
-                // WotLK: Conjure Water for levels below 74 (before Conjure Refreshment)
-                new Decorator(
-                    ret => SpellManager.CanCast("Conjure Water") && !Gotwater && !SpellManager.HasSpell("Conjure Refreshment"),
-                    new Sequence(
-                        new DecoratorContinue(ret => StyxWoW.Me.IsMoving,
+                                new DecoratorContinue(ctx => StyxWoW.Me.IsMoving,
+                                    new Sequence(
+                                        new Action(ctx => WoWMovement.MoveStop()),
+                                        new WaitContinue(2, ctx => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed()))),
+                                new Action(ctx => SpellManager.Cast("Ritual of Refreshment")),
+                                new WaitContinue(2, ctx => StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
+                                new WaitContinue(30, ctx => !StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()))),
+
+                        Spell.BuffSelf("Conjure Refreshment", ret => !Gotfood && !ShouldSummonTable),
+                        // WotLK: Conjure Food for levels below 74 (before Conjure Refreshment)
+                        new Decorator(
+                            ret => SpellManager.CanCast("Conjure Food") && !Gotfood && !SpellManager.HasSpell("Conjure Refreshment"),
                             new Sequence(
-                                new Action(ret => WoWMovement.MoveStop()),
-                                new WaitContinue(2, ret => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed()))),
-                        new Action(ret => SpellManager.Cast("Conjure Water")),
-                        new WaitContinue(2, ret => StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
-                        new WaitContinue(10, ret => !StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
-                        new WaitContinue(2, ret => Gotwater, new ActionAlwaysSucceed()))),
+                                new DecoratorContinue(ret => StyxWoW.Me.IsMoving,
+                                    new Sequence(
+                                        new Action(ret => WoWMovement.MoveStop()),
+                                        new WaitContinue(2, ret => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed()))),
+                                new Action(ret => SpellManager.Cast("Conjure Food")),
+                                new WaitContinue(2, ret => StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
+                                new WaitContinue(10, ret => !StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
+                                new WaitContinue(2, ret => Gotfood, new ActionAlwaysSucceed()))),
+                        // WotLK: Conjure Water for levels below 74 (before Conjure Refreshment)
+                        new Decorator(
+                            ret => SpellManager.CanCast("Conjure Water") && !Gotwater && !SpellManager.HasSpell("Conjure Refreshment"),
+                            new Sequence(
+                                new DecoratorContinue(ret => StyxWoW.Me.IsMoving,
+                                    new Sequence(
+                                        new Action(ret => WoWMovement.MoveStop()),
+                                        new WaitContinue(2, ret => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed()))),
+                                new Action(ret => SpellManager.Cast("Conjure Water")),
+                                new WaitContinue(2, ret => StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
+                                new WaitContinue(10, ret => !StyxWoW.Me.IsCasting, new ActionAlwaysSucceed()),
+                                new WaitContinue(2, ret => Gotwater, new ActionAlwaysSucceed()))))),
 
                 Spell.BuffSelf("Conjure Mana Gem", ret => !HaveManaGem), //for dealing with managems
                 new Decorator(
@@ -136,6 +140,9 @@ namespace Singular.ClassSpecific.Mage
         // MageWaterIds added by xyFaded
         private static readonly uint[] MageWaterIds = new uint[]
                                                             {
+                                                                43523,  // Conjured Mana Strudel (req level 80)
+                                                                43518,  // Conjured Mana Pie (req level 74)
+                                                                34062,  // Conjured Mana Biscuit (req level 65)
                                                                 22018,  // Conjured Glacier Water (65)
                                                                 30703,  // Conjured Mountain Spring Water (60)
                                                                 8079,   // Conjured Crystal Water (55)
@@ -296,7 +303,8 @@ namespace Singular.ClassSpecific.Mage
                     .OrderByDescending(p => Group.Tanks.Contains(p) || Group.Healers.Contains(p))
                     .ThenBy(p => p.HealthPercent)
                     .FirstOrDefault(),
-                new Throttle(2, Spell.Cast("Remove Curse", ret => (WoWUnit)ret, ret => StyxWoW.Me.ManaPercent > 25)));
+                new Throttle(2, Spell.Cast("Remove Curse", ret => (WoWUnit)ret,
+                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive || StyxWoW.Me.ManaPercent > 25)));
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -6,6 +6,8 @@ using System.Text;
 using Singular.Managers;
 using Styx;
 using Styx.Combat.CombatRoutine;
+using Styx.PartyGrind;
+using Styx.PartyGrind.IPC;
 using Styx.WoWInternals.WoWObjects;
 
 namespace Singular.Helpers
@@ -45,6 +47,9 @@ namespace Singular.Helpers
         {
             get
             {
+                if (SquadContext.IsActive && SquadContext.ActiveSettings != null)
+                    return SquadContext.ActiveSettings.Role == SquadRole.Healer;
+
                 // LFD / raid role assignment
                 if ((StyxWoW.Me.Role & WoWPartyMember.GroupRole.Healer) != 0)
                     return true;
@@ -94,6 +99,20 @@ namespace Singular.Helpers
             }
         }
 
+        internal static bool HasAnyTankAura(WoWPlayer player) =>
+            player != null && TankAuras.Any(a => player.HasAura(a));
+
+        internal static bool IsEligibleNonRaidHealer(WoWClass playerClass, bool hasTankAura)
+        {
+            if (hasTankAura)
+                return false;
+
+            return playerClass == WoWClass.Priest ||
+                   playerClass == WoWClass.Paladin ||
+                   playerClass == WoWClass.Shaman ||
+                   playerClass == WoWClass.Druid;
+        }
+
         public static List<WoWPlayer> Healers
         {
             get
@@ -107,6 +126,9 @@ namespace Singular.Helpers
                 if (MeIsHealer)
                     result.Add(StyxWoW.Me);
 
+                bool squadHasExplicitHealer = SquadContext.IsActive &&
+                    SquadContext.GetSquadMembers().Any(m => m.IsConnected && m.Role == SquadRole.Healer);
+
                 var members = StyxWoW.Me.IsInRaid ? StyxWoW.Me.RaidMemberInfos : StyxWoW.Me.PartyMemberInfos;
 
                 foreach (var m in members)
@@ -114,6 +136,13 @@ namespace Singular.Helpers
                     var player = m.ToPlayer();
                     if (player == null || result.Contains(player))
                         continue;
+
+                    if (squadHasExplicitHealer)
+                    {
+                        if (SquadContext.IsMemberRole(player.Guid, SquadRole.Healer))
+                            result.Add(player);
+                        continue;
+                    }
 
                     // Role API is reliable in raid; avoid role checks in party to prevent invalid unit-token lookups.
                     if (StyxWoW.Me.IsInRaid && m.HasRole(WoWPartyMember.GroupRole.Healer))
@@ -123,10 +152,7 @@ namespace Singular.Helpers
                     }
 
                     if (!StyxWoW.Me.IsInRaid &&
-                        (player.Class == WoWClass.Priest ||
-                         player.Class == WoWClass.Paladin ||
-                         player.Class == WoWClass.Shaman ||
-                         player.Class == WoWClass.Druid))
+                        IsEligibleNonRaidHealer(player.Class, HasAnyTankAura(player)))
                     {
                         result.Add(player);
                     }

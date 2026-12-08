@@ -77,6 +77,7 @@ namespace Styx.WoWInternals
                 _initialized = false;
                 _lastInitAttemptTick = long.MinValue;
             }
+            DBC.AreaTrigger.ClearCache();
         }
 
         private static void InitializeCore(Memory wow)
@@ -210,6 +211,7 @@ namespace Styx.WoWInternals
             public int NumRows => _header.NumRows;
             public int MaxIndex => _header.MaxIndex;
             public int MinIndex => _header.MinIndex;
+            public int RecordSize => _header.RecordSize;
             public Row? GetRow(uint index)
             {
                 var wow = GetValidatedMemory();

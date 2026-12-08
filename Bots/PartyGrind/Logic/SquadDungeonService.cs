@@ -103,6 +103,91 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             new DungeonBracketEntry(206, 78, 80, true, true)
         };
 
+        private static readonly HashSet<uint> KnownBossEntries = new HashSet<uint>
+        {
+            11517, 11520, 11518, 11519, 17830,
+            644, 3586, 643, 642, 1763, 646, 645, 647, 639, 596, 626, 599,
+            5775, 3670, 3673, 3669, 3654, 3674, 3653, 3671, 5912, 3672, 3655, 3652,
+            3914, 3886, 4279, 3887, 4278, 4274, 3927, 14682, 4275, 3872,
+            4887, 4831, 12902, 6243, 12876, 4830, 4832, 4829,
+            1716, 1663, 1717, 1666, 1696, 1720,
+            4421, 4420, 4422, 4428, 4424, 6168, 4425, 4842,
+            7800, 7079, 7361, 6235, 6229, 6228, 6231,
+            3983, 6488, 6490, 6489, 14693, 4543, 23682, 23800, 3974, 6487, 3975, 4542, 3976, 3977,
+            7355, 14686, 7356, 7357, 8567, 7354, 7358,
+            7057, 6910, 7228, 7023, 7206, 7291, 4854, 2748, 6906,
+            10082, 10080, 7272, 8127, 7271, 7274, 7275, 7796, 7797, 7267, 10081, 7795, 7273, 7608, 7606, 7604,
+            13742, 13741, 13740, 13739, 12236, 13738, 13282, 12258, 12237, 12225, 12203, 13601, 13596, 12201,
+            1063, 5400, 5713, 5715, 5714, 5717, 5712, 5716, 5399, 5401, 8580, 8443, 5711, 5710, 5721, 5720, 5719, 5722, 5709,
+            9018, 9025, 9319, 9031, 9029, 9027, 9028, 9032, 9030, 16059, 9024, 9041, 9042, 9476, 9056, 9017, 9016, 9033, 8983,
+            9543, 9537, 9502, 9499, 23872, 9156, 8923, 17808, 9039, 9040, 9037, 9034, 9038, 9036, 9938, 10076, 8929, 9019,
+            11447, 11498, 11497, 14354, 14327, 14349, 13280, 11490, 11492, 16097,
+            14326, 14322, 14321, 14323, 14325, 14324, 11501, 11489, 11487, 11467, 11488, 14690, 11496, 14506, 11486,
+            10263, 9218, 9219, 9217, 9196, 9236, 9237, 16080, 9596, 10596, 10376, 10584, 9736, 10220, 10268, 9718, 9568,
+            10393, 14684, 11058, 10558, 10516, 16387, 11143, 10808, 11032, 11120, 10997, 10811, 10813, 16101, 16102,
+            10809, 10437, 10436, 11121, 10438, 10435, 10439, 10440,
+            17913, 17911, 17910, 17914, 17912,
+            14861, 10506, 14695, 10503, 11622, 14516, 10433, 10432, 16118, 10508, 10505, 11261, 10901, 10507, 10504, 10502, 1853,
+            9816, 10264, 10509, 10899, 10339, 10429, 10430, 16042, 10363,
+            14517, 14507, 14510, 11382, 15114, 14509, 14515, 11380, 14834, 15082, 15083, 15084, 15085,
+            10184, 12118, 11982, 12259, 12057, 12056, 12264, 12098, 11988, 12018, 11502,
+            12435, 13020, 12017, 11983, 14601, 11981, 14020, 11583, 12557, 10162,
+            15348, 15341, 15340, 15370, 15369, 15339,
+            15263, 15511, 15543, 15544, 15516, 15510, 15299, 15509, 15276, 15275, 15517, 15727, 15589,
+            30549, 16803, 15930, 15929, 15956, 15953, 15952, 16028, 15931, 15932, 15928,
+            15954, 15936, 16011, 16061, 16060, 16065, 16064, 16062, 16063, 15989, 15990, 25465,
+            17306, 17308, 17537, 17307, 17536, 17381, 17380, 17377,
+            25740, 17941, 17991, 17942, 17770, 18105, 17826, 17827, 17882,
+            18341, 18343, 22930, 18344, 18371, 18373,
+            17848, 17862, 18096, 28132, 18472, 23035, 18473,
+            17797, 17796, 17798, 18731, 18667, 18732, 18708,
+            16807, 20923, 16809, 16808, 17879, 17880, 17881,
+            19218, 19710, 19219, 19221, 19220, 17976, 17975, 17978, 17980, 17977,
+            20870, 20886, 20885, 20912, 20904, 24723, 24744, 24560, 24664,
+            15550, 16151, 28194, 15687, 16457, 15691, 15688, 16524, 15689, 15690, 17225, 17229,
+            16179, 16181, 16180, 17535, 17546, 17543, 17547, 17548, 18168, 17521, 17533, 17534,
+            18831, 19044, 18835, 18836, 18834, 18832, 17257,
+            29024, 28514, 23576, 23574, 23578, 28515, 29023, 23577, 28517, 29022, 24239, 23863,
+            21216, 21217, 21215, 21214, 21213, 21212, 21875,
+            19514, 19516, 18805, 19622, 20064, 20060, 20062, 20063, 21270, 21269, 21271, 21268, 21273, 21274, 21272,
+            17767, 17808, 17888, 17842, 17968,
+            22887, 22898, 22841, 22871, 22948, 23420, 23419, 23418, 22947, 23426, 22917, 22949, 22950, 22951, 22952,
+            24891, 25319, 24850, 24882, 25038, 25165, 25166, 25741, 25315, 25840, 24892,
+            23953, 27390, 24200, 23954, 23980, 27389, 24201,
+            26798, 26796, 26731, 26832, 26928, 26929, 26930, 26763, 26794, 26723,
+            28684, 28921, 29120,
+            29309, 29308, 29310, 29311, 30258,
+            26630, 26631, 27483, 26632, 27696,
+            29315, 29313, 29312, 29316, 29266, 29314, 31134,
+            29304, 29305, 29307, 29306, 29932,
+            27977, 27975, 28234, 27978,
+            28586, 28587, 28546, 28923,
+            27654, 27447, 27655, 27656,
+            26529, 26530, 26532, 32273, 26533, 29620,
+            26668, 26687, 26693, 26861,
+            35617, 35569, 35572, 35571, 35570,
+            34702, 34701, 34705, 34657, 34703,
+            34928, 35119, 35451,
+            36497, 36502,
+            36494, 36477, 36476, 36658,
+            38112, 38113, 37226,
+            30451, 30452, 30449, 28860,
+            31125, 33993, 35013, 38433,
+            28859,
+            33113, 33118, 33186, 33293, 33670, 33329, 33651,
+            32867, 32927, 32857, 32930, 33515, 34035, 32933, 32934, 33524,
+            33350, 32906, 32865, 32845,
+            33271, 33890, 33136, 33288, 32915, 32913, 32914, 32882, 33432, 34014, 32871,
+            34796, 35144, 34799, 34797, 34780,
+            34461, 34460, 34469, 34467, 34468, 34465, 34471, 34466, 34473, 34472, 34470, 34463, 34474, 34475,
+            34458, 34451, 34459, 34448, 34449, 34445, 34456, 34447, 34441, 34454, 34444, 34455, 34450, 34453,
+            34497, 34496, 34564,
+            36612, 36855, 37813, 36626, 36627, 36678, 37972, 37970, 37973, 37955, 36789, 37950, 36853, 36597, 37217, 37025, 36661,
+            39746, 39747, 39751, 39863, 39899, 40142,
+            14889, 14888, 14890, 14887, 14464, 6109, 14461, 15205, 15204, 15305, 15203, 14454, 9026, 14457,
+            18728, 12397, 17711, 18398, 18399, 18400, 18401, 18402
+        };
+
         private readonly List<long> _instanceResetTimestampsUtcMs = new List<long>();
         private bool _scriptsLoaded;
         private bool _lfgEventsAttached;
@@ -146,6 +231,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private long _resetPendingOutsideSinceUtcMs;
         private uint _walkInRunDungeonId;
         private uint _walkInRunMapId;
+        private uint _lastOutsideEntranceDungeonId;
+        private uint _lastOutsideEntranceMapId;
+        private WoWPoint _lastOutsideEntrancePoint = WoWPoint.Zero;
         private int _hotspotIndex;
         private readonly HashSet<int> _visitedFallbackHotspots = new();
         private uint _breadcrumbBossEntry;
@@ -155,6 +243,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const long EmptyBossArrivalGraceMs = 4000L;
         private uint _emptyBossArrivalEntry;
         private long _emptyBossArrivalSinceUtcMs;
+        private long _lastEmptyBossArrivalTickUtcMs;
         private readonly HashSet<uint> _visitedEmptyAltBosses = new();
         private readonly Dictionary<(int X, int Y, int Z, uint MapId), long> _blacklistedNavPoints = new();
         private readonly Dictionary<(uint Entry, int X, int Y, int Z, uint MapId), ObservedClosedDoor> _observedClosedDoors = new();
@@ -187,6 +276,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private WoWPoint _cachedLeaderTargetResult = WoWPoint.Zero;
         private bool _lfgRunCompletedAwaitingRequeue;
         private bool _countedCurrentWalkInEntry;
+        private bool _townRunResumePending;
         internal const long ObjectFirstCompletionCooldownMs = 5000L;
         internal const long ObjectRepeatCompletionCooldownMs = 60000L;
         internal const long ObjectMaxCompletionCooldownMs = 300000L;
@@ -219,6 +309,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private WoWUnit? _activeEncounterTarget;
 
         public int InstanceResetGeneration => _instanceResetGeneration;
+        internal int SyncedResetGeneration => _lastResetGeneration;
 
         public void InitializeRuntime(SquadSettings settings)
         {
@@ -258,6 +349,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _groundAvoidanceCastInterruptor.Reset();
             ResetLeaderNavigationState();
             _lfgRunCompletedAwaitingRequeue = false;
+            _townRunResumePending = false;
             ClearResetPendingOutside();
             ClearObjectScriptTracking();
             DungeonManager.IsObjectHandlerSuppressed = IsDungeonObjectSuppressed;
@@ -267,6 +359,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public void ShutdownRuntime()
         {
+            StopActiveObjectAvoidanceBehavior();
             StopActiveEncounter();
             StopActiveObjectBehavior();
             DungeonManager.IsObjectHandlerSuppressed = null;
@@ -290,6 +383,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _groundAvoidanceCastInterruptor.Reset();
             ResetLeaderNavigationState();
             _lfgRunCompletedAwaitingRequeue = false;
+            _townRunResumePending = false;
             _lastInstanceResetAttemptUtcMs = 0;
             _lastObservedResetGenOnFollower = 0;
             ClearWalkInRun();
@@ -337,6 +431,27 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 try { active.Stop(target); } catch { }
             }
+        }
+
+        internal void StopActiveObjectAvoidanceBehavior()
+        {
+            DungeonManager.StopObjectAvoidanceHandlersBehaviorIfRunning();
+        }
+
+        internal bool TryRunObjectAvoidanceBehaviors()
+        {
+            var me = StyxWoW.Me;
+            if (me == null || DungeonManager.CurrentDungeon == null || !IsInDungeonMap(me))
+            {
+                StopActiveObjectAvoidanceBehavior();
+                return false;
+            }
+
+            var behavior = DungeonManager.CurrentObjectAvoidanceHandlersBehavior;
+            if (!behavior.IsRunning)
+                behavior.Start(null);
+            RunStatus status = behavior.Tick(null);
+            return status == RunStatus.Running || status == RunStatus.Success;
         }
 
         public void StopActiveEncounterScriptBehavior()
@@ -405,11 +520,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     ClearObjectScriptTracking();
                     _lastSyncedDungeonId = 0;
                     _lastResetGeneration = currentGen;
-                }
-                else
-                {
-                    foreach (var b in BossManager.Bosses.Where(b => b.IsDead))
-                        _currentRunKilledBosses.Add(b.EntryId);
+                    _townRunResumePending = false;
                 }
 
                 if (entryMode != SquadDungeonEntryMode.WalkInPortalFarm && lfgId > 0)
@@ -444,14 +555,39 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     BossManager.RestoreKilledBosses(_currentRunKilledBosses);
                     LfgManager.DungeonCompletedReason = CompleteReason.None;
                     _lfgRunCompletedAwaitingRequeue = false;
+                    _townRunResumePending = false;
                     _lastSyncedDungeonId = desiredDungeonId;
                     _lastSyncedMapId = me.MapId;
+                }
+                else if (desiredDungeonId > 0 && DungeonManager.CurrentDungeon != null)
+                {
+                    _townRunResumePending = false;
+                    foreach (var b in BossManager.Bosses)
+                    {
+                        if (b.IsDead)
+                            _currentRunKilledBosses.Add(b.EntryId);
+                        else
+                            _currentRunKilledBosses.Remove(b.EntryId);
+                    }
                 }
             }
             else
             {
                 bool isCorpseRun = me != null && (me.Dead || me.IsGhost || leader?.Phase == SquadPhase.CorpseRun);
-                if (!isCorpseRun && _lastSyncedDungeonId != 0)
+                bool townRunSignal = leader?.Phase == SquadPhase.TownRun || leader?.IsTownRunActive == true || leader?.TownRunInterrupted == true;
+                bool resetPending = leader != null && leader.DungeonResetPhase != SquadDungeonResetPhase.Idle;
+                if (townRunSignal && !_lfgRunCompletedAwaitingRequeue && !resetPending && _lastSyncedDungeonId != 0)
+                    _townRunResumePending = true;
+                if (_lfgRunCompletedAwaitingRequeue || resetPending)
+                    _townRunResumePending = false;
+                bool isTownRunTemporaryExit = (townRunSignal || _townRunResumePending) && !_lfgRunCompletedAwaitingRequeue && !resetPending;
+                if ((isCorpseRun || isTownRunTemporaryExit) && _lastSyncedDungeonId != 0)
+                {
+                    StopActiveEncounter();
+                    StopActiveObjectBehavior();
+                    StopActiveObjectAvoidanceBehavior();
+                }
+                else if (!isCorpseRun && !isTownRunTemporaryExit && _lastSyncedDungeonId != 0)
                 {
                     DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] clearing dungeon runtime after leaving map: dungeon={0} previousMap={1} map={2} killedBefore={3}",
                         _lastSyncedDungeonId, _lastSyncedMapId, me.MapId, string.Join(",", _currentRunKilledBosses)));
@@ -619,9 +755,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ClearResetPendingOutside();
             _walkInRunDungeonId = 0;
             _walkInRunMapId = 0;
+            _lastOutsideEntranceDungeonId = 0;
+            _lastOutsideEntranceMapId = 0;
+            _lastOutsideEntrancePoint = WoWPoint.Zero;
             ResetLeaderNavigationState();
             _countedCurrentWalkInEntry = false;
             _lfgRunCompletedAwaitingRequeue = false;
+            _townRunResumePending = false;
             _currentRunKilledBosses.Clear();
         }
 
@@ -816,6 +956,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             WoWPoint portal = inDungeon && currentDungeon != null
                 ? currentDungeon.Entrance
                 : (activeId > 0 ? DungeonManager.GetEntranceForDungeon(activeId) : WoWPoint.Zero);
+            if (!inDungeon && activeId > 0 && me != null && StyxWoW.IsInWorld && me.IsAlive && !me.IsGhost &&
+                ShouldCaptureOutsideEntrance(me.Location, portal))
+            {
+                _lastOutsideEntranceDungeonId = activeId;
+                _lastOutsideEntranceMapId = me.MapId;
+                _lastOutsideEntrancePoint = portal;
+            }
+            if (portal == WoWPoint.Zero && activeId > 0)
+            {
+                uint? expectedMapId = !inDungeon && me != null ? me.MapId : null;
+                portal = GetRecentOutsideEntrance(activeId, expectedMapId);
+            }
             WoWPoint exit = currentDungeon?.ExitLocation ?? WoWPoint.Zero;
 
             bool? isHorde = me != null && StyxWoW.IsInGame ? (bool?)me.IsHorde : null;
@@ -1040,6 +1192,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         {
                             RecordInstanceReset(nowUtcMs);
                             _lfgRunCompletedAwaitingRequeue = false;
+                            _townRunResumePending = false;
                             LfgManager.DungeonCompletedReason = CompleteReason.None;
                             LfgManager.ResetProposalFlags();
                             BossManager.Reset();
@@ -1512,6 +1665,32 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
         }
 
+        public bool RunTownTeleportOutTick(SquadSettings settings, SquadLeaderState? leader, long nowUtcMs)
+        {
+            var me = StyxWoW.Me;
+            if (me == null || !IsInDungeonMap(me))
+                return false;
+
+            SquadDungeonEntryMode entryMode = leader?.DungeonEntryMode ?? settings.DungeonEntryMode;
+            if (entryMode == SquadDungeonEntryMode.WalkInPortalFarm)
+                return false;
+
+            string lfgMode = SafeGetLfgMode();
+            if (lfgMode != "lfgparty" && lfgMode != "abandonedindungeon")
+                return false;
+
+            if (me.IsMoving)
+                WoWMovement.MoveStop();
+
+            if (nowUtcMs - _lastTeleportOutUtcMs >= 3500L)
+            {
+                _lastTeleportOutUtcMs = nowUtcMs;
+                Lua.DoString("LFGTeleport(true);");
+                SquadPartySyncService.LogAction("Dungeon: teleporting out for town run");
+            }
+            return true;
+        }
+
         public bool RunCompleteExitTick(SquadSettings settings, SquadLeaderState? leader, long nowUtcMs)
         {
             var me = StyxWoW.Me;
@@ -1681,6 +1860,25 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             float.IsFinite(safeLocation.X) && float.IsFinite(safeLocation.Y) && float.IsFinite(safeLocation.Z) &&
             safeLocation != WoWPoint.Zero && currentLocation.Distance(safeLocation) > 0.5f;
 
+        internal static bool HasActiveSpellCast(int castingSpellId, int channeledCastingSpellId) =>
+            castingSpellId != 0 || channeledCastingSpellId != 0;
+
+        private static bool IsAvoidanceCandidateSafe(WoWPoint origin, WoWPoint candidate, bool isTankLeader)
+        {
+            if (Navigator.IsNavigatorLoaded)
+            {
+                if (Navigator.Raycast(origin, candidate, out _))
+                    return false;
+                if (Navigator.FindDistanceToWall(candidate, 5f) <= 0.75f)
+                    return false;
+            }
+
+            if (isTankLeader && !SquadTankBridge.IsSafeTankMove(candidate, 0UL, "avoidance"))
+                return false;
+
+            return true;
+        }
+
         public bool TryRunAvoidanceStep()
         {
             var me = StyxWoW.Me;
@@ -1691,7 +1889,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
             }
 
-            WoWPoint safe = AvoidanceManager.GetSafePoint(me.Location);
+            bool isTankLeader = (SquadContext.ActiveSettings ?? SquadSettings.Instance).Role == SquadRole.TankLeader;
+            WoWPoint safe = AvoidanceManager.GetSafePoint(
+                me.Location,
+                10f,
+                candidate => IsAvoidanceCandidateSafe(me.Location, candidate, isTankLeader));
             if (!HasUsableAvoidanceDestination(me.Location, safe))
             {
                 _groundAvoidanceProgress.Reset();
@@ -1712,13 +1914,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
             }
 
-            bool casting = me.IsCasting || me.ChanneledCastingSpellId != 0;
+            bool casting = HasActiveSpellCast(me.CastingSpellId, me.ChanneledCastingSpellId);
             bool ready = _groundAvoidanceCastInterruptor.Prepare(casting, now, Styx.Logic.Combat.SpellManager.StopCasting, out bool requested);
             if (requested)
                 DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] ground avoidance: requesting cast stop map={0} castId={1} channelId={2}",
                     me.MapId, me.CastingSpellId, me.ChanneledCastingSpellId));
-            if (!ready)
+            if (!ready && !requested)
                 return true;
+
+            if (isTankLeader)
+                SquadTankBridge.NotifyAvoidanceMove(safe, now);
 
             SquadPartySyncService.LogAction("Dungeon: moving out of ground hazard");
             var moveResult = Navigator.MoveTo(safe, "Avoiding dungeon hazard");
@@ -1901,7 +2106,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             DungeonManager.IsObjectHandlerSuppressed = IsDungeonObjectSuppressed;
             DungeonManager.IsObjectHandlerCompositeSuppressed = IsDungeonObjectCompositeSuppressed;
-            var objectScript = DungeonManager.CurrentObjectHandlersBehavior;
+            var objectScript = DungeonManager.CurrentPartyGrindObjectHandlersBehavior;
             if (objectScript == null)
                 return false;
 
@@ -2218,6 +2423,49 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return nearestLegEnd >= 0 ? cachedPath[nearestLegEnd..] : Array.Empty<WoWPoint>();
         }
 
+        internal static bool TryBuildPolylineLegs(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint>? pathPoints,
+            WoWPoint step,
+            out List<(WoWPoint From, WoWPoint To)> legs)
+        {
+            legs = new List<(WoWPoint From, WoWPoint To)>();
+            if (pathPoints == null || pathPoints.Count == 0)
+                return false;
+
+            var prefix = new List<(WoWPoint From, WoWPoint To)>();
+            bool found = false;
+            float bestMatchDistance = float.MaxValue;
+            WoWPoint cursor = from;
+            for (int i = 0; i < pathPoints.Count; i++)
+            {
+                WoWPoint wp = pathPoints[i];
+                if (wp == WoWPoint.Zero)
+                    continue;
+
+                if (cursor.Distance(wp) <= 0.1f)
+                {
+                    cursor = wp;
+                    continue;
+                }
+
+                float distToLeg = DistanceToPointSegment3D(step, cursor, wp);
+                if (distToLeg <= 0.35f && distToLeg < bestMatchDistance - 0.001f)
+                {
+                    bestMatchDistance = distToLeg;
+                    found = true;
+                    legs = new List<(WoWPoint From, WoWPoint To)>(prefix);
+                    if (cursor.Distance(step) > 0.1f)
+                        legs.Add((cursor, step));
+                }
+
+                prefix.Add((cursor, wp));
+                cursor = wp;
+            }
+
+            return found;
+        }
+
         internal static bool HasTrashOnPolylineStep(
             WoWPoint from,
             IReadOnlyList<WoWPoint>? pathPoints,
@@ -2228,47 +2476,59 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (clearance <= 0f || hostileLocations == null || hostileLocations.Count == 0)
                 return false;
 
-            if (pathPoints != null && pathPoints.Count > 0)
+            if (TryBuildPolylineLegs(from, pathPoints, step, out var legs))
             {
-                WoWPoint cursor = from;
-                bool matchedOnPath = false;
-                var legs = new List<(WoWPoint From, WoWPoint To)>();
-                for (int i = 0; i < pathPoints.Count; i++)
+                foreach (var leg in legs)
                 {
-                    WoWPoint wp = pathPoints[i];
-                    if (wp == WoWPoint.Zero)
-                        continue;
-
-                    if (cursor.Distance(wp) <= 0.1f)
-                    {
-                        cursor = wp;
-                        continue;
-                    }
-
-                    if (DistanceToPointSegment3D(step, cursor, wp) <= 0.35f)
-                    {
-                        if (cursor.Distance(step) > 0.1f)
-                            legs.Add((cursor, step));
-                        matchedOnPath = true;
-                        break;
-                    }
-
-                    legs.Add((cursor, wp));
-                    cursor = wp;
+                    if (HasTrashOnSegment(leg.From, leg.To, hostileLocations, clearance))
+                        return true;
                 }
-
-                if (matchedOnPath)
-                {
-                    foreach (var leg in legs)
-                    {
-                        if (HasTrashOnSegment(leg.From, leg.To, hostileLocations, clearance))
-                            return true;
-                    }
-                    return false;
-                }
+                return false;
             }
 
             return HasTrashOnSegment(from, step, hostileLocations, clearance);
+        }
+
+        internal static WoWPoint ResolveSafePartialAdvanceStep(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint>? pathPoints,
+            WoWPoint fullStep,
+            Func<WoWPoint, bool> isSafeStep,
+            float minProgressYards = 2.0f,
+            float sampleIntervalYards = 1.0f,
+            Func<WoWPoint, bool>? isEligibleDestination = null)
+        {
+            if (from.Distance(fullStep) <= 0.1f || fullStep == WoWPoint.Zero || isSafeStep == null)
+                return WoWPoint.Zero;
+
+            if (!TryBuildPolylineLegs(from, pathPoints, fullStep, out var legs) || legs.Count == 0)
+                legs = new List<(WoWPoint From, WoWPoint To)> { (from, fullStep) };
+
+            float stepSize = MathF.Max(0.5f, sampleIntervalYards);
+            WoWPoint best = WoWPoint.Zero;
+            foreach (var leg in legs)
+            {
+                float legLen = leg.From.Distance(leg.To);
+                if (legLen <= 0.1f)
+                    continue;
+
+                int samples = Math.Max(1, (int)MathF.Ceiling(legLen / stepSize));
+                for (int s = 1; s <= samples; s++)
+                {
+                    float t = (float)s / samples;
+                    var candidate = new WoWPoint(
+                        leg.From.X + (leg.To.X - leg.From.X) * t,
+                        leg.From.Y + (leg.To.Y - leg.From.Y) * t,
+                        leg.From.Z + (leg.To.Z - leg.From.Z) * t);
+                    if (!isSafeStep(candidate))
+                        return best;
+                    if ((isEligibleDestination == null || isEligibleDestination(candidate)) &&
+                        from.Distance(candidate) >= minProgressYards)
+                        best = candidate;
+                }
+            }
+
+            return best;
         }
 
         internal static (int X, int Y, int Z, uint MapId) QuantizeNavPoint(uint mapId, WoWPoint point) =>
@@ -3757,18 +4017,26 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool isBlockedByCombatOrCast,
             bool hasActiveObjectHandler)
         {
-            if (_emptyBossArrivalEntry != bossEntry || _emptyBossArrivalSinceUtcMs == 0L || isBlockedByCombatOrCast || hasActiveObjectHandler)
+            long requiredGraceMs = BossManager.IsMultiPhaseBoss(bossEntry)
+                ? BossManager.MultiPhaseDeadBossGraceMs
+                : EmptyBossArrivalGraceMs;
+            bool tickGapExceeded = _lastEmptyBossArrivalTickUtcMs == 0L ||
+                nowUtcMs - _lastEmptyBossArrivalTickUtcMs > 2000L;
+            _lastEmptyBossArrivalTickUtcMs = nowUtcMs;
+            if (_emptyBossArrivalEntry != bossEntry || _emptyBossArrivalSinceUtcMs == 0L ||
+                tickGapExceeded || isBlockedByCombatOrCast || hasActiveObjectHandler)
             {
                 _emptyBossArrivalEntry = bossEntry;
                 _emptyBossArrivalSinceUtcMs = nowUtcMs;
                 return false;
             }
 
-            if (nowUtcMs - _emptyBossArrivalSinceUtcMs < EmptyBossArrivalGraceMs)
+            if (nowUtcMs - _emptyBossArrivalSinceUtcMs < requiredGraceMs)
                 return false;
 
             _emptyBossArrivalEntry = 0;
             _emptyBossArrivalSinceUtcMs = 0L;
+            _lastEmptyBossArrivalTickUtcMs = 0L;
             return true;
         }
 
@@ -3778,6 +4046,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 _emptyBossArrivalEntry = 0;
                 _emptyBossArrivalSinceUtcMs = 0L;
+                _lastEmptyBossArrivalTickUtcMs = 0L;
             }
         }
 
@@ -4059,6 +4328,38 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static bool IsKnownBoss(bool unitIsBoss, uint entry, bool knownInDungeonProfileOrManager) =>
+            unitIsBoss || knownInDungeonProfileOrManager || (entry != 0 && KnownBossEntries.Contains(entry));
+
+        public static bool IsKnownBossUnit(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid)
+                return false;
+
+            uint entry = unit.Entry;
+            if (IsKnownBoss(unit.IsBoss, entry, knownInDungeonProfileOrManager: false))
+                return true;
+
+            bool registered = entry != 0 &&
+                (BossManager.Bosses.Any(b => b.Entry == entry) ||
+                 DbProfileManager.CurrentProfile?.BossEncounters?.Any(b => b.Entry == entry) == true);
+            return registered;
+        }
+
+        internal static bool ShouldCaptureOutsideEntrance(WoWPoint playerLocation, WoWPoint referenceEntrance) =>
+            playerLocation.IsValid && playerLocation != WoWPoint.Zero &&
+            referenceEntrance.IsValid && referenceEntrance != WoWPoint.Zero &&
+            playerLocation.Distance(referenceEntrance) <= 80f;
+
+        public WoWPoint GetRecentOutsideEntrance(uint dungeonId, uint? expectedMapId = null) =>
+            dungeonId != 0 &&
+            _lastOutsideEntranceDungeonId == dungeonId &&
+            (!expectedMapId.HasValue || _lastOutsideEntranceMapId == expectedMapId.Value) &&
+            _lastOutsideEntrancePoint.IsValid &&
+            _lastOutsideEntrancePoint != WoWPoint.Zero
+                ? _lastOutsideEntrancePoint
+                : WoWPoint.Zero;
+
         public WoWPoint GetGhostDungeonEntranceTarget()
         {
             var current = DungeonManager.CurrentDungeon;
@@ -4070,6 +4371,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     return portal.Location;
                 if (current.Entrance != WoWPoint.Zero)
                     return current.Entrance;
+                var meOutside = StyxWoW.Me;
+                uint? expectedMapId = meOutside != null && !IsInDungeonMap(meOutside) ? meOutside.MapId : null;
+                var recent = GetRecentOutsideEntrance(current.DungeonId, expectedMapId);
+                if (recent != WoWPoint.Zero)
+                    return recent;
             }
 
             var leader = SquadContext.GetLeaderStateSnapshot();

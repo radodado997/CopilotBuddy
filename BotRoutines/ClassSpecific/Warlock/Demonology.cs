@@ -61,6 +61,39 @@ namespace Singular.ClassSpecific.Warlock
                 (u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember));
         }
 
+        private static bool ShouldCastFelguardCleave(bool requireCombat)
+        {
+            if (!StyxWoW.Me.GotAlivePet || StyxWoW.Me.Pet.ManaPercent < 10)
+                return false;
+
+            var target = StyxWoW.Me.CurrentTarget;
+            if (target == null || !target.IsValid || !target.IsAlive)
+                return false;
+
+            if (StyxWoW.Me.Pet.Location.Distance(target.Location) > Spell.GetMeleeRange(target))
+                return false;
+
+            return Unit.NearbyUnfriendlyUnits.Count(u =>
+                (!requireCombat || u.Combat) &&
+                u.Location.DistanceSqr(StyxWoW.Me.Pet.Location) < 10 * 10) >= 2;
+        }
+
+        private static bool ShouldCastFelguardIntercept(bool requireFleeing)
+        {
+            if (!StyxWoW.Me.GotAlivePet || StyxWoW.Me.Pet.ManaPercent < 10)
+                return false;
+
+            var target = StyxWoW.Me.CurrentTarget;
+            if (target == null || !target.IsValid || !target.IsAlive)
+                return false;
+
+            if (requireFleeing && !target.Fleeing)
+                return false;
+
+            double distance = StyxWoW.Me.Pet.Location.Distance(target.Location);
+            return distance >= 8.0 && distance <= 25.0;
+        }
+
         #region Common
 
         [Class(WoWClass.Warlock)]
@@ -102,6 +135,7 @@ namespace Singular.ClassSpecific.Warlock
             return new PrioritySelector(
                 Safers.EnsureTarget(),
                 Movement.CreateMoveToLosBehavior(),
+                Movement.CreateEnsureMovementStoppedWithinRange(26f),
                 Movement.CreateFaceTargetBehavior(),
                 Spell.PreventDoubleCast("Immolate"),
                 Spell.WaitForCastOrChannel(),
@@ -120,6 +154,7 @@ namespace Singular.ClassSpecific.Warlock
             return new PrioritySelector(
                 Safers.EnsureTarget(),
                 Movement.CreateMoveToLosBehavior(),
+                Movement.CreateEnsureMovementStoppedWithinRange(26f),
                 Movement.CreateFaceTargetBehavior(),
                 Spell.PreventDoubleCast("Immolate"),
                 Spell.WaitForCastOrChannel(),
@@ -141,10 +176,10 @@ namespace Singular.ClassSpecific.Warlock
 
                 CreateSoulShardDrainBehavior(urgentOnly: true),
 
-                new Decorator(ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.Fleeing,
+                new Decorator(ret => ShouldCastFelguardIntercept(requireFleeing: true),
                     Pet.CreateCastPetAction("Intercept")),
                 // WotLK: Felguard AoE is Cleave, not Felstorm (Felstorm replaced Cleave in Cata 4.0.1)
-                new Decorator(ret => StyxWoW.Me.GotAlivePet && Unit.NearbyUnfriendlyUnits.Count(u => u.Location.DistanceSqr(StyxWoW.Me.Pet.Location) < 10 * 10) > 1,
+                new Decorator(ret => ShouldCastFelguardCleave(requireCombat: false),
                     Pet.CreateCastPetAction("Cleave")),
                 // AoE rotation
                 Spell.BuffSelf("Shadowflame",
@@ -185,6 +220,7 @@ namespace Singular.ClassSpecific.Warlock
             return new PrioritySelector(
                 Safers.EnsureTarget(),
                 Movement.CreateMoveToLosBehavior(),
+                Movement.CreateEnsureMovementStoppedWithinRange(26f),
                 Movement.CreateFaceTargetBehavior(),
                 Spell.WaitForCast(true),
                 Helpers.Common.CreatePetAttack(),
@@ -194,9 +230,10 @@ namespace Singular.ClassSpecific.Warlock
                 Spell.BuffSelf("Soulshatter", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsTargetingMeOrPet)),
                 Spell.Cast("Death Coil", ret => StyxWoW.Me.HealthPercent <= 70), 
                     
-                Pet.CreateCastPetAction("Intercept"),
+                new Decorator(ret => ShouldCastFelguardIntercept(requireFleeing: false),
+                    Pet.CreateCastPetAction("Intercept")),
                 // WotLK: Felguard AoE is Cleave, not Felstorm (Felstorm replaced Cleave in Cata 4.0.1)
-                new Decorator(ret => StyxWoW.Me.GotAlivePet && Unit.NearbyUnfriendlyUnits.Count(u => u.Location.DistanceSqr(StyxWoW.Me.Pet.Location) < 10 * 10) > 1,
+                new Decorator(ret => ShouldCastFelguardCleave(requireCombat: false),
                     Pet.CreateCastPetAction("Cleave")),
 
                 // AoE rotation
@@ -238,6 +275,7 @@ namespace Singular.ClassSpecific.Warlock
             return new PrioritySelector(
                 Safers.EnsureTarget(),
                 Movement.CreateMoveToLosBehavior(),
+                Movement.CreateEnsureMovementStoppedWithinRange(26f),
                 Movement.CreateFaceTargetBehavior(),
                 Spell.PreventDoubleCast("Immolate"),
                 Spell.WaitForCastOrChannel(),
@@ -262,11 +300,10 @@ namespace Singular.ClassSpecific.Warlock
                            Unit.NearbyUnfriendlyUnits.Any(u => u.CurrentTargetGuid == StyxWoW.Me.Guid)),
 
                 new Decorator(
-                    ret => StyxWoW.Me.GotAlivePet &&
-                           Unit.NearbyUnfriendlyUnits.Count(u => u.Combat && u.Location.DistanceSqr(StyxWoW.Me.Pet.Location) < 10 * 10) >= 2,
+                    ret => ShouldCastFelguardCleave(requireCombat: true),
                     Pet.CreateCastPetAction("Cleave")),
                 new Decorator(
-                    ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.Fleeing,
+                    ret => ShouldCastFelguardIntercept(requireFleeing: true),
                     Pet.CreateCastPetAction("Intercept")),
 
                 CreateSoulShardDrainBehavior(urgentOnly: true),

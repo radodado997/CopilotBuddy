@@ -111,7 +111,11 @@ namespace Singular.ClassSpecific.Paladin
                 Spell.WaitForCast(false),
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
-                Helpers.Common.CreateAutoAttack(true),
+                new Decorator(
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           StyxWoW.Me.CurrentTarget.Distance <= Spell.GetMeleeRange(StyxWoW.Me.CurrentTarget) + 1f &&
+                           StyxWoW.Me.IsSafelyFacing(StyxWoW.Me.CurrentTarget, 140f),
+                    Helpers.Common.CreateAutoAttack(true)),
                 Helpers.Common.CreateInterruptSpellCast(ret => (WoWUnit)ret),
                 // WotLK 969 rotation: keep Holy Shield up for block chance + holy damage on block
                 // WotLK Level 60: Righteous Fury must always be up for threat, solo included.
@@ -142,6 +146,7 @@ namespace Singular.ClassSpecific.Paladin
                     ret => StyxWoW.Me.IsInInstance && StyxWoW.Me.Combat),
 
                 Common.CreatePaladinCombatSelfHeal(),
+                Common.CreatePaladinCleanseBehavior(),
 
                 new Decorator(
                     ret => !SingularSettings.Instance.DisableAllMovement &&
@@ -150,7 +155,7 @@ namespace Singular.ClassSpecific.Paladin
                            StyxWoW.Me.CurrentTarget.IsValid &&
                            StyxWoW.Me.CurrentTarget.IsAlive &&
                            StyxWoW.Me.CurrentTarget.Attackable &&
-                           StyxWoW.Me.CurrentTarget.Distance > Spell.GetMeleeRange(StyxWoW.Me.CurrentTarget),
+                           StyxWoW.Me.CurrentTarget.Distance > Spell.GetMeleeApproachRange(StyxWoW.Me.CurrentTarget),
                     new Action(ret =>
                     {
                         Styx.Logic.Pathing.Navigator.MoveTo(StyxWoW.Me.CurrentTarget.Location);
@@ -164,7 +169,8 @@ namespace Singular.ClassSpecific.Paladin
                         Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
                         Spell.Cast("Hammer of the Righteous"),
                         Spell.Cast("Consecration", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
-                        Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly),
+                        Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly &&
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(StyxWoW.Me.CurrentTarget)),
                         Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
                         CreateProtJudgementBehavior(),
                         Spell.Cast("Shield of Righteousness", ret => SpellManager.HasSpell("Shield of Righteousness")),
@@ -190,7 +196,8 @@ namespace Singular.ClassSpecific.Paladin
                            StyxWoW.Me.ManaPercent > 30 &&
                            (StyxWoW.Me.CurrentTarget.IsBoss() ||
                             Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount)),
-                Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly),
+                Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly &&
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(StyxWoW.Me.CurrentTarget)),
                 Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
                 Spell.Cast("Exorcism",
                     ret => StyxWoW.Me.CurrentTarget != null &&

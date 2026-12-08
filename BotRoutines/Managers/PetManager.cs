@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -27,9 +27,12 @@ namespace Singular.Managers
     internal class PetManager
     {
         private static readonly WaitTimer CallPetTimer = WaitTimer.OneSecond;
+        private const long PetSpellAttemptThrottleMs = 1500L;
 
         private static ulong _petGuid;
+        private static bool _petDungeonGuardActive;
         internal static readonly List<WoWPetSpell> PetSpells = new List<WoWPetSpell>();
+        private static readonly Dictionary<string, long> PetSpellAttemptUntilMs = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
 
         static PetManager()
         {
@@ -72,7 +75,9 @@ namespace Singular.Managers
         {
             if (!StyxWoW.Me.GotAlivePet)
             {
+                _petGuid = 0;
                 PetSpells.Clear();
+                PetSpellAttemptUntilMs.Clear();
                 return;
             }
 
@@ -87,44 +92,120 @@ namespace Singular.Managers
                 PetTimer.Reset();
             }
 
-            if (StyxWoW.Me.Pet != null && _petGuid != StyxWoW.Me.Pet.Guid)
+            bool dungeonGuardActive = CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active;
+            if (StyxWoW.Me.Pet != null && (_petGuid != StyxWoW.Me.Pet.Guid || _petDungeonGuardActive != dungeonGuardActive))
             {
                 _petGuid = StyxWoW.Me.Pet.Guid;
+                _petDungeonGuardActive = dungeonGuardActive;
                 PetSpells.Clear();
+                PetSpellAttemptUntilMs.Clear();
                 // Cache the list. yea yea, we should just copy it, but I'd rather have shallow copies of each object, rather than a copy of the list.
                 PetSpells.AddRange(StyxWoW.Me.PetSpells);
                 PetTimer.Reset();
             }
         }
 
+        private static bool IsPetSpellOnCooldown(WoWPetSpell petAction)
+        {
+            if (petAction.Spell == null || petAction.Spell.Cooldown)
+                return true;
+
+            if (petAction.ActionBarIndex < 0)
+                return false;
+
+            return Lua.GetReturnVal<int>(
+                string.Format("local s,d=GetPetActionCooldown({0}); if not s or not d or d<=0 then return 0 end; return (s+d-GetTime())>0.05 and 1 or 0", petAction.ActionBarIndex + 1),
+                0) == 1;
+        }
+
         public static bool CanCastPetAction(string action)
         {
-            WoWPetSpell petAction = PetSpells.FirstOrDefault(p => p.ToString() == action);
-            if (petAction == null || petAction.Spell == null)
-            {
+            if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
                 return false;
-            }
-
-            return !petAction.Spell.Cooldown;
+            WoWPetSpell petAction = PetSpells.FirstOrDefault(p => p.ToString() == action);
+            if (petAction == null)
+                return false;
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active &&
+                (petAction.SpellType == WoWPetSpell.PetSpellType.Action || petAction.SpellType == WoWPetSpell.PetSpellType.Stance))
+                return true;
+            if (string.IsNullOrEmpty(action))
+                return false;
+            if (PetSpellAttemptUntilMs.TryGetValue(action, out long untilMs) && Environment.TickCount64 < untilMs)
+                return false;
+            return !IsPetSpellOnCooldown(petAction);
         }
 
         public static void CastPetAction(string action)
         {
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active)
+            {
+                if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
+                    return;
+                var target = StyxWoW.Me.CurrentTarget;
+                if (string.Equals(action, "Attack", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (target != null && CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(target))
+                        WoWPetControl.Attack(target);
+                    return;
+                }
+                if (!WoWPetControl.IsControlOrWithdrawalAction(action) &&
+                    target != null && target.Attackable && !target.IsFriendly &&
+                    !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(target))
+                    return;
+            }
             var spell = PetSpells.FirstOrDefault(p => p.ToString() == action);
             if (spell == null)
                 return;
 
             Logger.Write(string.Format("[Pet] Casting {0}", action));
+            if (spell.SpellType == WoWPetSpell.PetSpellType.Spell)
+                PetSpellAttemptUntilMs[action] = Environment.TickCount64 + PetSpellAttemptThrottleMs;
             Lua.DoString("CastPetAction({0})", spell.ActionBarIndex + 1);
         }
 
         public static void CastPetAction(string action, WoWUnit on)
         {
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active)
+            {
+                if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowPetAreaAction(action))
+                    return;
+                if (string.Equals(action, "Attack", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (on != null && on.IsValid && CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(on))
+                        WoWPetControl.Attack(on);
+                    return;
+                }
+                var guardedSpell = PetSpells.FirstOrDefault(p => p.ToString() == action);
+                if (guardedSpell == null)
+                    return;
+                if (guardedSpell.SpellType == WoWPetSpell.PetSpellType.Stance ||
+                    (guardedSpell.SpellType == WoWPetSpell.PetSpellType.Action && guardedSpell.Action != WoWPetSpell.PetAction.Attack))
+                {
+                    CastPetAction(action);
+                    return;
+                }
+                if (on == null || !on.IsValid || (on.Attackable && !on.IsFriendly &&
+                    !CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(on)))
+                    return;
+                using (StyxWoW.Memory.AcquireFrame(true))
+                {
+                    if (StyxWoW.Me.CurrentTargetGuid != on.Guid ||
+                        Lua.GetReturnVal<ulong>("return UnitGUID('target') or '0x0'", 0) != on.Guid)
+                        return;
+                    Logger.Write(string.Format("[Pet] Casting {0} on {1}", action, on.SafeName()));
+                    if (guardedSpell.SpellType == WoWPetSpell.PetSpellType.Spell)
+                        PetSpellAttemptUntilMs[action] = Environment.TickCount64 + PetSpellAttemptThrottleMs;
+                    Lua.DoString($"if string.upper(UnitGUID('target') or '') == '0X{on.Guid:X16}' then CastPetAction({guardedSpell.ActionBarIndex + 1}, 'target') end");
+                }
+                return;
+            }
             var spell = PetSpells.FirstOrDefault(p => p.ToString() == action);
             if (spell == null)
                 return;
 
             Logger.Write(string.Format("[Pet] Casting {0} on {1}", action, on.SafeName()));
+            if (spell.SpellType == WoWPetSpell.PetSpellType.Spell)
+                PetSpellAttemptUntilMs[action] = Environment.TickCount64 + PetSpellAttemptThrottleMs;
             StyxWoW.Me.SetFocus(on);
             Lua.DoString("CastPetAction({0}, 'focus')", spell.ActionBarIndex + 1);
             StyxWoW.Me.SetFocus(0);

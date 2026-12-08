@@ -295,5 +295,43 @@ namespace Singular.ClassSpecific.Paladin
                 )
             );
         }
+
+        internal static WoWPlayer? GetCleanseTarget(DispelCapabilities supportedCapabilities)
+        {
+            if (supportedCapabilities == DispelCapabilities.None)
+                return null;
+
+            return GetBlessTargets()
+                .Where(p => p != null &&
+                            p.IsValid &&
+                            p.IsAlive &&
+                            !p.Dead &&
+                            !p.IsGhost &&
+                            p.DistanceSqr <= 40 * 40 &&
+                            p.InLineOfSpellSight &&
+                            (Dispelling.GetDispellableTypesOnUnit(p) & supportedCapabilities) != 0)
+                .OrderByDescending(p => Group.Healers.Contains(p) || p.IsMe || Group.Tanks.Contains(p))
+                .ThenBy(p => p.HealthPercent)
+                .FirstOrDefault();
+        }
+
+        internal static Composite CreatePaladinCleanseBehavior()
+        {
+            return new PrioritySelector(
+                new Throttle(2, Spell.Cast(
+                    "Cleanse",
+                    ret => GetCleanseTarget(DispelCapabilities.Magic | DispelCapabilities.Poison | DispelCapabilities.Disease),
+                    ret => SpellManager.HasSpell("Cleanse") &&
+                           StyxWoW.Me.ManaPercent >= 25 &&
+                           (!Group.MeIsTank || StyxWoW.Me.HealthPercent >= 65))),
+                new Throttle(2, Spell.Cast(
+                    "Purify",
+                    ret => GetCleanseTarget(DispelCapabilities.Disease | DispelCapabilities.Poison),
+                    ret => !SpellManager.HasSpell("Cleanse") &&
+                           SpellManager.HasSpell("Purify") &&
+                           StyxWoW.Me.ManaPercent >= 25 &&
+                           (!Group.MeIsTank || StyxWoW.Me.HealthPercent >= 65)))
+            );
+        }
     }
 }
