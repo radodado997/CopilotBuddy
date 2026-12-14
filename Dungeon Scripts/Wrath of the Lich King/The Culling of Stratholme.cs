@@ -106,8 +106,8 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                     for (float step = 0f; step < 1f; step += 0.05f)
                     {
                         var newPoint = landmarkLoc.RayCast(PIx2 * step, range);
-                        var heights = Navigator.FindHeights(newPoint.X, newPoint.Z);
-                        if (heights == null) continue;
+                        var heights = Navigator.FindHeights(newPoint.X, newPoint.Y);
+                        if (heights == null || heights.Count == 0) continue;
                         newPoint.Z = heights.Max();
                         if (Navigator.CanNavigateFully(StyxWoW.Me.Location, newPoint))
                             return newPoint;
@@ -177,7 +177,7 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                         new Decorator(ctx => StyxWoW.Me.Location.DistanceSqr(chromieLoc) > 10 * 10,
                             new Action(ctx => Navigator.MoveTo(chromieLoc))))),
 
-                new Decorator(ctx => crate != null && crate.DistanceSqr <= 200 * 200,
+                new Decorator(ctx => disruptor != null && crate != null && crate.DistanceSqr <= 200 * 200,
                     new Sequence(
                         new ActionSetActivity("Using Arcane Disruptor on Suspicious Grain Crate"),
                         ScriptHelpers.CreateMoveToContinue(() => crate),

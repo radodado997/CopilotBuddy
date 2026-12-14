@@ -127,6 +127,9 @@ namespace Singular.Helpers
                 if (!NeedsOffTargetCastSetup(unit))
                     return RunStatus.Success;
 
+                if (!unit.IsMe && !unit.IsFriendly && StyxWoW.Me.CurrentTarget != unit && !Unit.CanOffTargetDotUnit(unit))
+                    return RunStatus.Failure;
+
                 // Switch target to the cast unit
                 if (StyxWoW.Me.CurrentTarget != unit)
                 {

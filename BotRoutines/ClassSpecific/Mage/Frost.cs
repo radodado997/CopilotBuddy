@@ -27,10 +27,7 @@ namespace Singular.ClassSpecific.Mage
 
         private static IEnumerable<WoWUnit> GetEngagedInstanceUnits()
         {
-            return Unit.NearbyUnfriendlyUnits.Where(u =>
-                u.Combat &&
-                !u.IsCrowdControlled() &&
-                (u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember));
+            return Unit.GetEngagedInstanceUnits();
         }
 
         #region Normal Rotation

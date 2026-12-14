@@ -307,6 +307,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private readonly DiagnosticThrottle _objectCompletionDiagnostic = new(5000L);
         private Composite? _activeEncounterBehavior;
         private WoWUnit? _activeEncounterTarget;
+        internal const long EncounterScriptStallTimeoutMs = 20000L;
+        internal const long EncounterScriptStallCooldownMs = 15000L;
+        private WoWPoint _encounterScriptStallAnchor = WoWPoint.Zero;
+        private long _encounterScriptStallSinceUtcMs;
+        private long _encounterScriptSuppressedUntilUtcMs;
 
         public int InstanceResetGeneration => _instanceResetGeneration;
         internal int SyncedResetGeneration => _lastResetGeneration;
@@ -457,6 +462,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         public void StopActiveEncounterScriptBehavior()
         {
             DungeonManager.StopEncounterHandlersBehaviorIfRunning();
+            ResetEncounterScriptStallTracking();
             StopActiveEncounter();
         }
 
@@ -1879,6 +1885,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return true;
         }
 
+        internal static bool IsAvoidanceCandidateAwayFromBoss(
+            WoWPoint origin,
+            WoWPoint candidate,
+            WoWPoint? bossLocation,
+            float tolerance = 1.5f)
+        {
+            if (!bossLocation.HasValue || bossLocation.Value == WoWPoint.Zero)
+                return true;
+            return candidate.Distance2D(bossLocation.Value) >= origin.Distance2D(bossLocation.Value) - tolerance;
+        }
+
         public bool TryRunAvoidanceStep()
         {
             var me = StyxWoW.Me;
@@ -1890,10 +1907,25 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             bool isTankLeader = (SquadContext.ActiveSettings ?? SquadSettings.Instance).Role == SquadRole.TankLeader;
+            WoWPoint? engagedBossPos = null;
+            if (!isTankLeader)
+            {
+                var currentBoss = BossManager.CurrentBoss;
+                WoWUnit? bossUnit = currentBoss != null && !currentBoss.IsDead
+                    ? ObjectManager.CachedUnits.FirstOrDefault(u => u != null && u.IsValid && !u.Dead && u.Combat && u.Entry == currentBoss.Entry)
+                    : null;
+                if (bossUnit != null)
+                    engagedBossPos = bossUnit.Location;
+                else if (me.CurrentTarget is { IsValid: true, Dead: false, Combat: true } targetUnit && !targetUnit.IsFriendly)
+                    engagedBossPos = targetUnit.Location;
+            }
             WoWPoint safe = AvoidanceManager.GetSafePoint(
                 me.Location,
                 10f,
-                candidate => IsAvoidanceCandidateSafe(me.Location, candidate, isTankLeader));
+                candidate => IsAvoidanceCandidateSafe(me.Location, candidate, isTankLeader),
+                engagedBossPos.HasValue
+                    ? candidate => IsAvoidanceCandidateAwayFromBoss(me.Location, candidate, engagedBossPos)
+                    : null);
             if (!HasUsableAvoidanceDestination(me.Location, safe))
             {
                 _groundAvoidanceProgress.Reset();
@@ -1990,6 +2022,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _activeObjectGuid = 0UL;
             _activeObjectRunningSinceMs = 0L;
             _activeObjectHandlerName = string.Empty;
+            ResetEncounterScriptStallTracking();
+            _encounterScriptSuppressedUntilUtcMs = 0L;
         }
 
         private bool IsDungeonObjectSuppressed(WoWGameObject obj)
@@ -2022,19 +2056,56 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _activeObjectRunningSinceMs = 0L;
         }
 
+        internal static bool ShouldTimeOutStalledEncounterScript(
+            bool inCombat,
+            bool isCastingOrChanneling,
+            WoWPoint currentLocation,
+            ref WoWPoint anchor,
+            ref long stalledSinceUtcMs,
+            long nowUtcMs,
+            long timeoutMs = EncounterScriptStallTimeoutMs)
+        {
+            if (inCombat || isCastingOrChanneling)
+            {
+                anchor = WoWPoint.Zero;
+                stalledSinceUtcMs = 0L;
+                return false;
+            }
+
+            if (anchor == WoWPoint.Zero || currentLocation.Distance2D(anchor) > 4.5f)
+            {
+                anchor = currentLocation;
+                stalledSinceUtcMs = nowUtcMs;
+                return false;
+            }
+
+            return stalledSinceUtcMs > 0L && nowUtcMs >= stalledSinceUtcMs + timeoutMs;
+        }
+
+        private void ResetEncounterScriptStallTracking()
+        {
+            _encounterScriptStallAnchor = WoWPoint.Zero;
+            _encounterScriptStallSinceUtcMs = 0L;
+        }
+
+        internal static bool ShouldRunEncounterHandlersScript(bool inCombat, long nowUtcMs, long suppressedUntilUtcMs) =>
+            inCombat || nowUtcMs >= suppressedUntilUtcMs;
+
         public bool TryRunDungeonEncounterBehaviors()
         {
             var me = StyxWoW.Me;
             if (me == null || DungeonManager.CurrentDungeon == null || !IsInDungeonMap(me))
             {
+                ResetEncounterScriptStallTracking();
                 StopActiveEncounter();
                 return false;
             }
 
             RestoreSuspendedExitDoorBlackspots(me.MapId);
 
+            long nowUtcMs = Environment.TickCount64;
             var encounterScript = DungeonManager.CurrentEncounterHandlersBehavior;
-            if (encounterScript != null)
+            if (encounterScript != null && ShouldRunEncounterHandlersScript(me.Combat, nowUtcMs, _encounterScriptSuppressedUntilUtcMs))
             {
                 if (!encounterScript.IsRunning)
                     encounterScript.Start(null);
@@ -2043,13 +2114,34 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     encounterScript.Stop(null);
                 if (scriptStatus == RunStatus.Running || scriptStatus == RunStatus.Success)
                 {
-                    if (_encounterDiagnostic.TryAcquire(Environment.TickCount64))
+                    if (ShouldTimeOutStalledEncounterScript(
+                            me.Combat || !global::Bots.DungeonBuddy.Helpers.ScriptHelpers.MovementEnabled,
+                            me.IsCasting || me.IsChanneling,
+                            me.Location,
+                            ref _encounterScriptStallAnchor,
+                            ref _encounterScriptStallSinceUtcMs,
+                            nowUtcMs))
+                    {
+                        _encounterScriptSuppressedUntilUtcMs = nowUtcMs + EncounterScriptStallCooldownMs;
+                        ResetEncounterScriptStallTracking();
+                        if (encounterScript.IsRunning)
+                            encounterScript.Stop(null);
+                        Navigator.Clear();
+                        if (me.IsMoving)
+                            WoWMovement.MoveStop();
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] encounter script stalled: map={0} position={1} cooldownMs={2} statusText={3}",
+                            me.MapId, me.Location, EncounterScriptStallCooldownMs, global::Styx.Logic.BehaviorTree.TreeRoot.StatusText ?? string.Empty));
+                        SquadPartySyncService.LogAction("Dungeon: skipping stalled encounter interaction");
+                        return false;
+                    }
+                    if (_encounterDiagnostic.TryAcquire(nowUtcMs))
                         DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] encounter script consumed tick: status={0} map={1} position={2} currentBoss={3}:{4}",
                             scriptStatus, me.MapId, me.Location, BossManager.CurrentBoss?.Entry ?? 0U, BossManager.CurrentBoss?.Name ?? "-"));
                     StopActiveEncounter();
                     return true;
                 }
             }
+            ResetEncounterScriptStallTracking();
 
             WoWUnit? target = me.CurrentTarget;
             if (me.Combat && target != null && target.IsValid && target.IsAlive &&

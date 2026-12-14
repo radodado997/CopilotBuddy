@@ -26,6 +26,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static readonly Dictionary<ulong, long> CastAttemptUtcMs = new();
         private static readonly Dictionary<string, long> DecisionLogTimes = new(StringComparer.Ordinal);
         private static readonly HashSet<ulong> LastReservedTargetGuids = new();
+        private static readonly HashSet<ulong> LastReservedBreakableTargetGuids = new();
         private static long _lastReservedUpdatedUtcMs;
         private static ulong _localCcTargetGuid;
         private static string _localCcSpellName = string.Empty;
@@ -43,6 +44,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             CastAttemptUtcMs.Clear();
             DecisionLogTimes.Clear();
             LastReservedTargetGuids.Clear();
+            LastReservedBreakableTargetGuids.Clear();
             _lastReservedUpdatedUtcMs = 0;
             ClearLocalCastState();
         }
@@ -88,11 +90,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool isCrowdControlled,
             bool isEngagedWithSquad,
             bool hasActiveDamagingDot,
-            string spellName)
+            string spellName,
+            bool isDeprioritizedFrayer = false)
         {
             if (unitGuid == 0 || unitGuid == focusGuid)
                 return false;
-            if (!isAliveAttackableHostile || isBoss || isCrowdControlled || !isEngagedWithSquad)
+            if (!isAliveAttackableHostile || isBoss || isCrowdControlled || !isEngagedWithSquad || isDeprioritizedFrayer)
                 return false;
             if (hasActiveDamagingDot && DoesDamageBreakCrowdControl(spellName))
                 return false;
@@ -106,11 +109,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _localCcTargetGuid != 0 && _localCcCastUtcMs > 0 &&
             string.Equals(spellName, _localCcSpellName, StringComparison.OrdinalIgnoreCase);
 
-        internal static bool IsTargetReservedForCombatCc(ulong targetGuid, ulong excludedFocusGuid = 0UL)
+        internal static bool IsTargetReservedForCombatCc(
+            ulong targetGuid,
+            ulong excludedFocusGuid = 0UL,
+            bool aoeBreakableOnly = false)
         {
             if (targetGuid == 0 || targetGuid == excludedFocusGuid)
                 return false;
-            if (_localCcTargetGuid == targetGuid && _localCcCastUtcMs > 0)
+            if (_localCcTargetGuid == targetGuid && _localCcCastUtcMs > 0 &&
+                (!aoeBreakableOnly || DoesDamageBreakCrowdControl(_localCcSpellName)))
                 return true;
 
             SquadLeaderState? leader = SquadContext.GetLeaderStateSnapshot();
@@ -121,13 +128,23 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (member.IsConnected && !member.IsDead && !member.IsGhost &&
                         (!leader.HasValidMap || member.MapId == leader.MapId) &&
                         member.CombatCcTargetGuid == targetGuid)
-                        return true;
+                    {
+                        if (!aoeBreakableOnly)
+                            return true;
+
+                        string spellName = SquadPrePullCrowdControl.ResolveSpell(
+                            member.Class,
+                            member.KnownCrowdControlSpells,
+                            allowReservedFallback: false);
+                        if (string.IsNullOrEmpty(spellName) || DoesDamageBreakCrowdControl(spellName))
+                            return true;
+                    }
                 }
             }
 
             if (_lastReservedUpdatedUtcMs > 0 &&
                 Environment.TickCount64 - _lastReservedUpdatedUtcMs <= ReservedTargetTtlMs &&
-                LastReservedTargetGuids.Contains(targetGuid))
+                (aoeBreakableOnly ? LastReservedBreakableTargetGuids : LastReservedTargetGuids).Contains(targetGuid))
             {
                 return true;
             }
@@ -141,6 +158,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
             if (me == null || !me.IsValid || me.Dead || me.IsGhost || me.IsMounted)
             {
+                LastReservedTargetGuids.Clear();
+                LastReservedBreakableTargetGuids.Clear();
                 ClearLocalCastState();
                 return false;
             }
@@ -180,6 +199,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 StopLocalCcCastIfActive(me);
                 LastReservedTargetGuids.Clear();
+                LastReservedBreakableTargetGuids.Clear();
                 ClearLocalCastState();
                 return false;
             }
@@ -190,6 +210,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     StopLocalCcCastIfActive(me);
                     LastReservedTargetGuids.Remove(_localCcTargetGuid);
+                    LastReservedBreakableTargetGuids.Remove(_localCcTargetGuid);
                     ClearLocalCastState();
                     return false;
                 }
@@ -208,7 +229,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     castingTarget != null && castingTarget.IsValid && !castingTarget.Dead,
                     _localCcCastUtcMs,
                     _localCcCastLastSeenActiveUtcMs,
-                    castingTarget?.IsCrowdControlled == true,
+                    SquadCcSafety.IsCrowdControlDisqualifyingTarget(castingTarget),
                     castingAssigned,
                     now,
                     _localCcExpectedCastMs,
@@ -240,8 +261,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             List<CombatAssignment> plan = BuildCombatPlan(me, leader, focusGuid, activeEnemies, settings.DungeonCombatCcActiveMobThreshold, now);
             LastReservedTargetGuids.Clear();
+            LastReservedBreakableTargetGuids.Clear();
             foreach (CombatAssignment item in plan)
+            {
                 LastReservedTargetGuids.Add(item.TargetGuid);
+                if (DoesDamageBreakCrowdControl(item.SpellName))
+                    LastReservedBreakableTargetGuids.Add(item.TargetGuid);
+            }
             _lastReservedUpdatedUtcMs = Environment.TickCount64;
 
             CombatAssignment? local = plan.FirstOrDefault(a => a.MemberGuid == me.Guid);
@@ -250,7 +276,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             WoWUnit? target = activeEnemies.FirstOrDefault(u => u.Guid == local.TargetGuid) ??
                               ObjectManager.GetObjectByGuid<WoWUnit>(local.TargetGuid);
-            if (target == null || !target.IsValid || target.Dead || target.IsCrowdControlled)
+            if (target == null || !target.IsValid || target.Dead ||
+                SquadCcSafety.IsCrowdControlDisqualifyingTarget(target))
                 return false;
 
             if (me.Class == WoWClass.Druid && me.Shapeshift != ShapeshiftForm.Normal)
@@ -337,7 +364,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool anySquadCombat = me.Combat || leader.InCombat;
             foreach (WoWUnit? unit in ObjectManager.CachedUnits)
             {
-                if (unit == null || !IsHostileEnemy(unit) || unit.IsCrowdControlled)
+                if (unit == null || !IsHostileEnemy(unit) ||
+                    SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) ||
+                    SquadTankBridge.IsUnitTemporarilyUnattackable(unit))
                     continue;
                 if (unit.Location.Distance(anchor) > CombatScanRadius && unit.Location.Distance(me.Location) > CombatScanRadius)
                     continue;
@@ -402,6 +431,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             foreach (WoWUnit enemy in activeEnemies
                 .Where(u => !keptGuids.Contains(u.Guid))
                 .OrderByDescending(SquadDungeonService.IsKnownBossUnit)
+                .ThenBy(u => SquadTankBridge.IsRegeneratingNexusFrayerUnit(u) ? 1 : 0)
                 .ThenByDescending(u => actors.Any(a =>
                     SquadPrePullCrowdControl.IsCompatibleTarget(a.Member.Class, a.Spell, u.CreatureType)) ? 0 : 1)
                 .ThenByDescending(HasActiveDamagingDot)
@@ -416,7 +446,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             List<WoWUnit> excessCandidates = activeEnemies
-                .Where(u => !keptGuids.Contains(u.Guid) && !SquadDungeonService.IsKnownBossUnit(u))
+                .Where(u => !keptGuids.Contains(u.Guid) &&
+                            !SquadDungeonService.IsKnownBossUnit(u) &&
+                            !SquadTankBridge.IsRegeneratingNexusFrayerUnit(u))
                 .OrderByDescending(u => u.HealthPercent)
                 .ThenByDescending(u => u.Location.Distance(tankPos))
                 .ThenBy(u => u.Guid)
@@ -482,10 +514,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             focusGuid,
                             isAliveAttackableHostile: true,
                             isBoss: SquadDungeonService.IsKnownBossUnit(unit),
-                            isCrowdControlled: unit.IsCrowdControlled,
+                            isCrowdControlled: SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit),
                             isEngagedWithSquad: true,
                             hasActiveDamagingDot: hasDot,
-                            actor.Spell))
+                            actor.Spell,
+                            isDeprioritizedFrayer: SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit)))
                     {
                         continue;
                     }
@@ -565,7 +598,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             foreach (WoWUnit? unit in ObjectManager.CachedUnits)
             {
-                if (unit == null || !unit.IsValid || unit.Dead || !unit.IsCrowdControlled)
+                if (unit == null || !unit.IsValid || unit.Dead || !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit))
                     continue;
                 if (unit.GetAllAuras().Any(aura =>
                     aura != null && aura.IsActive &&

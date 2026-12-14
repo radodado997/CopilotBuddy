@@ -182,11 +182,10 @@ namespace Singular.ClassSpecific.Warlock
 
                 // AoE rotation
                 new Decorator(
-                    ret => Unit.NearbyUnfriendlyUnits.Count(u => u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember) >= 3,
+                    ret => Unit.GetEngagedInstanceUnits().Count() >= 3,
                     new PrioritySelector(
-                        ret => Unit.NearbyUnfriendlyUnits.FirstOrDefault(u => 
-                                    (u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember) &&
-                                    !u.HasMyAura("Seed of Corruption") && u.InLineOfSpellSight),
+                        ret => Unit.GetEngagedInstanceUnits().FirstOrDefault(u =>
+                                    Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Seed of Corruption") && u.InLineOfSpellSight),
                         Spell.BuffSelf("Shadowflame", 
                             ret => Unit.NearbyUnfriendlyUnits.Count(u => u.DistanceSqr < 10 * 10 && StyxWoW.Me.IsSafelyFacing(u, 90)) >= 3),
                         Spell.Buff("Seed of Corruption", true, ret => (WoWUnit)ret)

@@ -81,11 +81,11 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                 new Decorator(
                     ctx =>
                     StyxWoW.Me.Location.DistanceSqr(movetoLoc1) < 30*30 && Targeting.Instance.FirstUnit == null && (StyxWoW.Me.IsTank() || ScriptHelpers.Tank == null || ScriptHelpers.Tank.DistanceSqr > 50*50),
-                    new Action(ctx => Navigator.MoveTo(movetoLoc3))),
+                    new Action(ctx => Navigator.GetRunStatusFromMoveResult(Navigator.MoveTo(movetoLoc3)))),
                 new Decorator(
                     ctx =>
                     StyxWoW.Me.Location.DistanceSqr(movetoLoc2) < 30*30 && Targeting.Instance.FirstUnit == null && (StyxWoW.Me.IsTank() || ScriptHelpers.Tank == null || ScriptHelpers.Tank.DistanceSqr > 50*50),
-                    new Action(ctx => Navigator.MoveTo(movetoLoc3))));
+                    new Action(ctx => Navigator.GetRunStatusFromMoveResult(Navigator.MoveTo(movetoLoc3)))));
         }
 
         [EncounterHandler(23953, "Prince Keleseth")]
@@ -117,6 +117,7 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
 
 
         [EncounterHandler(23954, "Ingvar the Plunderer")]
+        [EncounterHandler(23980, "Ingvar the Plunderer")]
         public Composite IngvarThePlundererEncounter()
         {
             return new PrioritySelector(

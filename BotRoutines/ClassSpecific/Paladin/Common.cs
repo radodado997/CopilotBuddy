@@ -274,12 +274,30 @@ namespace Singular.ClassSpecific.Paladin
             return false;
         }
 
+        internal static bool HasForbearanceLockout(WoWUnit unit)
+        {
+            if (unit == null)
+                return true;
+
+            return unit.HasAura(25771) ||
+                   unit.HasAura("Forbearance");
+        }
+
+        internal static bool HasDefensiveCooldownLockout(WoWUnit unit)
+        {
+            if (unit == null)
+                return true;
+
+            return HasForbearanceLockout(unit) ||
+                   unit.HasAura(61987);
+        }
+
         internal static Composite CreatePaladinCombatSelfHeal()
         {
             return new PrioritySelector(
-                Spell.Cast("Lay on Hands", ret => StyxWoW.Me,
+                new Throttle(2, Spell.Cast("Lay on Hands", ret => StyxWoW.Me,
                     ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.LayOnHandsHealth &&
-                           !StyxWoW.Me.HasAura("Forbearance")),
+                           !HasForbearanceLockout(StyxWoW.Me))),
                 Spell.Cast("Flash of Light", ret => StyxWoW.Me,
                     ret => StyxWoW.Me.HasAura("The Art of War") &&
                            StyxWoW.Me.HealthPercent <= 80f),

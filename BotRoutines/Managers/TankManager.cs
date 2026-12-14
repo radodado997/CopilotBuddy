@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Singular.Helpers;
@@ -50,7 +50,9 @@ namespace Singular.Managers
 
                 WoWUnit u = units[i].ToUnit();
 
-                if (u.IsFriendly || u.Dead || u.IsPet || !u.Combat || u.IsCrowdControlled())
+                if (u.IsFriendly || u.Dead || u.IsPet || !u.Combat ||
+                    CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.IsCrowdControlDisqualifyingTarget(u) ||
+                    CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsUnitTemporarilyUnattackable(u))
                 {
                     units.RemoveAt(i);
                     continue;
@@ -92,6 +94,13 @@ namespace Singular.Managers
         protected override void DefaultTargetWeight(List<TargetPriority> units)
         {
             NeedToTaunt.Clear();
+            bool squadActive = Styx.PartyGrind.SquadContext.IsActive;
+            ulong squadFocusGuid = squadActive
+                ? (Styx.PartyGrind.SquadContext.GetLeaderStateSnapshot()?.FocusTargetGuid ?? 0UL)
+                : 0UL;
+            bool hasNonFrayerCombatTarget = squadActive &&
+                CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.HasEngagedNonFrayerInUnits(
+                    units, StyxWoW.Me != null ? StyxWoW.Me.MapId : 0U);
             List<WoWPlayer> members = StyxWoW.Me.IsInRaid ? StyxWoW.Me.RaidMembers : StyxWoW.Me.PartyMembers;
             foreach (TargetPriority p in units)
             {
@@ -103,6 +112,15 @@ namespace Singular.Managers
                 // If they have MORE threat than I do, the number is -10k -> which subtracted = +10k weight.
                 int aggroDiff = GetAggroDifferenceFor(u, members);
                 p.Score -= aggroDiff;
+
+                if (squadActive)
+                {
+                    if (hasNonFrayerCombatTarget &&
+                        CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsRegeneratingNexusFrayerUnit(u))
+                        p.Score -= 100000;
+                    else if (squadFocusGuid != 0UL && u.Guid == squadFocusGuid)
+                        p.Score += 500000;
+                }
 
                 // If we have NO threat on the mob. Taunt the fucking thing.
                 // Don't taunt fleeing mobs!

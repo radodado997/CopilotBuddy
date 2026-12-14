@@ -152,9 +152,25 @@ namespace Styx.WoWInternals.WoWObjects
         {
             get
             {
-                var result = Lua.GetReturnVal<int>($"return UnitIsGroupLeader('{_unitId}') and 1 or 0", 0);
+                string lua = BuildGroupLeaderLua(_unitId);
+                if (string.IsNullOrEmpty(lua))
+                    return false;
+                var result = Lua.GetReturnVal<int>(lua, 0);
                 return result == 1;
             }
+        }
+
+        internal static string BuildGroupLeaderLua(string unitId)
+        {
+            if (string.IsNullOrEmpty(unitId))
+                return string.Empty;
+            string safeId = unitId.Replace("'", "\\'");
+            return
+                $"if UnitIsUnit('{safeId}', 'player') then return ((GetNumRaidMembers() > 0 and IsRaidLeader()) or (GetNumRaidMembers() == 0 and IsPartyLeader())) and 1 or 0 end; " +
+                "local n = GetNumRaidMembers(); " +
+                $"if n > 0 then for i = 1, n do if UnitIsUnit('raid'..i, '{safeId}') then local _, r = GetRaidRosterInfo(i); return r == 2 and 1 or 0 end end return 0 end; " +
+                "local idx = GetPartyLeaderIndex(); " +
+                $"return (idx > 0 and UnitIsUnit('party'..idx, '{safeId}')) and 1 or 0";
         }
 
         /// <summary>

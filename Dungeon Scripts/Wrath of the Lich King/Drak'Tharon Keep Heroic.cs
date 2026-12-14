@@ -155,7 +155,7 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
         }
 
         private const string ZombieDpsRotation =
-            @"local _,s,_ = GetActionInfo(120 + 4) if s then CastSpellByID(s) end s,_ = GetActionInfo(120 + 3) if s then CastSpellByID(s) end s,_ = GetActionInfo(120 + 1) if s then CastSpellByID(s) end 
+            @"local _,s,_ = GetActionInfo(120 + 4) if s then CastSpellByID(s) end _,s = GetActionInfo(120 + 3) if s then CastSpellByID(s) end _,s = GetActionInfo(120 + 1) if s then CastSpellByID(s) end 
 ";
     }
 }

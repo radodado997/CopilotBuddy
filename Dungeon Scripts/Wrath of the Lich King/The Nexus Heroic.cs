@@ -38,8 +38,14 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
             units.RemoveAll(
                 obj =>
                     {
-                        if (obj.Entry == 26763 && ((WoWUnit) obj).HasAura("Rift Shield")) // Anomalus
-                            return true;
+                        var unit = obj as WoWUnit;
+                        if (unit != null)
+                        {
+                            if (unit.Entry == 26763 && unit.HasAura("Rift Shield")) // Anomalus
+                                return true;
+                            if (unit.Entry == 26793 && (unit.HasAura(48082) || unit.HasAura("Seed Pod") || unit.IsNonAttackable))
+                                return true;
+                        }
                         return false;
                     });
         }
@@ -51,19 +57,32 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                 var unit = obj as WoWUnit;
                 if (unit != null)
                 {
+                    if (unit.Entry == 26918 && !unit.Dead && unit.Attackable && unit.Combat) // Chaotic Rift
+                        outgoingunits.Add(unit);
                 }
             }
         }
 
         public override void WeighTargetsFilter(List<Targeting.TargetPriority> units)
         {
+            bool ormorokDead = BossManager.Bosses.Any(b => b.Entry == 26794 && b.IsDead);
+            bool hasNonFrayerCombatTarget = !ormorokDead && units.Any(p =>
+            {
+                var u = p.Object as WoWUnit;
+                return u != null && u.IsValid && !u.Dead &&
+                       (u.Combat || u.IsTargetingMyPartyMember || u.IsTargetingMeOrPet) &&
+                       u.Entry != 26793;
+            });
+
             foreach (var priority in units)
             {
                 var unit = priority.Object as WoWUnit;
                 if (unit != null)
                 {
-                    if (StyxWoW.Me.IsDps() && unit.Entry == 26918) // Chaotic Rift
+                    if (!StyxWoW.Me.IsHealer() && unit.Entry == 26918) // Chaotic Rift
                         priority.Score += 500;
+                    else if (hasNonFrayerCombatTarget && unit.Entry == 26793) // Crystalline Frayer (Seed Pod while Ormorok alive)
+                        priority.Score -= 5000;
                 }
             }
         }
@@ -80,7 +99,7 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
             return new PrioritySelector(
                 ctx => boss = ctx as WoWUnit,
                 new Decorator(
-                    ctx => !boss.Combat && !StyxWoW.Me.Combat,
+                    ctx => !boss.Combat && !StyxWoW.Me.Combat && Math.Abs(boss.Z - StyxWoW.Me.Z) < 8f,
                     new PrioritySelector(
                         ctx => trash = ScriptHelpers.GetUnfriendlyNpsAtLocation(() => trashLoc, 10, u => true).FirstOrDefault(),
                         ScriptHelpers.CreatePullNpcToLocation(ctx => trash != null, () => trash, () => trashTankLoc, 10)))
@@ -110,12 +129,13 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
         public Composite KeristraszaEncounter()
         {
             var faceTimer = new Stopwatch();
+            var jumpTimer = new Stopwatch();
             WoWGameObject sphere = null;
             WoWUnit boss = null;
             return new PrioritySelector(
                 ctx => boss = ctx as WoWUnit,
                 new Decorator(
-                    ctx => !boss.Combat,
+                    ctx => !boss.Combat && (BossManager.CurrentBoss == null || BossManager.CurrentBoss.Entry == 26723),
                     new PrioritySelector(
                         ctx => sphere =
                                ObjectManager.GetObjectsOfType<WoWGameObject>().Where(
@@ -132,12 +152,23 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                     ctx => boss.Combat,
                     new PrioritySelector(
                         ctx => { return ctx; },
-                        new Decorator(
-                            ctx => StyxWoW.Me.HasAura("Intense Cold") && StyxWoW.Me.Auras["Intense Cold"].StackCount >= 3,
-                            new Sequence(
-                                new Action(ctx => WoWMovement.Move(WoWMovement.MovementDirection.JumpAscend)),
-                                new WaitContinue(1, ctx => false, new ActionAlwaysSucceed()),
-                                new Action(ctx => WoWMovement.MoveStop(WoWMovement.MovementDirection.JumpAscend)))),
+                        new Action(
+                            ctx =>
+                            {
+                                if (jumpTimer.IsRunning && jumpTimer.ElapsedMilliseconds >= 150)
+                                {
+                                    WoWMovement.MoveStop(WoWMovement.MovementDirection.JumpAscend);
+                                    jumpTimer.Reset();
+                                }
+                                else if (!jumpTimer.IsRunning &&
+                                         StyxWoW.Me.HasAura("Intense Cold") &&
+                                         StyxWoW.Me.Auras["Intense Cold"].StackCount >= 2)
+                                {
+                                    WoWMovement.Move(WoWMovement.MovementDirection.JumpAscend);
+                                    jumpTimer.Restart();
+                                }
+                                return RunStatus.Failure;
+                            }),
                         new Action(
                             ctx =>
                                 {
@@ -147,12 +178,17 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                                     var moveTo = WoWMathHelper.CalculatePointAtSide(
                                         boss.Location, boss.Rotation, (float) boss.Distance, facingDifference > Math.PI);
                                     // make sure
-                                    if (StyxWoW.Me.IsFollower() && !boss.IsCasting && StyxWoW.Me.Location.DistanceSqr(moveTo) > 4*4)
+                                    if (StyxWoW.Me.IsFollower() &&
+                                        !StyxWoW.Me.IsCasting &&
+                                        !StyxWoW.Me.IsChanneling &&
+                                        !boss.IsCasting &&
+                                        StyxWoW.Me.Location.DistanceSqr(moveTo) > 5 * 5 &&
+                                        (!Navigator.IsNavigatorLoaded || Navigator.FindDistanceToWall(moveTo, 5f) > 1.25f))
                                     {
                                         if (!faceTimer.IsRunning)
                                             faceTimer.Start();
                                         if (faceTimer.ElapsedMilliseconds > 2000)
-                                            return Navigator.GetRunStatusFromMoveResult(Navigator.MoveTo(moveTo));
+                                            Navigator.MoveTo(moveTo);
                                     }
                                     else if (faceTimer.IsRunning)
                                         faceTimer.Reset();

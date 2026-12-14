@@ -21,9 +21,9 @@ namespace Singular.ClassSpecific.Paladin
         public static Composite CreateProtectionPaladinHeal()
         {
             return new PrioritySelector(
-                Spell.Cast("Lay on Hands", ret => StyxWoW.Me,
+                new Throttle(2, Spell.Cast("Lay on Hands", ret => StyxWoW.Me,
                            ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.LayOnHandsHealth &&
-                                  !StyxWoW.Me.HasAura("Forbearance")),
+                                  !Common.HasForbearanceLockout(StyxWoW.Me))),
                 Spell.Heal("Holy Light", ret => StyxWoW.Me,
                            ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.HolyLightHealth),
                 Spell.Heal("Flash of Light", ret => StyxWoW.Me,
@@ -108,7 +108,7 @@ namespace Singular.ClassSpecific.Paladin
                     ? StyxWoW.Me.CurrentTarget
                     : (TankManager.Instance.FirstUnit ?? StyxWoW.Me.CurrentTarget),
                 Safers.EnsureTarget(),
-                Spell.WaitForCast(false),
+                Spell.WaitForCastOrChannel(),
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
                 new Decorator(
@@ -116,38 +116,6 @@ namespace Singular.ClassSpecific.Paladin
                            StyxWoW.Me.CurrentTarget.Distance <= Spell.GetMeleeRange(StyxWoW.Me.CurrentTarget) + 1f &&
                            StyxWoW.Me.IsSafelyFacing(StyxWoW.Me.CurrentTarget, 140f),
                     Helpers.Common.CreateAutoAttack(true)),
-                Helpers.Common.CreateInterruptSpellCast(ret => (WoWUnit)ret),
-                // WotLK 969 rotation: keep Holy Shield up for block chance + holy damage on block
-                // WotLK Level 60: Righteous Fury must always be up for threat, solo included.
-                Spell.BuffSelf("Righteous Fury"),
-                Spell.BuffSelf("Holy Shield"),
-                Spell.BuffSelf("Sacred Shield", ret => SpellManager.HasSpell("Sacred Shield")),
-
-                CreateProtSealBehavior(),
-
-                // Defensive
-                Spell.BuffSelf("Hand of Freedom",
-                    ret => StyxWoW.Me.HasAuraWithMechanic(WoWSpellMechanic.Dazed,
-                                                          WoWSpellMechanic.Disoriented,
-                                                          WoWSpellMechanic.Frozen,
-                                                          WoWSpellMechanic.Incapacitated,
-                                                          WoWSpellMechanic.Rooted,
-                                                          WoWSpellMechanic.Slowed,
-                                                          WoWSpellMechanic.Snared)),
-
-                Spell.BuffSelf("Divine Shield",
-                    ret => StyxWoW.Me.CurrentMap.IsBattleground && StyxWoW.Me.HealthPercent <= 20 && !StyxWoW.Me.HasAura("Forbearance")),
-
-                Spell.Cast("Hand of Reckoning",
-                    ret => TankManager.Instance.NeedToTaunt.FirstOrDefault(),
-                    ret => SingularSettings.Instance.EnableTaunting && StyxWoW.Me.IsInInstance && !Styx.PartyGrind.SquadContext.IsActive),
-                Spell.Cast("Hand of Salvation",
-                    ret => GetSalvationTarget(),
-                    ret => StyxWoW.Me.IsInInstance && StyxWoW.Me.Combat),
-
-                Common.CreatePaladinCombatSelfHeal(),
-                Common.CreatePaladinCleanseBehavior(),
-
                 new Decorator(
                     ret => !SingularSettings.Instance.DisableAllMovement &&
                            global::Bots.DungeonBuddy.Helpers.ScriptHelpers.MovementEnabled &&
@@ -161,51 +129,86 @@ namespace Singular.ClassSpecific.Paladin
                         Styx.Logic.Pathing.Navigator.MoveTo(StyxWoW.Me.CurrentTarget.Location);
                         return RunStatus.Failure;
                     })),
-
-                //Multi target
                 new Decorator(
-                    ret => Unit.UnfriendlyUnitsNearTarget(8f).Count() >= 2,
+                    ret => !Spell.IsGlobalCooldown(),
                     new PrioritySelector(
+                        Helpers.Common.CreateInterruptSpellCast(ret => (WoWUnit)ret),
+                        // WotLK 969 rotation: keep Holy Shield up for block chance + holy damage on block
+                        // WotLK Level 60: Righteous Fury must always be up for threat, solo included.
+                        Spell.BuffSelf("Righteous Fury"),
+                        Spell.BuffSelf("Holy Shield"),
+                        Spell.BuffSelf("Sacred Shield", ret => SpellManager.HasSpell("Sacred Shield")),
+
+                        CreateProtSealBehavior(),
+
+                        // Defensive
+                        Spell.BuffSelf("Hand of Freedom",
+                            ret => StyxWoW.Me.HasAuraWithMechanic(WoWSpellMechanic.Dazed,
+                                                                  WoWSpellMechanic.Disoriented,
+                                                                  WoWSpellMechanic.Frozen,
+                                                                  WoWSpellMechanic.Incapacitated,
+                                                                  WoWSpellMechanic.Rooted,
+                                                                  WoWSpellMechanic.Slowed,
+                                                                  WoWSpellMechanic.Snared)),
+
+                        Spell.BuffSelf("Divine Shield",
+                            ret => StyxWoW.Me.CurrentMap.IsBattleground && StyxWoW.Me.HealthPercent <= 20 &&
+                                   !Common.HasDefensiveCooldownLockout(StyxWoW.Me)),
+
+                        Spell.Cast("Hand of Reckoning",
+                            ret => TankManager.Instance.NeedToTaunt.FirstOrDefault(),
+                            ret => SingularSettings.Instance.EnableTaunting && StyxWoW.Me.IsInInstance && !Styx.PartyGrind.SquadContext.IsActive),
+                        new Throttle(2, Spell.Cast("Hand of Salvation",
+                            ret => GetSalvationTarget(),
+                            ret => StyxWoW.Me.IsInInstance && StyxWoW.Me.Combat)),
+
+                        Common.CreatePaladinCombatSelfHeal(),
+                        Common.CreatePaladinCleanseBehavior(),
+
+                        //Multi target
+                        new Decorator(
+                            ret => Unit.UnfriendlyUnitsNearTarget(8f).Count() >= 2,
+                            new PrioritySelector(
+                                Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
+                                Spell.Cast("Hammer of the Righteous"),
+                                Spell.Cast("Consecration", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
+                                Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly &&
+                                    CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(StyxWoW.Me.CurrentTarget)),
+                                Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
+                                CreateProtJudgementBehavior(),
+                                Spell.Cast("Shield of Righteousness", ret => SpellManager.HasSpell("Shield of Righteousness")),
+                                Spell.Cast("Hammer of Wrath", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.HealthPercent <= 20),
+                                Spell.Cast("Exorcism",
+                                    ret => StyxWoW.Me.CurrentTarget != null &&
+                                           (StyxWoW.Me.HasAura("The Art of War") ||
+                                            (StyxWoW.Me.CurrentTarget.Distance > Spell.GetMeleeRange(StyxWoW.Me.CurrentTarget) &&
+                                             !StyxWoW.Me.IsMoving &&
+                                             StyxWoW.Me.ManaPercent > 50))),
+                                Spell.Cast("Hammer of Justice", ctx => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty)
+                                )),
+                        //Single target
                         Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
-                        Spell.Cast("Hammer of the Righteous"),
-                        Spell.Cast("Consecration", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
-                        Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly &&
-                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(StyxWoW.Me.CurrentTarget)),
-                        Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
-                        CreateProtJudgementBehavior(),
                         Spell.Cast("Shield of Righteousness", ret => SpellManager.HasSpell("Shield of Righteousness")),
+                        Spell.Cast("Hammer of the Righteous"),
+                        CreateProtJudgementBehavior(),
                         Spell.Cast("Hammer of Wrath", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.HealthPercent <= 20),
+                        Spell.Cast("Consecration",
+                            ret => StyxWoW.Me.CurrentTarget != null &&
+                                   StyxWoW.Me.CurrentTarget.Distance <= 8 &&
+                                   StyxWoW.Me.ManaPercent > 30 &&
+                                   (StyxWoW.Me.CurrentTarget.IsBoss() ||
+                                    Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount)),
+                        Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly &&
+                                    CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(StyxWoW.Me.CurrentTarget)),
+                        Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
                         Spell.Cast("Exorcism",
                             ret => StyxWoW.Me.CurrentTarget != null &&
                                    (StyxWoW.Me.HasAura("The Art of War") ||
                                     (StyxWoW.Me.CurrentTarget.Distance > Spell.GetMeleeRange(StyxWoW.Me.CurrentTarget) &&
                                      !StyxWoW.Me.IsMoving &&
                                      StyxWoW.Me.ManaPercent > 50))),
-                        Spell.Cast("Hammer of Justice", ctx => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty),
-                        Movement.CreateMoveToMeleeBehavior(true)
+                        Spell.Cast("Hammer of Justice", ret => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty)
                         )),
-                //Single target
-                Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
-                Spell.Cast("Shield of Righteousness", ret => SpellManager.HasSpell("Shield of Righteousness")),
-                Spell.Cast("Hammer of the Righteous"),
-                CreateProtJudgementBehavior(),
-                Spell.Cast("Hammer of Wrath", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.HealthPercent <= 20),
-                Spell.Cast("Consecration",
-                    ret => StyxWoW.Me.CurrentTarget != null &&
-                           StyxWoW.Me.CurrentTarget.Distance <= 8 &&
-                           StyxWoW.Me.ManaPercent > 30 &&
-                           (StyxWoW.Me.CurrentTarget.IsBoss() ||
-                            Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount)),
-                Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly &&
-                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(StyxWoW.Me.CurrentTarget)),
-                Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
-                Spell.Cast("Exorcism",
-                    ret => StyxWoW.Me.CurrentTarget != null &&
-                           (StyxWoW.Me.HasAura("The Art of War") ||
-                            (StyxWoW.Me.CurrentTarget.Distance > Spell.GetMeleeRange(StyxWoW.Me.CurrentTarget) &&
-                             !StyxWoW.Me.IsMoving &&
-                             StyxWoW.Me.ManaPercent > 50))),
-                Spell.Cast("Hammer of Justice", ret => SingularSettings.Instance.Paladin.StunMobsWhileSolo && !StyxWoW.Me.IsInParty),
                 Movement.CreateMoveToMeleeBehavior(true));
         }
 
@@ -218,14 +221,17 @@ namespace Singular.ClassSpecific.Paladin
             return
                 new PrioritySelector(
                     Safers.EnsureTarget(),
-                    Spell.WaitForCast(false),
+                    Spell.WaitForCastOrChannel(),
                     Movement.CreateMoveToLosBehavior(),
                     Movement.CreateFaceTargetBehavior(),
                     Helpers.Common.CreateAutoAttack(true),
-                    Spell.Cast("Avenger's Shield"),
-                    Spell.Cast("Hand of Reckoning", ret => !SpellManager.HasSpell("Avenger's Shield")),
-                    Spell.Cast("Judgement of Wisdom", ret => SpellManager.HasSpell("Judgement of Wisdom")),
-                    Spell.Cast("Judgement of Light", ret => !SpellManager.HasSpell("Judgement of Wisdom") && SpellManager.HasSpell("Judgement of Light")),
+                    new Decorator(
+                        ret => !Spell.IsGlobalCooldown(),
+                        new PrioritySelector(
+                            Spell.Cast("Avenger's Shield"),
+                            Spell.Cast("Hand of Reckoning", ret => !SpellManager.HasSpell("Avenger's Shield")),
+                            Spell.Cast("Judgement of Wisdom", ret => SpellManager.HasSpell("Judgement of Wisdom")),
+                            Spell.Cast("Judgement of Light", ret => !SpellManager.HasSpell("Judgement of Wisdom") && SpellManager.HasSpell("Judgement of Light")))),
                     // Use dynamic melee range so we always close into actual weapon swing distance.
                     Movement.CreateMoveToMeleeBehavior(true)
                     );
@@ -246,19 +252,22 @@ namespace Singular.ClassSpecific.Paladin
                     // WotLK Level 60: Avenging Wrath is a level 70 trainer ability — guarded, used again from 70.
                     Spell.BuffSelf("Avenging Wrath",
                         ret => SpellManager.HasSpell("Avenging Wrath") &&
-                               !StyxWoW.Me.HasAura("Forbearance") &&
-                               StyxWoW.Me.HealthPercent > 60 &&
-                               (StyxWoW.Me.CurrentTarget != null &&
-                                (StyxWoW.Me.CurrentTarget.IsBoss() ||
-                                 (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 50)) ||
-                                Unit.NearbyUnfriendlyUnits.Count(u => u.Combat && u.Distance <= 10) >= 3)),
-                    Spell.BuffSelf(
+                               !Common.HasDefensiveCooldownLockout(StyxWoW.Me) &&
+                               StyxWoW.Me.HealthPercent >= 75 &&
+                               StyxWoW.Me.CurrentTarget != null &&
+                               StyxWoW.Me.CurrentTarget.IsBoss() &&
+                               (!StyxWoW.Me.IsInParty ||
+                                Group.Healers.Any(p => p != null && p.IsValid && p.IsAlive && !p.IsMe && p.HealthPercent >= 50))),
+                    new Throttle(2, Spell.Cast(
                         "Lay on Hands",
-                        ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.LayOnHandsHealth && !StyxWoW.Me.HasAura("Forbearance")),
+                        ret => StyxWoW.Me,
+                        ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.LayOnHandsHealth &&
+                               !Common.HasForbearanceLockout(StyxWoW.Me))),
                     // WotLK: Ardent Defender is a passive talent, not an active cooldown (became active in Cata)
-                    Spell.BuffSelf(
+                    new Throttle(2, Spell.BuffSelf(
                         "Divine Protection",
-                        ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.DivineProtectionHealthProt)
+                        ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.DivineProtectionHealthProt &&
+                               !Common.HasDefensiveCooldownLockout(StyxWoW.Me)))
                     );
         }
 

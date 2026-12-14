@@ -118,7 +118,7 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                     ctx => !_hadronox.TaggedByMe,
                     new PrioritySelector(
                         ScriptHelpers.CreatePullNpcToLocation(
-                            ctx => trash != _hadronox, ctx => Targeting.Instance.FirstUnit == null || Targeting.Instance.FirstUnit.DistanceSqr > 20*20 && trash != null, () => trash, () => trashTankSpot,
+                            ctx => trash != null && trash != _hadronox, ctx => (Targeting.Instance.FirstUnit == null || Targeting.Instance.FirstUnit.DistanceSqr > 20*20) && trash != null, () => trash, () => trashTankSpot,
                             () => trashTankSpot,
                             10),
                         new Decorator(
@@ -138,10 +138,10 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
 
             return new PrioritySelector(
                 ctx => _anubarak = ctx as WoWUnit,
-                new Decorator(
-                    ctx => StyxWoW.Me.Y > 276,
-                    new Action(ctx => Navigator.MoveTo(startLoc))),
                 ScriptHelpers.CreateRunAwayFromBad(ctx => true, 10, 29184), // impale target
+                new Decorator(
+                    ctx => StyxWoW.Me.Y > 276 && StyxWoW.Me.Location.DistanceSqr(startLoc) > 4f,
+                    new Action(ctx => Navigator.MoveTo(startLoc))),
                 new Decorator(
                     ctx => StyxWoW.Me.CurrentTarget == _anubarak,
                     ScriptHelpers.CreateTankFaceAwayGroupUnit(15)),

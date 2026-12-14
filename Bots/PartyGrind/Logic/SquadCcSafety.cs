@@ -139,11 +139,69 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             (unit.Combat || unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
              unit.Guid == SquadContext.ActivePullCommitGuid);
 
+        internal static bool IsAoeBreakableCrowdControlState(
+            bool isPolymorphed,
+            bool isIncapacitated,
+            bool isSapped,
+            bool isShackled,
+            bool isAsleep,
+            bool isCharmed,
+            bool isHorrified,
+            bool isFleeing,
+            bool isTurned,
+            bool isHexed,
+            bool isFreezingTrap = false) =>
+            isPolymorphed ||
+            isIncapacitated ||
+            isSapped ||
+            isShackled ||
+            isAsleep ||
+            isCharmed ||
+            isHorrified ||
+            isFleeing ||
+            isTurned ||
+            isHexed ||
+            isFreezingTrap;
+
+        public static bool HasDamageBreakableCrowdControl(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid)
+                return false;
+
+            return IsAoeBreakableCrowdControlState(
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Polymorphed),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Incapacitated),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Sapped),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Shackled),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Asleep),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Charmed),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Horrified),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Fleeing),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Turned),
+                unit.HasAura("Hex"),
+                unit.HasAura("Freezing Trap") ||
+                unit.HasAura("Freezing Trap Effect") ||
+                unit.HasAura("Freezing Arrow") ||
+                unit.HasAura("Freezing Arrow Effect"));
+        }
+
+        public static bool IsCrowdControlDisqualifyingTarget(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid)
+                return false;
+
+            return HasDamageBreakableCrowdControl(unit) ||
+                   unit.HasAuraWithMechanic(WoWSpellMechanic.Banished) ||
+                   unit.HasAura("Banish") ||
+                   unit.HasAura("Cyclone") ||
+                   SquadTankBridge.IsUnitTemporarilyUnattackable(unit);
+        }
+
         private static bool IsHostileCcTarget(WoWUnit? unit) =>
             unit != null && unit.IsValid && !unit.Dead &&
-            (unit.IsCrowdControlled ||
-             SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(unit.Guid) ||
-             SquadCombatCrowdControl.IsTargetReservedForCombatCc(unit.Guid)) &&
+            (HasDamageBreakableCrowdControl(unit) ||
+             SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(unit.Guid, aoeBreakableOnly: true) ||
+             SquadCombatCrowdControl.IsTargetReservedForCombatCc(unit.Guid, aoeBreakableOnly: true)) &&
             unit.Attackable &&
             !unit.IsFriendly && !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
             unit.ControllingPlayer == null;

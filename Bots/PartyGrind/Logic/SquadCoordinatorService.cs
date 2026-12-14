@@ -74,6 +74,63 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private bool _isWaitingForFollowerDebounced;
 
         private const long DistanceDebounceMs = 2000L;
+        private const long UnreachableCorpseReleaseGraceMs = 5000L;
+        private const float MaxResurrectionReach3dDistance = 55f;
+        private const float MaxResurrectionVerticalDistance = 25f;
+
+        internal static bool AreAllDeadMembersUnreachableForResurrection(IReadOnlyList<SquadMemberState> rosterStates)
+        {
+            if (rosterStates == null || rosterStates.Count == 0)
+                return false;
+
+            var waitingDead = rosterStates.Where(m => m.IsDead && !m.IsGhost).ToList();
+            if (waitingDead.Count == 0)
+                return false;
+
+            var livingRessers = rosterStates.Where(m => !m.IsDead && !m.IsGhost && m.CanResurrect).ToList();
+            if (livingRessers.Count == 0)
+                return false;
+
+            foreach (var dead in waitingDead)
+            {
+                if (!dead.HasValidMap)
+                    return false;
+                var deadPos = new WoWPoint(dead.X, dead.Y, dead.Z);
+                foreach (var resser in livingRessers)
+                {
+                    if (!resser.HasValidMap)
+                        return false;
+                    if (dead.MapId == resser.MapId &&
+                        MathF.Abs(dead.Z - resser.Z) <= MaxResurrectionVerticalDistance &&
+                        deadPos.Distance(new WoWPoint(resser.X, resser.Y, resser.Z)) <= MaxResurrectionReach3dDistance)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        internal static bool ShouldTriggerUnreachableCorpseRelease(
+            bool allDeadMembersUnreachable,
+            ref long unreachableSinceUtcMs,
+            long nowUtcMs)
+        {
+            if (!allDeadMembersUnreachable)
+            {
+                unreachableSinceUtcMs = 0L;
+                return false;
+            }
+
+            if (unreachableSinceUtcMs <= 0L)
+            {
+                unreachableSinceUtcMs = nowUtcMs;
+                return false;
+            }
+
+            return (nowUtcMs - unreachableSinceUtcMs) >= UnreachableCorpseReleaseGraceMs;
+        }
         private bool _inTownRun;
         private bool _allTownTasksComplete;
         private bool _inLootWindow;
@@ -93,11 +150,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private readonly HashSet<string> _hardCappedLootingNames = new(StringComparer.OrdinalIgnoreCase);
         private bool _wasAnyInCombat;
         private long _resWaitStartedUtcMs;
+        private long _unreachableCorpseWaitStartedUtcMs;
         private string _resWaitMemberKey = string.Empty;
         private bool _inCorpseRun;
         private bool _migratingZone;
         private string _lastSubProfileKey = string.Empty;
         private uint _lastBreadcrumbMapId;
+        private WoWPoint _lastBreadcrumbLivePoint;
+        private bool _pausedBreadcrumbsDuringBacktrack;
         private int _breadcrumbGeneration;
         private long _breadcrumbSequence;
         private string _activeProvisioner = string.Empty;
@@ -142,6 +202,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _hardCappedLootingNames.Clear();
             _wasAnyInCombat = false;
             _resWaitStartedUtcMs = 0;
+            _unreachableCorpseWaitStartedUtcMs = 0;
             _resWaitMemberKey = string.Empty;
             _inCorpseRun = false;
             _migratingZone = false;
@@ -294,10 +355,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _lastSubProfileKey = subProfileKey;
             }
 
-            // 3. Record movement breadcrumbs (every >= 5 yd, max 30 entries).
-            UpdateBreadcrumbs(leaderLocal.MapId, leaderLocal.X, leaderLocal.Y, leaderLocal.Z, nowUtcMs);
-
-            // 4. Evaluate distance hysteresis to living connected members on the same map.
+            // 3. Evaluate distance hysteresis to living connected members on the same map before updating breadcrumbs.
             var leaderPoint = new WoWPoint(leaderLocal.X, leaderLocal.Y, leaderLocal.Z);
             float maxFollowerDist = 0f;
             foreach (var m in rosterStates)
@@ -320,6 +378,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _isHardBacktracking = true;
             else if (_isHardBacktracking && maxFollowerDist <= settings.ResumeDistance)
                 _isHardBacktracking = false;
+
+            // 4. Record movement breadcrumbs while alive/un-ghosted and not backtracking
+            // so dungeon corridors remain monotonic even across long curved wings.
+            bool leaderDeadOrGhost = leaderLocal.IsDead || leaderLocal.IsGhost;
+            UpdateBreadcrumbs(
+                leaderLocal.MapId,
+                leaderLocal.X,
+                leaderLocal.Y,
+                leaderLocal.Z,
+                nowUtcMs,
+                isDungeonMode,
+                leaderDeadOrGhost,
+                allowAppend: !_isHardBacktracking,
+                hasValidMap: leaderLocal.HasValidMap);
 
             MaxFollowerDistance = maxFollowerDist;
             bool rawWaiting = maxFollowerDist > settings.SoftWaitDistance;
@@ -418,12 +490,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             else if (!anyDead)
             {
                 _resWaitStartedUtcMs = 0;
+                _unreachableCorpseWaitStartedUtcMs = 0;
                 _resWaitMemberKey = string.Empty;
                 _inCorpseRun = false;
             }
 
-            bool resTimeoutExceeded = _resWaitStartedUtcMs > 0 &&
-                (nowUtcMs - _resWaitStartedUtcMs) >= Math.Max(5, settings.WaitForPartyRessSeconds) * 1000L;
+            bool allDeadMembersUnreachable = isDungeonMode && anyDead && !allDead && !anyInCombat && !rosterIncomplete &&
+                AreAllDeadMembersUnreachableForResurrection(rosterStates);
+
+            bool unreachableRessTimeoutExceeded = ShouldTriggerUnreachableCorpseRelease(
+                allDeadMembersUnreachable, ref _unreachableCorpseWaitStartedUtcMs, nowUtcMs);
+
+            bool resTimeoutExceeded = unreachableRessTimeoutExceeded ||
+                (_resWaitStartedUtcMs > 0 &&
+                 (nowUtcMs - _resWaitStartedUtcMs) >= Math.Max(5, settings.WaitForPartyRessSeconds) * 1000L);
 
             if (!rosterIncomplete &&
                 (allDead || (anyDead && !hasLivingResCapable && !anyInCombat) || resTimeoutExceeded))
@@ -1222,15 +1302,75 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return lowHp || lowMp;
         }
 
-        public WoWPoint? GetBacktrackTarget(WoWPoint currentLeaderPos, WoWPoint trailingMemberPos)
+        public WoWPoint? GetBacktrackTarget(WoWPoint currentLeaderPos, WoWPoint trailingMemberPos) =>
+            ResolveBacktrackTarget(_breadcrumbs, currentLeaderPos, trailingMemberPos);
+
+        internal static WoWPoint? ResolveBacktrackTarget(
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            WoWPoint currentLeaderPos,
+            WoWPoint trailingMemberPos)
         {
-            if (_breadcrumbs.Count == 0)
+            if (breadcrumbs == null || breadcrumbs.Count == 0)
                 return trailingMemberPos;
 
-            // Walk reversed breadcrumbs to find the point roughly halfway back toward the trailing member.
-            for (int i = _breadcrumbs.Count - 1; i >= 0; i--)
+            int latestGeneration = breadcrumbs[^1].RouteGeneration;
+            int trailStart = -1;
+            int trailingIdx = -1;
+            float trailingBestDist = float.MaxValue;
+            for (int i = 0; i < breadcrumbs.Count; i++)
             {
-                var bc = _breadcrumbs[i];
+                if (breadcrumbs[i].RouteGeneration != latestGeneration)
+                    continue;
+                if (trailStart < 0)
+                    trailStart = i;
+                var pt = new WoWPoint(breadcrumbs[i].X, breadcrumbs[i].Y, breadcrumbs[i].Z);
+                float d = pt.Distance(trailingMemberPos);
+                if (d < trailingBestDist)
+                {
+                    trailingBestDist = d;
+                    trailingIdx = i;
+                }
+            }
+
+            if (trailStart >= 0 && trailingIdx >= 0 && trailingBestDist <= 65f)
+            {
+                int leaderIdx = -1;
+                float leaderBestDist = float.MaxValue;
+                int earliestNearLeaderIdx = -1;
+                for (int i = trailingIdx; i < breadcrumbs.Count; i++)
+                {
+                    if (breadcrumbs[i].RouteGeneration != latestGeneration)
+                        continue;
+                    var pt = new WoWPoint(breadcrumbs[i].X, breadcrumbs[i].Y, breadcrumbs[i].Z);
+                    float d = pt.Distance(currentLeaderPos);
+                    if (d <= 12f && earliestNearLeaderIdx < 0)
+                        earliestNearLeaderIdx = i;
+                    if (d < leaderBestDist)
+                    {
+                        leaderBestDist = d;
+                        leaderIdx = i;
+                    }
+                }
+
+                int effectiveLeaderIdx = earliestNearLeaderIdx >= 0 ? earliestNearLeaderIdx : leaderIdx;
+                if (effectiveLeaderIdx > trailingIdx && leaderBestDist <= 85f)
+                {
+                    for (int i = effectiveLeaderIdx; i >= trailingIdx; i--)
+                    {
+                        if (breadcrumbs[i].RouteGeneration != latestGeneration)
+                            continue;
+                        var pt = new WoWPoint(breadcrumbs[i].X, breadcrumbs[i].Y, breadcrumbs[i].Z);
+                        if (pt.Distance(currentLeaderPos) >= 10f)
+                            return pt;
+                    }
+                    return trailingMemberPos;
+                }
+            }
+
+            // Fallback when trail does not span both endpoints: pick last breadcrumb strictly closer to trailing member.
+            for (int i = breadcrumbs.Count - 1; i >= 0; i--)
+            {
+                var bc = breadcrumbs[i];
                 var pt = new WoWPoint(bc.X, bc.Y, bc.Z);
                 if (pt.Distance(currentLeaderPos) >= 10f &&
                     pt.Distance(trailingMemberPos) < currentLeaderPos.Distance(trailingMemberPos))
@@ -1299,14 +1439,32 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             rec.LastState = state;
         }
 
+        private const int MaxStandardBreadcrumbs = 30;
+        private const int MaxDungeonBreadcrumbs = 250;
+        private const float BreadcrumbDiscontinuityResetDistance = 80f;
+
         private void ClearBreadcrumbs()
         {
             _breadcrumbs.Clear();
+            _lastBreadcrumbLivePoint = WoWPoint.Zero;
+            _pausedBreadcrumbsDuringBacktrack = false;
             _breadcrumbGeneration++;
         }
 
-        private void UpdateBreadcrumbs(uint mapId, float x, float y, float z, long nowUtcMs)
+        private void UpdateBreadcrumbs(
+            uint mapId,
+            float x,
+            float y,
+            float z,
+            long nowUtcMs,
+            bool isDungeonMode = false,
+            bool isDeadOrGhost = false,
+            bool allowAppend = true,
+            bool hasValidMap = true)
         {
+            if (isDeadOrGhost || !hasValidMap)
+                return;
+
             if (_lastBreadcrumbMapId != mapId)
             {
                 ClearBreadcrumbs();
@@ -1314,8 +1472,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             var current = new WoWPoint(x, y, z);
+            if (_lastBreadcrumbLivePoint != WoWPoint.Zero &&
+                current.Distance(_lastBreadcrumbLivePoint) > BreadcrumbDiscontinuityResetDistance)
+            {
+                ClearBreadcrumbs();
+            }
+            _lastBreadcrumbLivePoint = current;
+
             if (_breadcrumbs.Count == 0)
             {
+                if (!allowAppend)
+                    return;
                 _breadcrumbs.Add(new SquadBreadcrumb
                 {
                     MapId = mapId, X = x, Y = y, Z = z, TimestampUtcMs = nowUtcMs,
@@ -1324,15 +1491,64 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return;
             }
 
+            if (!allowAppend)
+            {
+                _pausedBreadcrumbsDuringBacktrack = true;
+                return;
+            }
+
+            if (_pausedBreadcrumbsDuringBacktrack)
+            {
+                _pausedBreadcrumbsDuringBacktrack = false;
+                var tailPt = new WoWPoint(_breadcrumbs[^1].X, _breadcrumbs[^1].Y, _breadcrumbs[^1].Z);
+                if (current.Distance(tailPt) > 15.0f)
+                {
+                    int nearestIdx = -1;
+                    float nearestDist = float.MaxValue;
+                    for (int i = 0; i < _breadcrumbs.Count; i++)
+                    {
+                        float d = current.Distance(new WoWPoint(_breadcrumbs[i].X, _breadcrumbs[i].Y, _breadcrumbs[i].Z));
+                        if (d < nearestDist)
+                        {
+                            nearestDist = d;
+                            nearestIdx = i;
+                        }
+                    }
+
+                    if (nearestIdx >= 0 && nearestDist <= 25.0f && nearestIdx < _breadcrumbs.Count - 1)
+                    {
+                        _breadcrumbs.RemoveRange(nearestIdx + 1, _breadcrumbs.Count - nearestIdx - 1);
+                        _breadcrumbGeneration++;
+                        for (int i = 0; i < _breadcrumbs.Count; i++)
+                            _breadcrumbs[i].RouteGeneration = _breadcrumbGeneration;
+                    }
+                    else if (nearestIdx < 0 || nearestDist > 25.0f)
+                        ClearBreadcrumbs();
+                    _lastBreadcrumbLivePoint = current;
+                    if (_breadcrumbs.Count == 0)
+                    {
+                        _breadcrumbs.Add(new SquadBreadcrumb
+                        {
+                            MapId = mapId, X = x, Y = y, Z = z, TimestampUtcMs = nowUtcMs,
+                            RouteGeneration = _breadcrumbGeneration, Sequence = ++_breadcrumbSequence
+                        });
+                        return;
+                    }
+                }
+            }
+
             var last = _breadcrumbs[^1];
-            if (current.Distance(new WoWPoint(last.X, last.Y, last.Z)) >= 5.0f)
+            float distFromLast = current.Distance(new WoWPoint(last.X, last.Y, last.Z));
+
+            int maxBreadcrumbs = isDungeonMode ? MaxDungeonBreadcrumbs : MaxStandardBreadcrumbs;
+            if (distFromLast >= 5.0f)
             {
                 _breadcrumbs.Add(new SquadBreadcrumb
                 {
                     MapId = mapId, X = x, Y = y, Z = z, TimestampUtcMs = nowUtcMs,
                     RouteGeneration = _breadcrumbGeneration, Sequence = ++_breadcrumbSequence
                 });
-                while (_breadcrumbs.Count > 30)
+                while (_breadcrumbs.Count > maxBreadcrumbs)
                     _breadcrumbs.RemoveAt(0);
             }
         }

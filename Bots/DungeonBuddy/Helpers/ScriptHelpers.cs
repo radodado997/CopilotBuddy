@@ -792,11 +792,17 @@ namespace Bots.DungeonBuddy.Helpers
                 new Decorator(
                     ctx => gameObject != null && gameObject.DistanceSqr <= 16.0,
                     new Sequence(
+                        new Action(ctx =>
+                        {
+                            if (Navigator.HasActivePath)
+                                Navigator.Clear();
+                            if (StyxWoW.Me.IsMoving)
+                                WoWMovement.MoveStop();
+                            return RunStatus.Success;
+                        }),
                         new DecoratorContinue(
                             ctx => StyxWoW.Me.IsMoving,
-                            new Sequence(
-                                new Action(ctx => WoWMovement.MoveStop()),
-                                new WaitContinue(2, ctx => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed()))),
+                            new WaitContinue(2, ctx => !StyxWoW.Me.IsMoving, new ActionAlwaysSucceed())),
                         new Action(ctx => gameObject.Interact()),
                         new WaitContinue(
                             2,
@@ -1148,7 +1154,7 @@ namespace Bots.DungeonBuddy.Helpers
             //   - Stop moving if currently moving.
             //   - If loc != null and we're > 4m away, walk back to loc.
             return new Decorator(
-                ctx => StyxWoW.Me.IsFollower() && ShouldWaitForTankToPull && canRun(ctx),
+                ctx => StyxWoW.Me.IsFollower() && canRun(ctx) && ShouldWaitForTankToPullForLocation(loc),
                 new PrioritySelector(
                     // Status + stuck handler reset (HB smethod_38).
                     new Action(ctx =>
@@ -1679,6 +1685,51 @@ namespace Bots.DungeonBuddy.Helpers
         /// range. Same as HB 4.3.4: IsHealer() short-circuits to false so
         /// the healer keeps moving with the group instead of parking.
         /// </summary>
+        internal static bool ShouldWaitForTankToPullInSquad(
+            WoWPoint myLocation,
+            WoWPoint tankLocation,
+            bool tankInCombat,
+            WoWPoint? waitLocation,
+            float maxPullGatherDistance)
+        {
+            if (tankInCombat)
+                return false;
+
+            float safeGatherMargin = maxPullGatherDistance > 0f && !float.IsPositiveInfinity(maxPullGatherDistance)
+                ? MathF.Min(maxPullGatherDistance, MathF.Max(8f, maxPullGatherDistance - 5.5f))
+                : 22.5f;
+
+            return (waitLocation ?? myLocation).Distance(tankLocation) <= safeGatherMargin;
+        }
+
+        private static bool ShouldWaitForTankToPullForLocation(Func<WoWPoint> loc)
+        {
+            if (!ShouldWaitForTankToPull)
+                return false;
+
+            if (!Styx.PartyGrind.SquadContext.IsDungeonModeActive)
+                return true;
+
+            WoWPlayer tank = Tank;
+            WoWPlayer me = StyxWoW.Me;
+            if (tank == null || me == null)
+                return false;
+
+            var leader = Styx.PartyGrind.SquadContext.GetLeaderStateSnapshot();
+            var settings = Styx.PartyGrind.SquadContext.ActiveSettings ?? Styx.PartyGrind.SquadSettings.Instance;
+            float effectiveGatherLimit = leader != null && leader.MaxPullGatherDistance > 0f
+                ? MathF.Min(settings.MaxPullGatherDistance, leader.MaxPullGatherDistance)
+                : settings.MaxPullGatherDistance;
+
+            WoWPoint? waitLocation = loc != null ? loc() : (WoWPoint?)null;
+            return ShouldWaitForTankToPullInSquad(
+                me.Location,
+                tank.Location,
+                tank.Combat,
+                waitLocation,
+                effectiveGatherLimit);
+        }
+
         private static bool ShouldWaitForTankToPull
         {
             get
@@ -1687,7 +1738,7 @@ namespace Bots.DungeonBuddy.Helpers
                     return false;
 
                 WoWPlayer tank = Tank;
-                if (tank == null || !tank.IsAlive)
+                if (tank == null || !tank.IsAlive || tank.Combat)
                     return false;
 
                 if (!StyxWoW.Me.IsAlive || StyxWoW.Me == tank)
@@ -1989,6 +2040,12 @@ namespace Bots.DungeonBuddy.Helpers
         /// <param name="condition">Condition pour activer la fuite</param>
         /// <param name="radius">Rayon à éviter</param>
         /// <param name="objectEntryId">Entry ID de l'objet/mob à fuir</param>
+        private static bool MatchesAvoidObjectId(WoWObject obj, uint objectId) =>
+            obj.Entry == objectId || (obj is WoWDynamicObject dyn && dyn.SpellId == objectId);
+
+        private static bool MatchesAnyAvoidObjectId(WoWObject obj, uint[] objectIds) =>
+            objectIds.Contains(obj.Entry) || (obj is WoWDynamicObject dyn && objectIds.Contains(dyn.SpellId));
+
         public static Composite CreateRunAwayFromBad(
             CanRunDecoratorDelegate condition,
             float radius,
@@ -1997,7 +2054,7 @@ namespace Bots.DungeonBuddy.Helpers
             return CreateRunAwayFromBad(
                 condition,
                 radius,
-                obj => obj.Entry == objectEntryId);
+                obj => MatchesAvoidObjectId(obj, objectEntryId));
         }
 
         /// <summary>
@@ -2007,7 +2064,7 @@ namespace Bots.DungeonBuddy.Helpers
             CanRunDecoratorDelegate condition,
             float radius,
             params uint[] objectEntries) =>
-            CreateRunAwayFromBad(condition, radius, obj => objectEntries.Contains(obj.Entry));
+            CreateRunAwayFromBad(condition, radius, obj => MatchesAnyAvoidObjectId(obj, objectEntries));
 
         /// <summary>
         /// Overload avec Func center + range + radius + uint — HoL, Gundrak, DTK.
@@ -2023,7 +2080,7 @@ namespace Bots.DungeonBuddy.Helpers
                        centerSelector != null &&
                        StyxWoW.Me.Location.DistanceSqr(centerSelector()) < range * range,
                 radius,
-                obj => obj.Entry == objectEntry);
+                obj => MatchesAvoidObjectId(obj, objectEntry));
 
         /// <summary>
         /// Overload avec Func center + range + radius + Predicate — DTK Trollgore.
@@ -2055,7 +2112,7 @@ namespace Bots.DungeonBuddy.Helpers
                 ctx => condition(ctx) &&
                        StyxWoW.Me.Location.DistanceSqr(centerPoint) < radius * radius,
                 maxDistance,
-                obj => obj.Entry == objectEntry);
+                obj => MatchesAvoidObjectId(obj, objectEntry));
 
         public static Composite CreateRunAwayFromBad(
             CanRunDecoratorDelegate condition,
@@ -2067,7 +2124,7 @@ namespace Bots.DungeonBuddy.Helpers
                 ctx => condition(ctx) &&
                        StyxWoW.Me.Location.DistanceSqr(centerPoint) < radius * radius,
                 maxDistance,
-                obj => objectEntries.Contains(obj.Entry));
+                obj => MatchesAnyAvoidObjectId(obj, objectEntries));
 
         public static Composite CreateRunAwayFromBad(
             CanRunDecoratorDelegate condition,
@@ -2091,7 +2148,7 @@ namespace Bots.DungeonBuddy.Helpers
             CanRunDecoratorDelegate condition,
             Func<float> maxDistanceToRunSelector,
             params uint[] objectEntries) =>
-            CreateRunAwayFromBad(condition, maxDistanceToRunSelector, obj => objectEntries.Contains(obj.Entry));
+            CreateRunAwayFromBad(condition, maxDistanceToRunSelector, obj => MatchesAnyAvoidObjectId(obj, objectEntries));
 
         public static Composite CreateRunAwayFromBad(
             CanRunDecoratorDelegate condition,
@@ -2104,7 +2161,7 @@ namespace Bots.DungeonBuddy.Helpers
                 leashPointSelector,
                 leashRadius,
                 () => maxDistanceToRun,
-                obj => objectEntries.Contains(obj.Entry));
+                obj => MatchesAnyAvoidObjectId(obj, objectEntries));
 
         public static Composite CreateRunAwayFromBad(
             CanRunDecoratorDelegate condition,
@@ -2117,7 +2174,7 @@ namespace Bots.DungeonBuddy.Helpers
                 leashPointSelector,
                 leashRadius,
                 maxDistanceToRunSelector,
-                obj => objectEntries.Contains(obj.Entry));
+                obj => MatchesAnyAvoidObjectId(obj, objectEntries));
 
         public static Composite CreateRunAwayFromBad(
             CanRunDecoratorDelegate condition,
@@ -2565,6 +2622,108 @@ namespace Bots.DungeonBuddy.Helpers
             return CreatePullNpcToLocation(canRun, readyToPull, unitSelector, pullToLocationSelector, waitAtLocationSellector, 0);
         }
 
+        internal static bool ShouldContinuePullNpcMove(
+            bool canRun,
+            bool inCombat,
+            bool anyPartyMemberDead,
+            double myHealthPercent,
+            bool pullUnitValidAlive,
+            bool anyAllyTargetedByCombatHostile)
+        {
+            return canRun && inCombat && !anyPartyMemberDead &&
+                   myHealthPercent > 70.0 && pullUnitValidAlive &&
+                   !anyAllyTargetedByCombatHostile;
+        }
+
+        internal static bool ShouldStopWaitingAtPullLocation(
+            bool canRun,
+            bool anyPartyMemberDead,
+            double myHealthPercent,
+            bool pullUnitValidAlive,
+            bool currentTargetInMeleeRange,
+            bool pullUnitInMeleeRange,
+            bool anyCombatHostileInMeleeRange,
+            bool anyAllyTargetedByCombatHostile,
+            bool pullUnitStationaryOrCastingInLos)
+        {
+            if (!canRun || anyPartyMemberDead || !pullUnitValidAlive)
+                return true;
+            if (myHealthPercent <= 70.0 || anyAllyTargetedByCombatHostile)
+                return true;
+            if (currentTargetInMeleeRange || pullUnitInMeleeRange || anyCombatHostileInMeleeRange)
+                return true;
+            return pullUnitStationaryOrCastingInLos;
+        }
+
+        private static void InspectPullToLocationThreatState(
+            LocalPlayer? me,
+            WoWUnit? pullUnit,
+            ref long pullUnitStationarySinceMs,
+            out bool anyPartyMemberDead,
+            out bool anyAllyTargetedByCombatHostile,
+            out bool anyCombatHostileInMeleeRange,
+            out bool pullUnitStationaryOrCastingInLos)
+        {
+            anyPartyMemberDead = false;
+            anyAllyTargetedByCombatHostile = false;
+            anyCombatHostileInMeleeRange = false;
+            pullUnitStationaryOrCastingInLos = false;
+
+            if (me == null || !me.IsValid)
+                return;
+
+            var alivePartyGuids = new HashSet<ulong>();
+            foreach (var p in me.PartyMembers)
+            {
+                if (p == null || !p.IsValid)
+                    continue;
+                if (p.Dead)
+                    anyPartyMemberDead = true;
+                else if (!p.IsMe)
+                    alivePartyGuids.Add(p.Guid);
+            }
+
+            foreach (var unit in ObjectManager.GetObjectsOfType<WoWUnit>())
+            {
+                if (unit == null || !unit.IsValid || !unit.IsAlive || !unit.Combat || unit.IsFriendly || unit.IsCritter)
+                    continue;
+
+                if (!anyCombatHostileInMeleeRange && unit.IsWithinMeleeRange)
+                    anyCombatHostileInMeleeRange = true;
+
+                ulong targetGuid = unit.CurrentTargetGuid;
+                if (!anyAllyTargetedByCombatHostile && targetGuid != 0 && alivePartyGuids.Contains(targetGuid))
+                    anyAllyTargetedByCombatHostile = true;
+
+                if (anyCombatHostileInMeleeRange && anyAllyTargetedByCombatHostile)
+                    break;
+            }
+
+            if (pullUnit != null && pullUnit.IsValid && pullUnit.IsAlive && pullUnit.Combat)
+            {
+                if (pullUnit.InLineOfSpellSight && (pullUnit.IsCasting || pullUnit.ChanneledCastingSpellId != 0))
+                {
+                    pullUnitStationaryOrCastingInLos = true;
+                }
+                else if (!pullUnit.IsWithinMeleeRange && !pullUnit.IsMoving)
+                {
+                    long nowMs = Environment.TickCount64;
+                    if (pullUnitStationarySinceMs == 0)
+                        pullUnitStationarySinceMs = nowMs;
+                    else if (nowMs - pullUnitStationarySinceMs >= 1500)
+                        pullUnitStationaryOrCastingInLos = true;
+                }
+                else
+                {
+                    pullUnitStationarySinceMs = 0;
+                }
+            }
+            else
+            {
+                pullUnitStationarySinceMs = 0;
+            }
+        }
+
         /// <summary>
         /// Full HB 4.3.4 port. Drives the tank to <paramref name="pullToLocationSelector"/>,
         /// pulls <paramref name="unitSelector"/> via a ranged ability, and waits at
@@ -2587,6 +2746,7 @@ namespace Bots.DungeonBuddy.Helpers
         {
             WoWUnit pullUnit = null;
             WoWPoint pullLocation = WoWPoint.Zero;
+            long pullUnitStationarySinceMs = 0;
 
             return new Decorator(
                 ctx =>
@@ -2635,6 +2795,7 @@ namespace Bots.DungeonBuddy.Helpers
                                     // Snapshot the pull location once.
                                     new Action(ctx =>
                                     {
+                                        pullUnitStationarySinceMs = 0;
                                         pullLocation = pullToLocationSelector != null
                                             ? pullToLocationSelector()
                                             : StyxWoW.Me.Location;
@@ -2653,11 +2814,36 @@ namespace Bots.DungeonBuddy.Helpers
                                         )
                                     ),
 
-                                    // Walk toward the NPC if we have no ranged spell.
-                                    CreateMoveToContinue(
-                                        ctx => canRun(ctx) && readyToPull(ctx) && GetRangedSpell(pullUnit) == null && !StyxWoW.Me.Combat,
-                                        () => pullUnit.Location,
-                                        true),
+                                    // Walk toward the NPC if we have no ranged spell; finish cleanly once a ranged pull spell becomes usable.
+                                    new Action(ctx =>
+                                    {
+                                        var me = StyxWoW.Me;
+                                        if (me == null || !me.IsAlive || !canRun(ctx) || !readyToPull(ctx) ||
+                                            pullUnit == null || !pullUnit.IsValid || !pullUnit.IsAlive || me.Combat)
+                                        {
+                                            if (me != null && me.IsMoving)
+                                                WoWMovement.MoveStop();
+                                            return RunStatus.Failure;
+                                        }
+
+                                        if (GetRangedSpell(pullUnit) != null || me.Location.DistanceSqr(pullUnit.Location) <= 16f)
+                                        {
+                                            WoWMovement.MoveStop();
+                                            return RunStatus.Success;
+                                        }
+
+                                        switch (Navigator.MoveTo(pullUnit.Location, 3f))
+                                        {
+                                            case MoveResult.Failed:
+                                            case MoveResult.PathGenerationFailed:
+                                                return RunStatus.Failure;
+                                            case MoveResult.ReachedDestination:
+                                                WoWMovement.MoveStop();
+                                                return RunStatus.Success;
+                                            default:
+                                                return RunStatus.Running;
+                                        }
+                                    }),
 
                                     // In range: cast ranged ability to pull, then move toward NPC if needed.
                                     new Sequence(
@@ -2666,15 +2852,56 @@ namespace Bots.DungeonBuddy.Helpers
                                             ctx => !StyxWoW.Me.Combat,
                                             new Sequence(
                                                 CreateCastRangedAbility(),
-                                                new WaitContinue(2, ctx => StyxWoW.Me.Combat, new ActionAlwaysSucceed())
+                                                new WaitContinue(2, ctx =>
+                                                {
+                                                    var me = StyxWoW.Me;
+                                                    if (me == null || me.Combat || !canRun(ctx))
+                                                        return true;
+                                                    InspectPullToLocationThreatState(me, pullUnit, ref pullUnitStationarySinceMs,
+                                                        out bool anyDead, out bool allyTargeted, out bool _, out bool _);
+                                                    return anyDead || allyTargeted;
+                                                }, new ActionAlwaysSucceed())
                                             )
                                         ),
 
-                                        // If NPC is moving away, re-approach it.
-                                        CreateMoveToContinue(
-                                            ctx => StyxWoW.Me.Combat,
-                                            () => pullLocation,
-                                            true),
+                                        // Pull back toward pullLocation while safe, aborting immediately to combat on threat/low HP.
+                                        new Action(ctx =>
+                                        {
+                                            var me = StyxWoW.Me;
+                                            if (me == null || !me.IsAlive)
+                                                return RunStatus.Failure;
+
+                                            InspectPullToLocationThreatState(me, pullUnit, ref pullUnitStationarySinceMs,
+                                                out bool anyDead, out bool allyTargeted, out bool _, out bool _);
+                                            if (!ShouldContinuePullNpcMove(
+                                                    canRun(ctx),
+                                                    me.Combat,
+                                                    anyDead,
+                                                    me.HealthPercent,
+                                                    pullUnit != null && pullUnit.IsValid && pullUnit.IsAlive,
+                                                    allyTargeted))
+                                            {
+                                                WoWMovement.MoveStop();
+                                                return RunStatus.Failure;
+                                            }
+
+                                            if (pullLocation == WoWPoint.Zero || pullLocation == WoWPoint.Empty)
+                                                return RunStatus.Failure;
+
+                                            if (me.Location.DistanceSqr(pullLocation) <= 16f)
+                                                return RunStatus.Success;
+
+                                            switch (Navigator.MoveTo(pullLocation, 3f))
+                                            {
+                                                case MoveResult.Failed:
+                                                case MoveResult.PathGenerationFailed:
+                                                    return RunStatus.Failure;
+                                                case MoveResult.ReachedDestination:
+                                                    return RunStatus.Success;
+                                                default:
+                                                    return RunStatus.Running;
+                                            }
+                                        }),
 
                                         // Stop moving once we're at the pull location.
                                         new Action(ctx => { WoWMovement.MoveStop(); return RunStatus.Success; }),
@@ -2688,8 +2915,26 @@ namespace Bots.DungeonBuddy.Helpers
                                         // Wait until NPC is within melee range (or timeout).
                                         new WaitContinue(
                                             waitTimeAtPullLocationTimeout,
-                                            ctx => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsWithinMeleeRange,
-                                            new ActionAlwaysSucceed())
+                                            ctx =>
+                                            {
+                                                var me = StyxWoW.Me;
+                                                if (me == null)
+                                                    return true;
+                                                InspectPullToLocationThreatState(me, pullUnit, ref pullUnitStationarySinceMs,
+                                                    out bool anyDead, out bool allyTargeted, out bool anyInMelee, out bool stationaryOrCastingInLos);
+                                                return ShouldStopWaitingAtPullLocation(
+                                                    canRun(ctx),
+                                                    anyDead,
+                                                    me.HealthPercent,
+                                                    pullUnit != null && pullUnit.IsValid && pullUnit.IsAlive,
+                                                    me.CurrentTarget != null && me.CurrentTarget.IsWithinMeleeRange,
+                                                    pullUnit != null && pullUnit.IsValid && pullUnit.IsWithinMeleeRange,
+                                                    anyInMelee,
+                                                    allyTargeted,
+                                                    stationaryOrCastingInLos);
+                                            },
+                                            new ActionAlwaysSucceed()),
+                                        new Action(ctx => StyxWoW.Me != null && StyxWoW.Me.Combat ? RunStatus.Failure : RunStatus.Success)
                                     )
                                 )
                             ),
@@ -2896,6 +3141,12 @@ namespace Bots.DungeonBuddy.Helpers
                 ctx => canRun(ctx) && (ignoreCombat || !StyxWoW.Me.Combat),
                 new Action(ctx =>
                 {
+                    if (!ignoreCombat && StyxWoW.Me.Combat)
+                    {
+                        WoWMovement.MoveStop();
+                        return RunStatus.Failure;
+                    }
+
                     if (!StyxWoW.Me.IsAlive)
                         return RunStatus.Failure;
 
@@ -2944,6 +3195,12 @@ namespace Bots.DungeonBuddy.Helpers
                 ctx => canRun(ctx) && (ignoreCombat || !StyxWoW.Me.Combat),
                 new Action(ctx =>
                 {
+                    if (!ignoreCombat && StyxWoW.Me.Combat)
+                    {
+                        WoWMovement.MoveStop();
+                        return RunStatus.Failure;
+                    }
+
                     if (!StyxWoW.Me.IsAlive)
                         return RunStatus.Failure;
 

@@ -24,6 +24,17 @@ namespace Singular.Helpers
     internal static class Spell
     {
         private static readonly StunnedCastThrottle StunnedCastThrottle = new StunnedCastThrottle();
+        private static readonly SpellCastRetryThrottle RetryCastThrottle = new SpellCastRetryThrottle();
+
+        private static long ObserveCurrentCastOrGcd()
+        {
+            long nowMs = Environment.TickCount64;
+            var me = StyxWoW.Me;
+            bool isCastingOrChanneling = me != null && (me.IsCasting || me.ChanneledCastingSpellId != 0);
+            string? activeSpellName = isCastingOrChanneling ? me?.CastingSpell?.Name : null;
+            RetryCastThrottle.ObserveCastOrGcdTransition(isCastingOrChanneling, SpellManager.GlobalCooldown, nowMs, activeSpellName);
+            return nowMs;
+        }
 
         public static TimeSpan GetSpellCooldown(string spell)
         {
@@ -123,6 +134,8 @@ namespace Singular.Helpers
             return
                 new Action(ret =>
                             {
+                                ObserveCurrentCastOrGcd();
+
                                 if (!StyxWoW.Me.IsCasting)
                                     return RunStatus.Failure;
 
@@ -312,7 +325,10 @@ namespace Singular.Helpers
                 ret =>
                 {
                     var target = onUnit != null ? onUnit(ret) : null;
+                    long nowMs = ObserveCurrentCastOrGcd();
+
                     return requirements != null && target != null && target.IsValid && requirements(ret) &&
+                           RetryCastThrottle.CanAttempt(name, target.Guid, nowMs) &&
                            (name != "Shadowfiend" || CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon(name, target, target.Location)) &&
                            CanCastOnUnit(name, target, checkMovement(ret));
                 },
@@ -335,12 +351,16 @@ namespace Singular.Helpers
                             bool stunned = StyxWoW.Me != null && StyxWoW.Me.Stunned;
                             bool usableWhileStunned = spell != null &&
                                 (spell.InternalInfo.AttributesEx5 & (uint)SpellAttributesEx5.UsableWhileStunned) != 0;
-                            if (!StunnedCastThrottle.ShouldAttempt(name, stunned, usableWhileStunned, Environment.TickCount64))
+                            long nowMs = Environment.TickCount64;
+                            if (!StunnedCastThrottle.ShouldAttempt(name, stunned, usableWhileStunned, nowMs))
+                                return RunStatus.Failure;
+                            if (!RetryCastThrottle.TryRecordAttempt(name, unit.Guid, nowMs))
                                 return RunStatus.Failure;
 
                             Logger.Write("Casting " + name + " on " + unit.SafeName());
                             if (!SpellManager.Cast(name, unit))
                                 return RunStatus.Failure;
+                            RetryCastThrottle.MarkDispatched(name, unit.Guid, nowMs);
 
                             //WoWSpell spell;
                             //if (SpellManager.Spells.TryGetValue(name, out spell))
@@ -595,7 +615,7 @@ namespace Singular.Helpers
                     ret =>
                     {
                         var target = onUnit != null ? onUnit(ret) : null;
-                        return target != null && target.IsValid && !DoubleCastPreventionDict.ContainsKey(name) &&
+                        return target != null && target.IsValid && !IsDoubleCastBlocked(name, DateTime.UtcNow) &&
                                buffNames.All(b => myBuff ? !target.HasMyAura(b) : !target.HasAura(b));
                     },
                     new Sequence(
@@ -616,6 +636,23 @@ namespace Singular.Helpers
                                     new Action(ret => UpdateDoubleCastDict(name))))
                                     ))
                         );
+        }
+
+        internal const double DoubleCastPreventionExpiryMs = 1500.0;
+
+        internal static bool IsDoubleCastBlocked(string spellName, DateTime utcNow)
+        {
+            if (string.IsNullOrEmpty(spellName) ||
+                !DoubleCastPreventionDict.TryGetValue(spellName, out DateTime lastCastUtc))
+            {
+                return false;
+            }
+
+            if ((utcNow - lastCastUtc).TotalMilliseconds < DoubleCastPreventionExpiryMs)
+                return true;
+
+            DoubleCastPreventionDict.Remove(spellName);
+            return false;
         }
 
         private static void UpdateDoubleCastDict(string spellName)
@@ -857,6 +894,7 @@ namespace Singular.Helpers
                         1,
                         ret =>
                         {
+                            ObserveCurrentCastOrGcd();
                             WoWSpell spell;
                             if (SpellManager.Spells.TryGetValue(name, out spell))
                             {

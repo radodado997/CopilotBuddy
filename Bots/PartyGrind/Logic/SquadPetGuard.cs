@@ -181,13 +181,27 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
              petTargetGuid != 0 && elapsedMs >= 300L ||
              elapsedMs >= 2000L);
 
+        internal static bool ShouldIssuePetFollow(
+            bool mustFollow, bool hasPetTarget, bool stateChanged, bool? passiveBefore, float distanceToOwner) =>
+            mustFollow && (hasPetTarget || stateChanged || passiveBefore != true || distanceToOwner > 8f);
+
+        internal static bool ShouldLogObservedPetState(
+            bool stateChanged, bool? passiveBefore, int cleaveSlot, bool followIssued) =>
+            stateChanged || passiveBefore != true || cleaveSlot > 0 || followIssued;
+
         public static void Pulse()
         {
             if (!Active)
                 return;
             var me = StyxWoW.Me;
+            if (me == null)
+            {
+                _lastPet = 0;
+                _lastPetTargetGuid = 0;
+                return;
+            }
             long now = Environment.TickCount64;
-            if (me != null && now - _lastSummonLog >= 5000)
+            if (now - _lastSummonLog >= 5000)
             {
                 _lastSummonLog = now;
                 var summons = ObjectManager.CachedUnits.Where(u => u != null && u.IsValid &&
@@ -197,7 +211,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Pet Decision] owner={0}:{1} observed-summons={2}",
                         me.Name, me.Guid, string.Join(", ", summons)));
             }
-            var pet = me?.Pet;
+            var pet = me.Pet;
             if (pet == null || !pet.IsValid || pet.Dead)
             {
                 _lastPet = 0;
@@ -207,6 +221,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ulong petTargetGuid = pet.CurrentTargetGuid;
             if (!ShouldRunPetPulse(pet.Guid, _lastPet, petTargetGuid, _lastPetTargetGuid, now - _lastPulse))
                 return;
+            bool stateChanged = pet.Guid != _lastPet || petTargetGuid != _lastPetTargetGuid;
             _lastPet = pet.Guid;
             _lastPetTargetGuid = petTargetGuid;
             _lastPulse = now;
@@ -219,12 +234,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 Log("cleave-autocast-disable-requested", pet.CurrentTarget, false, -1f, false);
             }
             bool mustFollow = petTargetGuid == 0 || !CanAttack(pet.CurrentTarget);
-            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
-                "[Dungeon Pet Decision] observed owner={0}:{1}@{2} pet={3}:{4}@{5} petTarget={6} passiveBefore={7} followRequested={8}",
-                me.Name, me.Guid, me.Location, pet.Name, pet.Guid, pet.Location, petTargetGuid, passive?.ToString() ?? "unknown", mustFollow));
+            float distanceToOwner = pet.Location.Distance(me.Location);
+            bool followIssued = ShouldIssuePetFollow(mustFollow, petTargetGuid != 0, stateChanged, passive, distanceToOwner);
+            if (ShouldLogObservedPetState(stateChanged, passive, cleaveSlot, followIssued))
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                    "[Dungeon Pet Decision] observed owner={0}:{1}@{2} pet={3}:{4}@{5} petTarget={6} passiveBefore={7} followRequested={8}",
+                    me.Name, me.Guid, me.Location, pet.Name, pet.Guid, pet.Location, petTargetGuid, passive?.ToString() ?? "unknown", followIssued));
             if (passive != true)
                 Lua.DoString("PetPassiveMode()");
-            if (mustFollow)
+            if (followIssued)
             {
                 Lua.DoString("PetFollow()");
                 Log("passive-follow-requested", pet.CurrentTarget, false, -1f, false);

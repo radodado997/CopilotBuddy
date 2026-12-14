@@ -86,12 +86,12 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                 ctx => boss = ctx as WoWUnit,
                 // run from boss if tank and I'm fighting stuff or he's near adds that would aggro if boss is pulled.
                 new Decorator(
-                    ctx => StyxWoW.Me.IsTank() && !boss.Combat && boss.DistanceSqr <= 75*75 &&
+                    ctx => boss != null && StyxWoW.Me.IsTank() && !boss.Combat && boss.DistanceSqr <= 75*75 &&
                            (StyxWoW.Me.IsActuallyInCombat || ScriptHelpers.GetUnfriendlyNpsAtLocation(() => boss.Location, 50, u => u.Entry != 29240 && u != boss).Any()),
                     new Sequence(
-                        ScriptHelpers.CreateMoveToContinue(ctx => boss.DistanceSqr <= 90*90, () => runToPoint, true))),
+                        ScriptHelpers.CreateMoveToContinue(ctx => boss != null && boss.DistanceSqr <= 90*90, () => runToPoint, true))),
                 new Decorator(
-                    ctx => boss.Combat,
+                    ctx => boss != null && boss.Combat,
                     new PrioritySelector(
                         ScriptHelpers.CreateTankFaceAwayGroupUnit(10),
                         ScriptHelpers.CreateRunAwayFromBad(ctx => boss != null && !StyxWoW.Me.IsTank() && boss.HasAura("Whirlwind"), 12, 28586)))
@@ -119,7 +119,8 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                 // clear the room while being careful not to aggro boss.
                 new Decorator(
                     ctx =>
-                    StyxWoW.Me.IsTank() && ScriptHelpers.GetUnfriendlyNpsAtLocation(() => roomCenterLoc, 51, u => u.Z >= 50 && u != _volkhan).Any() &&
+                    StyxWoW.Me.IsTank() && (_volkhan == null || !_volkhan.Combat) &&
+                    ScriptHelpers.GetUnfriendlyNpsAtLocation(() => roomCenterLoc, 51, u => u.Z >= 50 && u != _volkhan).Any() &&
                     (Targeting.Instance.FirstUnit == null || Targeting.Instance.FirstUnit.DistanceSqr > 25*25),
                     new PrioritySelector(
                         ctx => _volkhanCleartrashPath.Peek(),
@@ -128,7 +129,7 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                             new Action(ctx => _volkhanCleartrashPath.Dequeue())),
                         new Action(ctx => Navigator.GetRunStatusFromMoveResult(Navigator.MoveTo((WoWPoint) ctx)))
                         )),
-                ScriptHelpers.CreateRunAwayFromBad(ctx => (_volkhan.CastingSpellId == 59529 || _volkhan.CastingSpellId == 52237), () => _volkhan.Location, 35, 13, 28681) // brittle golem
+                ScriptHelpers.CreateRunAwayFromBad(ctx => _volkhan != null && (_volkhan.CastingSpellId == 59529 || _volkhan.CastingSpellId == 52237), () => _volkhan.Location, 35, 13, 28681) // brittle golem
                 );
         }
 
@@ -181,9 +182,9 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
         {
             return new PrioritySelector(
                 ctx => _loken = ctx as WoWUnit,
-                ScriptHelpers.CreateRunAwayFromBad(ctx => _loken.CastingSpellId == 59835 || _loken.CastingSpellId == 52960, () => _loken.Location, 40, 35, 28923),
+                ScriptHelpers.CreateRunAwayFromBad(ctx => _loken != null && (_loken.CastingSpellId == 59835 || _loken.CastingSpellId == 52960), () => _loken.Location, 40, 35, 28923),
                 new Decorator(
-                    ctx => StyxWoW.Me.IsRange() && _loken.DistanceSqr > 13*13,
+                    ctx => StyxWoW.Me.IsRange() && _loken != null && _loken.DistanceSqr > 13*13,
                     new Action(ctx => Navigator.GetRunStatusFromMoveResult(Navigator.MoveTo(WoWMathHelper.CalculatePointFrom(StyxWoW.Me.Location, _loken.Location, 10)))))
                 );
         }

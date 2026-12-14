@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Linq;
 using CommonBehaviors.Actions;
 using Singular.Settings;
@@ -16,6 +16,14 @@ namespace Singular.Helpers
 {
     internal static class Safers
     {
+        private static bool IsAllowedSaferTarget(WoWUnit unit) =>
+            unit != null &&
+            unit.IsValid &&
+            unit.IsAlive &&
+            !unit.IsMe &&
+            !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsUnitTemporarilyUnattackable(unit) &&
+            !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ShouldDeprioritizeNexusFrayerOffTarget(unit);
+
         /// <summary>
         ///  This behavior SHOULD be called at top of the combat behavior. This behavior won't let the rest of the combat behavior to be called
         /// if you don't have a target. Also it will find a proper target, if the current target is dead or you don't have a target and still in combat.
@@ -32,6 +40,7 @@ namespace Singular.Helpers
                 // DisableTankTargeting is a user-setting. NeedTankTargeting is an internal one. Make sure both are turned on.
                             ret => !SingularSettings.Instance.DisableTankTargetSwitching && Group.MeIsTank &&
                                    TankManager.TargetingTimer.IsFinished && StyxWoW.Me.Combat && TankManager.Instance.FirstUnit != null &&
+                                   !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ShouldPreserveSquadTankFocusTarget() &&
                                    (StyxWoW.Me.CurrentTarget == null || StyxWoW.Me.CurrentTarget != TankManager.Instance.FirstUnit),
                             new Sequence(
                                 new Action(
@@ -57,7 +66,9 @@ namespace Singular.Helpers
                                     return null;
 
                                 // If the current target is in combat or has aggro towards us, it should be a valid target.
-                                if (StyxWoW.Me.CurrentTarget.Combat || StyxWoW.Me.CurrentTarget.Aggro)
+                                if ((StyxWoW.Me.CurrentTarget.Combat || StyxWoW.Me.CurrentTarget.Aggro) &&
+                                    !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsUnitTemporarilyUnattackable(StyxWoW.Me.CurrentTarget) &&
+                                    !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ShouldDeprioritizeNexusFrayerOffTarget(StyxWoW.Me.CurrentTarget))
                                     return null;
 
                                 // Check botpoi first and make sure our target is set to POI's object.
@@ -67,7 +78,9 @@ namespace Singular.Helpers
 
                                     if (obj != null)
                                     {
-                                        if (StyxWoW.Me.CurrentTarget != obj)
+                                        var poiUnit = obj as WoWUnit;
+                                        if ((poiUnit == null || IsAllowedSaferTarget(poiUnit)) &&
+                                            StyxWoW.Me.CurrentTarget != obj)
                                             return obj;
                                     }
                                 }
@@ -76,7 +89,7 @@ namespace Singular.Helpers
                                 // The Botbase should give us the best target in targeting.
                                 var firstUnit = Targeting.Instance.FirstUnit;
 
-                                if (firstUnit != null)
+                                if (firstUnit != null && IsAllowedSaferTarget(firstUnit))
                                 {
                                     if (StyxWoW.Me.CurrentTarget != firstUnit)
                                         return firstUnit;
@@ -114,7 +127,7 @@ namespace Singular.Helpers
                                     {
                                         var unit = BotPoi.Current.AsObject as WoWUnit;
 
-                                        if (unit != null && unit.IsAlive && !unit.IsMe && !Blacklist.Contains(unit))
+                                        if (unit != null && IsAllowedSaferTarget(unit) && !Blacklist.Contains(unit))
                                         {
                                             return unit;
                                         }
@@ -123,7 +136,7 @@ namespace Singular.Helpers
                                     // Does the target list have anything in it? And is the unit in combat?
                                     // Make sure we only check target combat, if we're NOT in a BG. (Inside BGs, all targets are valid!!)
                                     var firstUnit = Targeting.Instance.FirstUnit;
-                                    if (firstUnit != null && firstUnit.IsAlive && !firstUnit.IsMe && firstUnit.Combat &&
+                                    if (firstUnit != null && IsAllowedSaferTarget(firstUnit) && firstUnit.Combat &&
                                         !Blacklist.Contains(firstUnit))
                                     {
                                         return firstUnit;
@@ -133,7 +146,8 @@ namespace Singular.Helpers
                                     var agroMob =
                                         ObjectManager.GetObjectsOfType<WoWUnit>(false, false).
                                             Where(p => !Blacklist.Contains(p) && p.IsHostile && !p.IsOnTransport && !p.Dead &&
-                                                        !p.Mounted && p.DistanceSqr <= 70 * 70 && p.Combat).
+                                                        !p.Mounted && p.DistanceSqr <= 70 * 70 && p.Combat &&
+                                                        IsAllowedSaferTarget(p)).
                                             OrderBy(u => u.DistanceSqr).
                                             FirstOrDefault();
 

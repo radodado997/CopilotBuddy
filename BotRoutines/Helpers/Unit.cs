@@ -65,6 +65,9 @@ namespace Singular.Helpers
             if (p.Dead)
                 return false;
 
+            if (CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsUnitTemporarilyUnattackable(p))
+                return false;
+
             // Dummies/bosses are valid by default. Period.
             if (p.IsTrainingDummy() || p.IsBoss())
                 return true;
@@ -93,6 +96,23 @@ namespace Singular.Helpers
             var curTarLocation = StyxWoW.Me.CurrentTarget.Location;
             return ObjectManager.GetObjectsOfType<WoWUnit>(false, false).Where(
                         p => ValidUnit(p) && p.Location.DistanceSqr(curTarLocation) <= dist).ToList();
+        }
+
+        public static IEnumerable<WoWUnit> GetEngagedInstanceUnits()
+        {
+            return NearbyUnfriendlyUnits.Where(u =>
+                u.Combat &&
+                !CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.IsCrowdControlDisqualifyingTarget(u) &&
+                (u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember)).ToList();
+        }
+
+        public static bool CanOffTargetDotUnit(WoWUnit unit)
+        {
+            return unit != null &&
+                   unit.IsValid &&
+                   !unit.Dead &&
+                   !CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
+                   !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ShouldDeprioritizeNexusFrayerOffTarget(unit);
         }
 
         /// <summary>
