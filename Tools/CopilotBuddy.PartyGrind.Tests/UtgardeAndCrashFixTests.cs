@@ -554,6 +554,10 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(
                 DungeonTankFollowAction.Move,
                 PartyGrindBot.EvaluateDungeonTankFollowAction(
+                    SquadRole.Healer, distanceToTank: 20.25f, tankInLineOfSight: true, standoffDistance: 22f, maxPullGatherDistance: 24f));
+            Assert.Equal(
+                DungeonTankFollowAction.Move,
+                PartyGrindBot.EvaluateDungeonTankFollowAction(
                     SquadRole.Healer, distanceToTank: 21.0f, tankInLineOfSight: true, standoffDistance: 22f, maxPullGatherDistance: 24f));
             Assert.Equal(
                 DungeonTankFollowAction.Stop,

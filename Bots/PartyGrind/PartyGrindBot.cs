@@ -97,6 +97,9 @@ namespace CopilotBuddy.Bots.PartyGrind
         private const float BacklineCombatRangeRanged = 34.0f;
         private const float BacklineCombatRangeHealer = 35.0f;
         private const long PullCommitTimeoutMs = 10000L;
+        private const float PullGatherDistanceHysteresis = 4.0f;
+        private const long PullGatherMinimumHoldMs = 3000L;
+        private long _pullGatherReadySinceUtcMs;
         private const float PullCommitMaxTargetDistance = 60.0f;
         private const float PullCandidateMaxDistance = 55.0f;
         private const long CombatFocusStickyMs = 2500L;
@@ -2404,6 +2407,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             _pullCommittedUntilMs = nowUtcMs + PullCommitTimeoutMs;
             _pullCommittedIsBacktrack = isBacktrack;
             _pullStartedUtcMs = nowUtcMs;
+            _pullGatherReadySinceUtcMs = 0L;
+            SquadContext.ActivePullCommitUntilMs = _pullCommittedUntilMs;
             SquadContext.ActivePullCommitGuid = targetGuid;
             Logging.WriteDebug("[PartyGrind Commit] Started {0} ({1}s)", targetGuid, PullCommitTimeoutMs / 1000L);
             SquadPartySyncService.MarkActivity();
@@ -2415,7 +2420,9 @@ namespace CopilotBuddy.Bots.PartyGrind
             _pullCommittedGuid = 0;
             _pullCommittedUntilMs = 0;
             _pullCommittedIsBacktrack = false;
+            _pullGatherReadySinceUtcMs = 0L;
             SquadContext.ActivePullCommitGuid = 0;
+            SquadContext.ActivePullCommitUntilMs = 0;
             if (wasActive)
             {
                 Logging.WriteDebug("[PartyGrind Commit] Released");
@@ -5195,6 +5202,27 @@ namespace CopilotBuddy.Bots.PartyGrind
             return status == RunStatus.Failure ? RunStatus.Success : status;
         }
 
+        internal static bool ShouldHoldPullGatherRelease(bool canInitiatePull, ref long readySinceMs, long nowMs)
+        {
+            if (!canInitiatePull)
+            {
+                readySinceMs = 0L;
+                return true;
+            }
+
+            if (readySinceMs == 0L)
+            {
+                readySinceMs = nowMs;
+                return true;
+            }
+
+            if (nowMs - readySinceMs < PullGatherMinimumHoldMs)
+                return true;
+
+            readySinceMs = 0L;
+            return false;
+        }
+
         internal static DungeonTankFollowAction EvaluateDungeonTankFollowAction(
             SquadRole role,
             float distanceToTank,
@@ -5217,7 +5245,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 float stopThreshold = followStandoff + 1.0f;
                 if (hasFiniteGatherLimit)
                 {
-                    float gatherSafeMove = MathF.Max(10.0f, maxPullGatherDistance - 3.5f);
+                    float gatherSafeMove = MathF.Max(10.0f, maxPullGatherDistance - PullGatherDistanceHysteresis);
                     moveThreshold = MathF.Min(moveThreshold, gatherSafeMove);
                     stopThreshold = MathF.Min(stopThreshold, MathF.Max(8.5f, moveThreshold - 2.0f));
                 }
@@ -5232,7 +5260,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             }
 
             float meleeMoveThreshold = hasFiniteGatherLimit
-                ? MathF.Min(10.0f, MathF.Max(6.5f, maxPullGatherDistance - 3.5f))
+                ? MathF.Min(10.0f, MathF.Max(6.5f, maxPullGatherDistance - PullGatherDistanceHysteresis))
                 : 10.0f;
             if (distanceToTank > meleeMoveThreshold)
                 return DungeonTankFollowAction.Move;
@@ -5671,10 +5699,12 @@ namespace CopilotBuddy.Bots.PartyGrind
                 form != ShapeshiftForm.SpiritOfRedemption && unit.HasAura(27827));
         }
 
-        private static bool IsRestingPhaseActive()
+        private bool IsRestingPhaseActive()
         {
             var me = StyxWoW.Me;
-            if (me == null || me.Combat || me.Dead || me.IsGhost || me.IsSwimming || IsSpiritOfRedemption(me))
+            if (me == null || me.Combat || me.Dead || me.IsGhost || me.IsSwimming || IsSpiritOfRedemption(me) ||
+                SquadContext.IsPullCommitActive(
+                    _pullCommittedGuid, _pullCommittedUntilMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
                 return false;
 
             var leader = SquadContext.GetLeaderStateSnapshot();
@@ -6551,12 +6581,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                         }
                     }
 
-                    if (leader != null && !SquadTankBridge.CanInitiatePull(leader, settings.MaxPullGatherDistance))
+                    bool canInitiateAfterGather = leader == null || SquadTankBridge.CanInitiatePull(
+                        leader, settings.MaxPullGatherDistance + PullGatherDistanceHysteresis);
+                    if (ShouldHoldPullGatherRelease(canInitiateAfterGather, ref _pullGatherReadySinceUtcMs, now))
                     {
                         _diagnosticBranch = "travel-wait-gather";
                         LogDungeonGatherDiagnostic("pull-gather", leader, settings);
                         SquadPartySyncService.LogAction("Dungeon: waiting for squadmates to gather");
-                        StopMovementUnlessDungeonForcedStep(leader.LeaderGuid, now);
+                        StopMovementUnlessDungeonForcedStep(leader?.LeaderGuid ?? 0UL, now);
                         return RunStatus.Success;
                     }
 

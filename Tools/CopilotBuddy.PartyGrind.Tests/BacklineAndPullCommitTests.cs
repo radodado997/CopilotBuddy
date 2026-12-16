@@ -271,6 +271,35 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void PullCommitIsActiveOnlyBeforeItsDeadline()
+        {
+            Assert.True(SquadContext.IsPullCommitActive(42UL, 2_000L, 1_999L));
+            Assert.False(SquadContext.IsPullCommitActive(42UL, 2_000L, 2_000L));
+            Assert.False(SquadContext.IsPullCommitActive(0UL, 2_000L, 1_999L));
+            Assert.False(SquadCoordinatorService.ShouldSelectRestingPhase(anyNeedsRest: true, pullCommitActive: true));
+            Assert.True(SquadCoordinatorService.ShouldSelectRestingPhase(anyNeedsRest: true, pullCommitActive: false));
+            Assert.False(SquadCoordinatorService.ShouldSelectRestingPhase(anyNeedsRest: false, pullCommitActive: false));
+        }
+
+        [Fact]
+        public void PullGatherWait_HoldsThreeSecondsOfContinuousReadinessBeforeRelease()
+        {
+            long readySinceMs = 0L;
+
+            Assert.True(PartyGrindBot.ShouldHoldPullGatherRelease(false, ref readySinceMs, 1_000L));
+            Assert.Equal(0L, readySinceMs);
+            Assert.True(PartyGrindBot.ShouldHoldPullGatherRelease(true, ref readySinceMs, 2_000L));
+            Assert.Equal(2_000L, readySinceMs);
+            Assert.True(PartyGrindBot.ShouldHoldPullGatherRelease(true, ref readySinceMs, 4_999L));
+            Assert.True(PartyGrindBot.ShouldHoldPullGatherRelease(false, ref readySinceMs, 5_000L));
+            Assert.Equal(0L, readySinceMs);
+            Assert.True(PartyGrindBot.ShouldHoldPullGatherRelease(true, ref readySinceMs, 5_001L));
+            Assert.Equal(5_001L, readySinceMs);
+            Assert.False(PartyGrindBot.ShouldHoldPullGatherRelease(true, ref readySinceMs, 8_001L));
+            Assert.Equal(0L, readySinceMs);
+        }
+
+        [Fact]
         public void PullCommit_ReleasesOnTimeoutDeadDistanceEngagementOrFollowerTooFar()
         {
             long until = 10_000;

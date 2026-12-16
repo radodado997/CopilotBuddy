@@ -211,6 +211,28 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static bool IsCompatibleTargetAtDistance(
+            WoWClass actorClass,
+            string spellName,
+            WoWCreatureType creatureType,
+            float distanceToTarget)
+        {
+            if (distanceToTarget > GetCcAssignmentRange(spellName) && IsKnownCrowdControlSpellForClass(actorClass, spellName))
+                return true;
+
+            return IsCompatibleTarget(actorClass, spellName, creatureType);
+        }
+
+        private static bool IsKnownCrowdControlSpellForClass(WoWClass actorClass, string spellName) => actorClass switch
+        {
+            WoWClass.Mage => string.Equals(spellName, "Polymorph", StringComparison.OrdinalIgnoreCase),
+            WoWClass.Druid => string.Equals(spellName, "Hibernate", StringComparison.OrdinalIgnoreCase),
+            WoWClass.Warlock => string.Equals(spellName, "Banish", StringComparison.OrdinalIgnoreCase),
+            WoWClass.Paladin => string.Equals(spellName, "Repentance", StringComparison.OrdinalIgnoreCase),
+            WoWClass.Priest => string.Equals(spellName, "Shackle Undead", StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+
         internal static ulong GetLocalControlledTargetGuid()
         {
             ulong guid = _localCcTargetGuid;
@@ -720,11 +742,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (reservedGuid != 0 && !assignedTargets.Contains(reservedGuid))
                 {
                     WoWUnit? reservedTarget = ObjectManager.GetObjectByGuid<WoWUnit>(reservedGuid);
+                    WoWPoint actorLocation = GetMemberLocation(actor.Member, me);
                     if (reservedTarget != null && reservedTarget.IsValid && !reservedTarget.Dead &&
                         reservedTarget.Guid != focusGuid &&
                         !SquadTankBridge.IsRegeneratingNexusFrayerUnit(reservedTarget) &&
                         !SquadTankBridge.IsNexusSeedPodUnit(reservedTarget) &&
-                        IsCompatibleTarget(actor.Member.Class, actor.Spell, reservedTarget.CreatureType) &&
+                        IsCompatibleTargetAtDistance(actor.Member.Class, actor.Spell, reservedTarget.CreatureType,
+                            actorLocation.Distance(reservedTarget.Location)) &&
                         IsCcTargetInPullPack(reservedTarget.Location, pullFocus.Location))
                     {
                         assignedTargets.Add(reservedGuid);
@@ -758,7 +782,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (unit == null || !IsAvailableCcTarget(unit, focusGuid, assignedTargets))
                         continue;
                     availableCount++;
-                    if (!IsCompatibleTarget(actor.Member.Class, actor.Spell, unit.CreatureType))
+                    float distance = actorLocation.Distance(unit.Location);
+                    if (!IsCompatibleTargetAtDistance(actor.Member.Class, actor.Spell, unit.CreatureType, distance))
                         continue;
                     compatibleCount++;
                     if (!IsCcTargetInPullPack(unit.Location, pullFocus.Location))
@@ -768,7 +793,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         continue;
                     approachableCount++;
 
-                    float distance = actorLocation.Distance(unit.Location);
                     if (distance <= GetCcAssignmentRange(actor.Spell))
                         inRangeCount++;
                     float candidateScore = distance <= GetCcAssignmentRange(actor.Spell) ? distance : distance + CcCandidateApproachRange;

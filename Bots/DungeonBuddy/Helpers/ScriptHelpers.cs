@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Bots.DungeonBuddy.Avoidance;
 using Bots.DungeonBuddy.Enums;
+using CopilotBuddy.Bots.PartyGrind.Logic;
 using CommonBehaviors.Actions;
 using Styx;
 using Styx.Combat.CombatRoutine;
@@ -759,6 +760,111 @@ namespace Bots.DungeonBuddy.Helpers
             return CreateInteractWithObject(objectSelector, channelTime, false);
         }
 
+        private static readonly Dictionary<uint, float> GameObjectCollisionRadii = new()
+        {
+            [188526] = 3.0f,
+            [188527] = 3.0f,
+            [188528] = 3.0f
+        };
+        private static readonly DiagnosticThrottle ClearAreaInteractDiagnostic = new(5000L);
+
+        internal static float GetGameObjectCollisionRadius(uint entry)
+        {
+            return GameObjectCollisionRadii.TryGetValue(entry, out float radius) ? radius : 0f;
+        }
+
+        internal static WoWPoint ComputeGameObjectApproachDestination(WoWGameObject gameObject, WoWPoint from)
+        {
+            return ComputeGameObjectApproachDestination(gameObject.Entry, gameObject.Location, from);
+        }
+
+        internal static WoWPoint ComputeGameObjectApproachDestination(uint entry, WoWPoint center, WoWPoint from)
+        {
+            float radius = GetGameObjectCollisionRadius(entry);
+            if (radius <= 0f)
+                return center;
+
+            float dx = from.X - center.X;
+            float dy = from.Y - center.Y;
+            float distance = MathF.Sqrt(dx * dx + dy * dy);
+            if (distance <= radius || distance <= 0.0001f)
+                return from;
+
+            float scale = radius / distance;
+            return new WoWPoint(center.X + dx * scale, center.Y + dy * scale,
+                center.Z + (from.Z - center.Z) * scale);
+        }
+
+        internal static bool ShouldForceClearAreaForStall(long hostileSinceMs, long nowMs, bool isInCombat)
+        {
+            return hostileSinceMs > 0 && !isInCombat && nowMs - hostileSinceMs > 60000L;
+        }
+
+        public static Composite CreateClearAreaThenInteractWithObjects(
+            Func<WoWPoint> centerLocationSelector,
+            float radius,
+            Predicate<WoWUnit> unitSelector,
+            Func<WoWGameObject> objectSelector,
+            Predicate<WoWUnit>? diagnosticUnitSelector = null,
+            Func<bool>? shouldRun = null)
+        {
+            List<WoWUnit> units = new();
+            WoWGameObject? selectedObject = null;
+            bool roomClear = false;
+            long hostileSinceMs = 0L;
+
+            return new PrioritySelector(
+                new ContextChangeHandler(ctx =>
+                {
+                    bool active = shouldRun == null || shouldRun();
+                    units = active
+                        ? GetUnfriendlyNpsAtLocation(centerLocationSelector, radius, unitSelector)
+                        : new List<WoWUnit>();
+                    long now = Environment.TickCount64;
+                    bool inCombat = StyxWoW.Me.Combat;
+                    if (!active || units.Count == 0 || inCombat)
+                        hostileSinceMs = 0L;
+                    else if (hostileSinceMs == 0L)
+                        hostileSinceMs = now;
+
+                    bool stalledClear = ShouldForceClearAreaForStall(hostileSinceMs, now, inCombat);
+                    roomClear = active && (units.Count == 0 || stalledClear);
+                    selectedObject = active && roomClear ? objectSelector() : null;
+                    WoWPoint approachDestination = selectedObject == null
+                        ? WoWPoint.Zero
+                        : ComputeGameObjectApproachDestination(selectedObject, StyxWoW.Me.Location);
+                    bool canInteractWithObject = roomClear && selectedObject != null &&
+                        StyxWoW.Me.IsTank() && Targeting.Instance.FirstUnit == null;
+                    bool objectNeedsApproach = canInteractWithObject && selectedObject!.DistanceSqr > 16f;
+                    string navDestination = objectNeedsApproach ? approachDestination.ToString() : "none";
+
+                    if (active && ClearAreaInteractDiagnostic.TryAcquire(now))
+                    {
+                        List<WoWUnit> diagnosticUnits = diagnosticUnitSelector == null
+                            ? units
+                            : GetUnfriendlyNpsAtLocation(centerLocationSelector, radius, diagnosticUnitSelector);
+                        WoWUnit? first = diagnosticUnits.FirstOrDefault();
+                        Logging.WriteDiagnostic(
+                            "Nexus clear-interact: roomClear={0} stalledClear={1} hostileCount={2} diagnosticHostileCount={3} firstUnit={4}:{5} firstIsNonAttackable={6} dynamicSelector={7} approachDestination={8} navDestination={9} combat={10}",
+                            roomClear, stalledClear, units.Count, diagnosticUnits.Count, first?.Name ?? "none",
+                            first?.Entry ?? 0U, first?.IsNonAttackable ?? false,
+                            selectedObject == null
+                                ? "null"
+                                : string.Format("{0}:{1}:{2:F1}", selectedObject.Entry, selectedObject.Guid,
+                                    selectedObject.Distance),
+                            approachDestination, navDestination, inCombat);
+                    }
+
+                    return ctx;
+                }),
+                new Decorator(
+                    ctx => !roomClear && units.Count > 0 && Targeting.Instance.FirstUnit == null,
+                    new Action(ctx => MoveTankTo(units[0].Location))),
+                new Decorator(
+                    ctx => roomClear && selectedObject != null && StyxWoW.Me.IsTank() && Targeting.Instance.FirstUnit == null,
+                    CreateInteractWithObject(() => selectedObject)));
+        }
+
         public static Composite CreateInteractWithObject(Func<WoWGameObject> objectSelector, int channelTime, bool ignoreCombat)
         {
             WoWGameObject gameObject = null;
@@ -779,7 +885,7 @@ namespace Bots.DungeonBuddy.Helpers
                     new Action(ctx =>
                     {
                         MoveResult moveResult = Navigator.MoveTo(
-                            gameObject.Location,
+                            ComputeGameObjectApproachDestination(gameObject, StyxWoW.Me.Location),
                             Math.Min(Navigator.PathPrecision, 3.0f),
                             "Moving to " + gameObject.Name);
                         if (moveResult == MoveResult.Failed ||
