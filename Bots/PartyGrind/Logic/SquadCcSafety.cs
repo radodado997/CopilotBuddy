@@ -35,11 +35,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool ShouldBlockSpellCast(int spellId, ulong targetGuid)
         {
-            if (!SquadContext.IsActive || spellId <= 0)
+            if (spellId <= 0)
                 return false;
 
             var me = StyxWoW.Me;
-            if (me == null || !IsPullActive(me))
+            if (me == null)
+                return false;
+            if (targetGuid != 0UL &&
+                SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid)))
+                return true;
+            if (!SquadContext.IsActive || !IsPullActive(me))
                 return false;
 
             var spell = WoWSpell.FromId(spellId);
@@ -135,6 +140,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         private static bool IsActivePullUnit(WoWUnit? unit) =>
             unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
+            !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
             !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter && unit.ControllingPlayer == null &&
             (unit.Combat || unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
              unit.Guid == SquadContext.ActivePullCommitGuid);
@@ -187,7 +193,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool IsCrowdControlDisqualifyingTarget(WoWUnit? unit)
         {
-            if (unit == null || !unit.IsValid)
+            if (unit == null || !unit.IsValid || SquadTankBridge.IsExcludedNexusFrayerUnit(unit))
                 return false;
 
             return HasDamageBreakableCrowdControl(unit) ||
@@ -199,6 +205,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         private static bool IsHostileCcTarget(WoWUnit? unit) =>
             unit != null && unit.IsValid && !unit.Dead &&
+            !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
             (HasDamageBreakableCrowdControl(unit) ||
              SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(unit.Guid, aoeBreakableOnly: true) ||
              SquadCombatCrowdControl.IsTargetReservedForCombatCc(unit.Guid, aoeBreakableOnly: true)) &&

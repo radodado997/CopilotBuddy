@@ -40,6 +40,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool CanAttack(WoWUnit? target)
         {
+            if (SquadTankBridge.IsExcludedNexusFrayerUnit(target))
+            {
+                Log("attack-hold:nexus-frayer", target, false, -1f, false);
+                return false;
+            }
             if (!Active)
                 return true;
 
@@ -58,7 +63,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 (SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(target.Guid, focusGuid) ||
                  SquadCombatCrowdControl.IsTargetReservedForCombatCc(target.Guid, focusGuid));
             bool valid = target != null && target.IsValid && !target.Dead && !target.IsCrowdControlled &&
-                !reservedForCc && target.Attackable && !target.IsFriendly &&
+                !SquadTankBridge.IsExcludedNexusFrayerUnit(target) && !reservedForCc && target.Attackable && !target.IsFriendly &&
                 !target.IsPlayer && !target.IsCritter && !target.IsNonCombatPet && target.ControllingPlayer == null;
             bool engaged = valid && (target!.Combat || target.IsTargetingMyPartyMember || target.IsTargetingMeOrPet);
             var (tankKnown, tankPosition) = PartyGrindBot.TryGetEffectiveTankPosition(leader, me.MapId);
@@ -78,6 +83,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     var idle = ObjectManager.CachedUnits.Where(u => u != null && u.IsValid && !u.Dead &&
                         u.Guid != target.Guid && !u.Combat && u.Attackable && !u.IsFriendly && !u.IsPlayer &&
                         !u.IsCritter && !u.IsNonCombatPet && u.ControllingPlayer == null &&
+                        !SquadTankBridge.IsExcludedNexusFrayerUnit(u) &&
                         !u.IsTargetingMeOrPet && !u.IsTargetingMyPartyMember).Select(u => u.Location).ToList();
                     pathSafe = SquadTankBridge.IsTankChasePathSafe(pet.Location, path, idle);
                 }
@@ -89,6 +95,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool AllowPetAreaAction(string action)
         {
+            var petTarget = StyxWoW.Me?.Pet?.CurrentTarget ?? StyxWoW.Me?.CurrentTarget;
+            if (SquadTankBridge.IsExcludedNexusFrayerUnit(petTarget))
+                return false;
             if (!Active || ((!string.Equals(action, "Cleave", StringComparison.OrdinalIgnoreCase) &&
                  !string.Equals(action, "Freeze", StringComparison.OrdinalIgnoreCase)) ||
                 !SquadCcSafety.ShouldBlockPetAreaAction(action)))
@@ -119,6 +128,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool AllowTemporarySummon(string spell, WoWUnit? target, WoWPoint spawn)
         {
+            if (SquadTankBridge.IsExcludedNexusFrayerUnit(target))
+                return false;
             if (!Active)
                 return true;
             var me = StyxWoW.Me;
@@ -130,7 +141,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 (SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(target.Guid, focusGuid) ||
                  SquadCombatCrowdControl.IsTargetReservedForCombatCc(target.Guid, focusGuid));
             bool valid = target != null && target.IsValid && !target.Dead && !target.IsCrowdControlled &&
-                !reservedForCc && target.Attackable && !target.IsFriendly &&
+                !SquadTankBridge.IsExcludedNexusFrayerUnit(target) && !reservedForCc && target.Attackable && !target.IsFriendly &&
                 !target.IsPlayer && !target.IsCritter && !target.IsNonCombatPet && target.ControllingPlayer == null;
             bool engaged = valid && (target!.Combat || target.IsTargetingMyPartyMember || target.IsTargetingMeOrPet);
             var (tankKnown, tankPosition) = PartyGrindBot.TryGetEffectiveTankPosition(leader, me.MapId);
@@ -142,6 +153,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool idleNearby = !valid || spawn == WoWPoint.Zero || ObjectManager.CachedUnits.Any(u =>
                 u != null && u.IsValid && !u.Dead && u.Guid != target!.Guid && !u.Combat && u.Attackable &&
                 !u.IsFriendly && !u.IsPlayer && !u.IsCritter && !u.IsNonCombatPet && u.ControllingPlayer == null &&
+                !SquadTankBridge.IsExcludedNexusFrayerUnit(u) &&
                 !u.IsTargetingMeOrPet && !u.IsTargetingMyPartyMember &&
                 IsIdleHostileBlockingSummon(spawn, target.Location, u.Location, clearance));
             bool allowed = IsSafeTemporarySummon(valid, engaged, tankKnown, tankDistance, spawnToTarget, idleNearby);
@@ -153,6 +165,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         public static bool AllowTemporarySummon(string spell)
         {
             var me = StyxWoW.Me;
+            if (me != null && SquadTankBridge.IsExcludedNexusFrayerUnit(me.CurrentTarget))
+                return false;
             return !Active || (me != null && AllowTemporarySummon(spell, me.CurrentTarget, me.Location));
         }
 
@@ -161,6 +175,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (!Active)
                 return true;
             var target = ObjectManager.CachedUnits.Where(u => u != null && u.IsValid && !u.Dead &&
+                !SquadTankBridge.IsExcludedNexusFrayerUnit(u) &&
                 !u.IsCrowdControlled && u.Attackable && !u.IsFriendly && u.Location.Distance(location) <= 5f &&
                 (u.Combat || u.IsTargetingMyPartyMember || u.IsTargetingMeOrPet))
                 .OrderBy(u => u.Location.Distance(location)).FirstOrDefault();

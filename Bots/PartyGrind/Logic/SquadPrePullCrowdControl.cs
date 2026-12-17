@@ -258,7 +258,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
 
             var target = ObjectManager.GetObjectByGuid<WoWUnit>(guid);
-            if (target == null || !target.IsValid || target.Dead)
+            if (target == null || !target.IsValid || target.Dead ||
+                SquadTankBridge.IsExcludedNexusFrayerUnit(target))
             {
                 ClearLocalCastState();
                 return 0;
@@ -284,6 +285,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             foreach (var unit in ObjectManager.CachedUnits)
             {
                 if (unit == null || !unit.IsValid || unit.Dead || !unit.Attackable || unit.IsFriendly ||
+                    SquadTankBridge.IsExcludedNexusFrayerUnit(unit) ||
                     unit.IsPlayer || unit.IsPet || unit.IsNonCombatPet || unit.IsCritter ||
                     unit.ControllingPlayer != null || unit.IsCrowdControlled)
                     continue;
@@ -318,6 +320,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (focusGuid == 0)
                 focusGuid = ResolvePullFocus(leader);
+            if (SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid)))
+                focusGuid = 0UL;
             if (focusGuid == 0)
             {
                 CleanupExpiredMarkers(null);
@@ -563,7 +567,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         {
             var leader = SquadContext.GetLeaderStateSnapshot();
             if (!IsFeatureActive(SquadContext.IsActive, SquadContext.IsDungeonModeActive, leader?.Phase) ||
-                pullTargetGuid == 0)
+                pullTargetGuid == 0 ||
+                SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(pullTargetGuid)))
                 return false;
 
             if (_lastBarrierFocusGuid != 0 && _lastBarrierFocusGuid != pullTargetGuid)
@@ -627,7 +632,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static bool HasActiveUncontrolledReservation(ulong pullTargetGuid, SquadLeaderState? leader)
         {
             WoWUnit? pullFocus = pullTargetGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(pullTargetGuid) : null;
-            if (pullFocus == null || !pullFocus.IsValid || pullFocus.Dead)
+            if (pullFocus == null || !pullFocus.IsValid || pullFocus.Dead ||
+                SquadTankBridge.IsExcludedNexusFrayerUnit(pullFocus))
                 return false;
 
             if (_localCcTargetGuid != 0 && _localCcTargetGuid != pullTargetGuid && _localCcCastUtcMs > 0)
@@ -694,6 +700,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static bool IsEligibleFocus(WoWUnit? unit) =>
             unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
             !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && unit.ControllingPlayer == null &&
+            !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
             !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit);
 
         private static List<Assignment> BuildPlan(ulong focusGuid, SquadLeaderState? leader)
@@ -703,7 +710,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return new List<Assignment>();
 
             WoWUnit? pullFocus = ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid);
-            if (pullFocus == null || !pullFocus.IsValid || pullFocus.Dead)
+            if (pullFocus == null || !pullFocus.IsValid || pullFocus.Dead ||
+                SquadTankBridge.IsExcludedNexusFrayerUnit(pullFocus))
                 return new List<Assignment>();
 
             var actors = leader.Members.Where(member => member.IsConnected && member.HasTelemetry &&
@@ -745,6 +753,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     WoWPoint actorLocation = GetMemberLocation(actor.Member, me);
                     if (reservedTarget != null && reservedTarget.IsValid && !reservedTarget.Dead &&
                         reservedTarget.Guid != focusGuid &&
+                        !SquadTankBridge.IsExcludedNexusFrayerUnit(reservedTarget) &&
                         !SquadTankBridge.IsRegeneratingNexusFrayerUnit(reservedTarget) &&
                         !SquadTankBridge.IsNexusSeedPodUnit(reservedTarget) &&
                         IsCompatibleTargetAtDistance(actor.Member.Class, actor.Spell, reservedTarget.CreatureType,
@@ -849,7 +858,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ulong excludedFocusGuid = 0UL,
             bool aoeBreakableOnly = false)
         {
-            if (targetGuid == 0 || targetGuid == excludedFocusGuid)
+            if (targetGuid == 0 || targetGuid == excludedFocusGuid ||
+                SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid)))
                 return false;
             if (_localCcTargetGuid == targetGuid && _localCcCastUtcMs > 0 &&
                 (!aoeBreakableOnly || SquadCombatCrowdControl.DoesDamageBreakCrowdControl(_localCcSpellName)))
@@ -893,7 +903,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             foreach (Assignment assignment in plan)
             {
                 WoWUnit? target = ObjectManager.GetObjectByGuid<WoWUnit>(assignment.TargetGuid);
-                if (target == null || !target.IsValid || target.Dead)
+                if (target == null || !target.IsValid || target.Dead ||
+                    SquadTankBridge.IsExcludedNexusFrayerUnit(target))
                     continue;
 
                 int currentMarker = ReadMarker(target, fresh: false);
@@ -928,6 +939,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 assignedTargets.Contains(unit.Guid) || !unit.Attackable || unit.IsFriendly || unit.IsPlayer ||
                 unit.IsPet || unit.IsNonCombatPet || unit.IsCritter || unit.ControllingPlayer != null ||
                 SquadDungeonService.IsKnownBossUnit(unit) ||
+                SquadTankBridge.IsExcludedNexusFrayerUnit(unit) ||
                 SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit) ||
                 SquadTankBridge.IsUnitTemporarilyUnattackable(unit))
                 return false;

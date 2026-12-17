@@ -102,8 +102,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return true;
         }
 
-        internal static ulong GetLocalControlledTargetGuid() =>
-            _localCcCastUtcMs > 0 ? _localCcTargetGuid : 0UL;
+        internal static ulong GetLocalControlledTargetGuid()
+        {
+            if (_localCcCastUtcMs <= 0 || _localCcTargetGuid == 0UL)
+                return 0UL;
+
+            WoWUnit? target = ObjectManager.GetObjectByGuid<WoWUnit>(_localCcTargetGuid);
+            if (SquadTankBridge.IsExcludedNexusFrayerUnit(target))
+            {
+                ClearLocalCastState();
+                return 0UL;
+            }
+
+            return _localCcTargetGuid;
+        }
 
         internal static bool IsCastingLocalCrowdControlSpell(string spellName) =>
             _localCcTargetGuid != 0 && _localCcCastUtcMs > 0 &&
@@ -115,6 +127,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool aoeBreakableOnly = false)
         {
             if (targetGuid == 0 || targetGuid == excludedFocusGuid)
+                return false;
+            if (SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid)))
                 return false;
             if (_localCcTargetGuid == targetGuid && _localCcCastUtcMs > 0 &&
                 (!aoeBreakableOnly || DoesDamageBreakCrowdControl(_localCcSpellName)))
@@ -186,6 +200,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 ClearLocalCastState();
                 return false;
             }
+
+            if (SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid)))
+                focusGuid = 0UL;
 
             List<WoWUnit> activeEnemies = CollectEngagedActiveEnemies(me, leader, focusGuid);
             WoWUnit? activeFocusUnit = focusGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid) : null;
@@ -518,7 +535,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             isEngagedWithSquad: true,
                             hasActiveDamagingDot: hasDot,
                             actor.Spell,
-                            isDeprioritizedFrayer: SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit)))
+                            isDeprioritizedFrayer: SquadTankBridge.IsExcludedNexusFrayerUnit(unit) ||
+                                SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit)))
                     {
                         continue;
                     }
@@ -588,6 +606,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         private static bool IsHostileEnemy(WoWUnit unit) =>
             unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
+            !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
             !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
             unit.ControllingPlayer == null;
 
@@ -598,7 +617,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             foreach (WoWUnit? unit in ObjectManager.CachedUnits)
             {
-                if (unit == null || !unit.IsValid || unit.Dead || !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit))
+                if (unit == null || !unit.IsValid || unit.Dead ||
+                    SquadTankBridge.IsExcludedNexusFrayerUnit(unit) ||
+                    !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit))
                     continue;
                 if (unit.GetAllAuras().Any(aura =>
                     aura != null && aura.IsActive &&
