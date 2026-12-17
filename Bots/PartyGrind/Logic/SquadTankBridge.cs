@@ -305,6 +305,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool isFlying,
             bool isNonAttackable)
         {
+            if (IsExcludedNexusFrayer(mapId, entry))
+                return false;
+
             if (!isValid || isDead || inCombat || !attackable || isNonAttackable || !canSelect ||
                 isFriendly || isPlayer || isPet || isCritter || isNonCombatPet || hasControllingPlayer ||
                 targetingSquad || guid == excludedGuid ||
@@ -708,6 +711,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool CanUseTankShieldOnTarget(WoWUnit target)
         {
+            if (target != null && IsExcludedNexusFrayerUnit(target))
+                return false;
             if (!SquadContext.IsDungeonModeActive || !SquadDungeonService.IsInDungeonMap(StyxWoW.Me) ||
                 (SquadContext.ActiveSettings ?? SquadSettings.Instance).Role != SquadRole.TankLeader || target == null)
                 return true;
@@ -720,7 +725,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 .Where(u => u != null && u.IsValid && !u.Dead &&
                     u.Attackable && !u.IsNonAttackable && !u.IsFlying && u.CanSelect &&
                     !u.IsFriendly && !u.IsPlayer && !u.IsPet && !u.IsCritter && !u.IsNonCombatPet &&
-                    u.ControllingPlayer == null && u.Guid != target.Guid && u.IsCrowdControlled)
+                    u.ControllingPlayer == null && u.Guid != target.Guid && !IsExcludedNexusFrayerUnit(u) &&
+                    u.IsCrowdControlled)
                 .Select(u => u.Location)
                 .ToList();
             var firstBounces = ObjectManager.CachedUnits
@@ -728,7 +734,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     u.Attackable && u.CanSelect && !u.IsNonAttackable && !u.IsFlying &&
                     !IsIgnoredTechnicalIdleHostile(dungeonMode, mapId, u.Entry, u.Combat, u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember) &&
                     !u.IsFriendly && !u.IsPlayer && !u.IsPet && !u.IsCritter && !u.IsNonCombatPet &&
-                    u.ControllingPlayer == null && u.Guid != target.Guid && u.Location.Distance(target.Location) <= PullPackNeighbourRadius)
+                    u.ControllingPlayer == null && u.Guid != target.Guid && !IsExcludedNexusFrayerUnit(u) &&
+                    u.Location.Distance(target.Location) <= PullPackNeighbourRadius)
                 .Select(u => u.Location)
                 .ToList();
             var idleHostiles = idleUnits.Select(u => u.Location).Concat(ccIdleLocations).ToList();
@@ -839,13 +846,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const uint NexusMapId = 576U;
         internal const uint CrystallineFrayerEntry = 26793U;
         internal const uint OrmorokBossEntry = 26794U;
+        internal static bool IsExcludedNexusFrayer(uint mapId, uint entry) =>
+            mapId == NexusMapId && entry == CrystallineFrayerEntry;
+
+        public static bool IsExcludedNexusFrayerUnit(WoWUnit? unit) =>
+            unit != null && IsExcludedNexusFrayer(StyxWoW.Me?.MapId ?? 0U, unit.Entry);
         internal const int SeedPodSpellId = 48082;
         internal const string SeedPodAuraName = "Seed Pod";
         internal const uint AnomalusBossEntry = 26763U;
         internal const double RegeneratingFrayerPeelPenalty = 4000.0;
         internal const double RegeneratingFrayerNonPeelPenalty = 16000.0;
-        internal const double RegeneratingFrayerDpsPenalty = 60000.0;
-        internal const double RegeneratingFrayerPullPenalty = 500.0;
         internal const long RegeneratingFrayerPullCooldownMs = 120000L;
 
         internal static bool IsPriorityEncounterTrap(uint entry) => entry == 23965U || entry == 26918U || entry == 28619U;
@@ -908,7 +918,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool IsEngagedNonFrayerUnit(WoWUnit? unit, uint mapId)
         {
-            if (unit == null || !unit.IsValid || unit.Dead || !unit.CanSelect || !unit.Attackable)
+            if (unit == null || !unit.IsValid || unit.Dead || !unit.CanSelect || !unit.Attackable ||
+                IsExcludedNexusFrayer(mapId, unit.Entry))
                 return false;
             if (unit.IsFriendly || unit.IsPlayer || unit.IsPet || unit.IsCritter || unit.IsNonCombatPet ||
                 unit.ControllingPlayer != null)
@@ -949,7 +960,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool ShouldDeprioritizeNexusFrayerOffTarget(WoWUnit? unit)
         {
-            if (unit == null || !unit.IsValid || unit.Dead)
+            if (unit == null || !unit.IsValid || unit.Dead || IsExcludedNexusFrayerUnit(unit))
                 return true;
             if (IsUnitTemporarilyUnattackable(unit))
                 return true;
@@ -987,6 +998,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                    !current.Dead &&
                    current.Attackable &&
                    !current.IsFriendly &&
+                   !IsExcludedNexusFrayerUnit(current) &&
                    !IsUnitTemporarilyUnattackable(current) &&
                    me.CurrentTargetGuid == leader.FocusTargetGuid;
         }
@@ -1156,7 +1168,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     bool canPull = StyxWoW.Me.Combat || committedGuid != 0 || CanInitiatePull(leader, settings.MaxPullGatherDistance);
                     foreach (WoWObject obj in incomingUnits)
                     {
-                        if (obj is not WoWUnit unit || !unit.IsValid || unit.Dead || !unit.CanSelect || !unit.Attackable)
+                        if (obj is not WoWUnit unit || !unit.IsValid || unit.Dead || !unit.CanSelect || !unit.Attackable ||
+                            IsExcludedNexusFrayer(meMapId, unit.Entry))
                             continue;
                         if (unit.IsFriendly || unit.IsPlayer || unit.IsPet || unit.IsCritter || unit.IsNonCombatPet ||
                             unit.ControllingPlayer != null || IsUnitTemporarilyUnattackable(unit))
@@ -1220,7 +1233,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 WoWPoint meLocWorld = StyxWoW.Me.Location;
                 foreach (WoWObject obj in incomingUnits)
                 {
-                    if (obj is not WoWUnit unit || !unit.IsValid || unit.Dead || !unit.CanSelect || !unit.Attackable)
+                    if (obj is not WoWUnit unit || !unit.IsValid || !unit.CanSelect || !unit.Attackable ||
+                        unit.Dead || IsExcludedNexusFrayerUnit(unit))
                         continue;
                     if (unit.IsFriendly || unit.IsPlayer || IsUnitTemporarilyUnattackable(unit))
                         continue;
@@ -1246,7 +1260,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 // Non-tank members: include the leader's focus/secondary targets and active party threats.
                 foreach (WoWObject obj in incomingUnits)
                 {
-                    if (obj is not WoWUnit unit || !unit.IsValid || unit.Dead || !unit.CanSelect || !unit.Attackable)
+                    if (obj is not WoWUnit unit || !unit.IsValid || unit.Dead || !unit.CanSelect || !unit.Attackable ||
+                        IsExcludedNexusFrayerUnit(unit))
                         continue;
                     if (unit.IsFriendly || unit.IsPlayer || IsUnitTemporarilyUnattackable(unit))
                         continue;
@@ -1292,6 +1307,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         private static void SquadRemoveTargetsFilter(List<WoWObject> units)
         {
+            if (StyxWoW.Me != null)
+                units.RemoveAll(obj => obj is WoWUnit unit && IsExcludedNexusFrayerUnit(unit));
+
             if (!SquadContext.IsActive || StyxWoW.Me == null)
                 return;
 
@@ -1351,7 +1369,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         private static void SquadWeighTargetsFilter(List<Targeting.TargetPriority> units)
         {
-            if (!SquadContext.IsActive || StyxWoW.Me == null)
+            var me = StyxWoW.Me;
+            if (me != null)
+                units.RemoveAll(priority => priority.Object is WoWUnit unit && IsExcludedNexusFrayerUnit(unit));
+
+            if (!SquadContext.IsActive || me == null)
                 return;
 
             var settings = SquadContext.ActiveSettings;
@@ -1360,14 +1382,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             var leader = SquadContext.GetLeaderStateSnapshot();
             var memberGuids = SquadContext.GetKnownMemberGuids();
-            bool isDungeon = SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(StyxWoW.Me);
-            uint currentMapId = StyxWoW.Me.MapId;
-            bool ormorokDead = !isDungeon || currentMapId != NexusMapId || global::Bots.DungeonBuddy.BossManager.IsBossDead(OrmorokBossEntry);
+            bool isDungeon = SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me);
 
             if (settings.Role == SquadRole.TankLeader)
             {
-                bool hasNonFrayerCombatTarget = isDungeon && HasEngagedNonFrayerInUnits(units, currentMapId);
-                ulong myGuid = StyxWoW.Me.Guid;
+                ulong myGuid = me.Guid;
                 WoWPoint meLoc = StyxWoW.Me.Location;
                 bool tankInCombat = StyxWoW.Me.Combat;
                 foreach (var tp in units)
@@ -1381,7 +1400,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     bool targetingHealer = targetingOtherParty && SquadContext.IsMemberRole(targetGuid, SquadRole.Healer);
                     bool isBoss = SquadDungeonService.IsKnownBossUnit(unit);
                     bool isPriorityTrap = IsPriorityEncounterTrapUnit(unit);
-                    bool isDeprioritizedFrayer = isDungeon && IsRegeneratingNexusFrayer(currentMapId, unit.Entry, ormorokDead);
                     bool inCombatWithSquad = unit.Combat && (unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember || unit.TaggedByMe ||
                                                              (isBoss && tankInCombat && unit.Distance <= 60f));
                     float distToTank = (float)unit.Location.Distance(meLoc);
@@ -1394,22 +1412,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         tankInCombat,
                         isBoss,
                         isPriorityTrap,
-                        isDeprioritizedFrayer);
-                    if (isDeprioritizedFrayer && hasNonFrayerCombatTarget)
-                        tp.Score -= RegeneratingFrayerDpsPenalty;
+                        isDeprioritizedFrayer: false);
                     if (isDungeon && !tankInCombat)
                     {
                         tp.Score -= unit.Distance * 2.0;
                         tp.Score += ComputeDungeonPullElevationPenalty(unit.Location.Z, meLoc.Z);
                         tp.Score += ComputeDungeonPullLineOfSightPenalty(unit.InLineOfSight);
-                        if (isDeprioritizedFrayer)
-                            tp.Score -= RegeneratingFrayerPullPenalty;
                     }
                 }
             }
             else if (leader != null)
             {
-                bool hasNonFrayerCombatTarget = isDungeon && HasEngagedNonFrayerInUnits(units, currentMapId);
                 foreach (var tp in units)
                 {
                     if (tp.Object is not WoWUnit unit || !unit.IsValid)
@@ -1424,11 +1437,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     else if (leader.SecondaryTargetGuid != 0 && unit.Guid == leader.SecondaryTargetGuid)
                         tp.Score += 10000.0;
 
-                    if (isDungeon && IsRegeneratingNexusFrayer(currentMapId, unit.Entry, ormorokDead) &&
-                        (hasNonFrayerCombatTarget || unit.Guid != leader.FocusTargetGuid))
-                    {
-                        tp.Score -= RegeneratingFrayerDpsPenalty;
-                    }
                 }
             }
         }
@@ -1557,6 +1565,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             var looseMobs = ObjectManager.CachedUnits
                 .Where(u => u != null && u.IsValid && !u.Dead && u.Combat && u.Attackable && !u.IsFriendly && !u.IsPlayer &&
+                            !IsExcludedNexusFrayerUnit(u) &&
                             !IsUnitTemporarilyUnattackable(u) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(u))
                 .Where(u => u.CurrentTargetGuid != 0 && u.CurrentTargetGuid != myGuid &&
                             (u.IsTargetingMyPartyMember || memberGuids.Contains(u.CurrentTargetGuid)))
@@ -2208,7 +2217,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         internal static int CountPullPackSize(WoWUnit target)
         {
-            if (target == null)
+            if (target == null || IsExcludedNexusFrayerUnit(target))
                 return 0;
 
             var me = StyxWoW.Me;
@@ -2217,7 +2226,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             int count = 1;
             foreach (var unit in ObjectManager.CachedUnits)
             {
-                if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == target.Guid)
+                if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == target.Guid ||
+                    IsExcludedNexusFrayer(mapId, unit.Entry))
                     continue;
                 if (!unit.IsHostile || !unit.Attackable || unit.IsNonAttackable || !unit.CanSelect || unit.IsFlying ||
                     unit.IsFriendly || unit.IsPlayer || unit.IsPet || unit.IsCritter || unit.IsNonCombatPet || unit.IsCrowdControlled)
@@ -2257,6 +2267,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool currentBlacklisted = IsTemporarilyPullBlacklisted(current.Guid, nowMs) ||
                 Blacklist.Contains(current.Guid) ||
                 IsUnitTemporarilyUnattackable(current) ||
+                IsExcludedNexusFrayer(fromMapId, current.Entry) ||
                 IsRegeneratingNexusFrayer(fromMapId, current.Entry, ormorokDead);
             int currentPack = CountPullPackSize(current);
             if (!currentBlacklisted && currentPack <= MaxComfortablePackSize)
@@ -2271,7 +2282,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 if (inspected >= MaxPullCandidateCount)
                     break;
-                if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == current.Guid)
+                if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == current.Guid ||
+                    IsExcludedNexusFrayer(fromMapId, unit.Entry))
                     continue;
                 if (!unit.CanSelect || !unit.Attackable || unit.IsNonAttackable || unit.HasAura("Frozen Prison") ||
                     !unit.IsHostile || unit.IsFriendly || unit.IsPlayer || unit.IsPet || unit.IsCritter ||
@@ -2342,7 +2354,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         {
             foreach (var unit in ObjectManager.CachedUnits)
             {
-                if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == target.Guid)
+                if (unit == null || !unit.IsValid || unit.Dead || unit.Guid == target.Guid ||
+                    IsExcludedNexusFrayerUnit(unit))
                     continue;
                 if (!unit.Attackable || unit.IsFriendly || unit.IsPlayer)
                     continue;
@@ -2382,7 +2395,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
 
             WoWUnit? target = ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid);
-            if (target == null || !target.IsValid || target.Dead || target.IsFriendly || !target.Attackable)
+            if (target == null || !target.IsValid || target.Dead || target.IsFriendly || !target.Attackable ||
+                IsExcludedNexusFrayerUnit(target))
                 return false;
 
             if (target.Combat || target.IsTargetingMyPartyMember || target.IsTargetingMeOrPet)

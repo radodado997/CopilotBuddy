@@ -32,6 +32,33 @@ namespace Singular.Managers
         public List<WoWUnit> NeedToTaunt { get; private set; }
 
         public static readonly WaitTimer TargetingTimer = new WaitTimer(TimeSpan.FromSeconds(1));
+        private const uint NexusMapId = 576U;
+        private const uint CrystallineFrayerEntry = 26793U;
+        private static long _lastNexusFrayerFilterLogMs;
+
+        internal static bool ShouldExcludeNexusFrayerFromTankTargeting(
+            bool partyGrindDungeonActive, uint mapId, uint entry) =>
+            partyGrindDungeonActive && mapId == NexusMapId && entry == CrystallineFrayerEntry;
+
+        private static void LogNexusFrayerTankTargetExcluded(WoWUnit unit)
+        {
+            long nowMs = Environment.TickCount64;
+            if (nowMs - _lastNexusFrayerFilterLogMs < 2000L)
+                return;
+            _lastNexusFrayerFilterLogMs = nowMs;
+
+            try
+            {
+                Logging.WriteDiagnostic(
+                    "[Dungeon Tank Decision] target-filter=exclude source=TankManager guid={0} entry={1} combat={2}",
+                    unit.Guid,
+                    unit.Entry,
+                    unit.Combat);
+            }
+            catch
+            {
+            }
+        }
 
         protected override List<WoWObject> GetInitialObjectList()
         {
@@ -40,6 +67,10 @@ namespace Singular.Managers
 
         protected override void DefaultRemoveTargetsFilter(List<WoWObject> units)
         {
+            bool partyGrindDungeonActive = Styx.PartyGrind.SquadContext.IsActive &&
+                Styx.PartyGrind.SquadContext.IsDungeonModeActive;
+            uint mapId = StyxWoW.Me.MapId;
+
             for (int i = units.Count - 1; i >= 0; i--)
             {
                 if (!units[i].IsValid)
@@ -49,6 +80,13 @@ namespace Singular.Managers
                 }
 
                 WoWUnit u = units[i].ToUnit();
+
+                if (ShouldExcludeNexusFrayerFromTankTargeting(partyGrindDungeonActive, mapId, u.Entry))
+                {
+                    units.RemoveAt(i);
+                    LogNexusFrayerTankTargetExcluded(u);
+                    continue;
+                }
 
                 if (u.IsFriendly || u.Dead || u.IsPet || !u.Combat ||
                     CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.IsCrowdControlDisqualifyingTarget(u) ||

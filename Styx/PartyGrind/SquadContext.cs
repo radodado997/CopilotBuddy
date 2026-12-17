@@ -22,11 +22,18 @@ namespace Styx.PartyGrind
         public static bool IsIpcConnected { get; internal set; }
         public static long LastSyncTimestampUtcMs { get; internal set; }
         public static ulong ActivePullCommitGuid { get; internal set; }
+        public static long ActivePullCommitUntilMs { get; internal set; }
 
         public static SquadRole ActiveRole => ActiveSettings?.Role ?? SquadRole.DpsMelee;
         public static bool IsCoordinator => ActiveSettings?.IsCoordinator ?? false;
         internal static SquadBotMode ResolveBotMode(SquadLeaderState? leader, SquadSettings? settings) =>
             leader?.BotMode ?? settings?.BotMode ?? SquadBotMode.OpenWorldGrind;
+
+        internal static bool IsPullCommitActive(ulong targetGuid, long untilMs, long nowMs) =>
+            targetGuid != 0 && nowMs < untilMs;
+
+        internal static bool IsActivePullCommit(long nowMs) =>
+            IsPullCommitActive(ActivePullCommitGuid, ActivePullCommitUntilMs, nowMs);
 
         public static bool IsDungeonModeActive =>
             IsActive && ResolveBotMode(LatestLeaderState, ActiveSettings) == SquadBotMode.Dungeon;
@@ -171,6 +178,7 @@ namespace Styx.PartyGrind
                 IsIpcConnected = false;
                 LastSyncTimestampUtcMs = 0;
                 ActivePullCommitGuid = 0;
+                ActivePullCommitUntilMs = 0;
             }
         }
     }

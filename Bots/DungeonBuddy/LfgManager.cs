@@ -481,9 +481,14 @@ namespace Bots.DungeonBuddy
             MarkProposalPending();
         }
 
+        internal static bool ShouldHandleProposalFailed(bool isInWorld, bool proposalSucceeded, bool postProposalTimerFinished)
+        {
+            return isInWorld && (!proposalSucceeded || postProposalTimerFinished);
+        }
+
         private static void OnProposalFailed(object sender, LuaEventArgs args)
         {
-            if (ProposalSucceeded && !PostProposalTimer.IsFinished)
+            if (!ShouldHandleProposalFailed(StyxWoW.IsInWorld, ProposalSucceeded, PostProposalTimer.IsFinished))
                 return;
             Logging.Write("[DungeonBuddy] LFG proposal failed/declined");
             ProposalFailed = true;

@@ -41,9 +41,11 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                         var unit = obj as WoWUnit;
                         if (unit != null)
                         {
+                            if (StyxWoW.Me?.MapId == 576U && unit.Entry == 26793U)
+                                return true;
                             if (unit.Entry == 26763 && unit.HasAura("Rift Shield")) // Anomalus
                                 return true;
-                            if (unit.Entry == 26793 && (unit.HasAura(48082) || unit.HasAura("Seed Pod") || unit.IsNonAttackable))
+                            if (unit.Entry == 26793 && (unit.HasAura(48082) || unit.HasAura("Seed Pod")))
                                 return true;
                         }
                         return false;
@@ -65,25 +67,14 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
 
         public override void WeighTargetsFilter(List<Targeting.TargetPriority> units)
         {
-            bool ormorokDead = BossManager.Bosses.Any(b => b.Entry == 26794 && b.IsDead);
-            bool hasNonFrayerCombatTarget = !ormorokDead && units.Any(p =>
-            {
-                var u = p.Object as WoWUnit;
-                return u != null && u.IsValid && !u.Dead &&
-                       (u.Combat || u.IsTargetingMyPartyMember || u.IsTargetingMeOrPet) &&
-                       u.Entry != 26793;
-            });
+            if (StyxWoW.Me?.MapId == 576U)
+                units.RemoveAll(priority => (priority.Object as WoWUnit)?.Entry == 26793U);
 
             foreach (var priority in units)
             {
                 var unit = priority.Object as WoWUnit;
-                if (unit != null)
-                {
-                    if (!StyxWoW.Me.IsHealer() && unit.Entry == 26918) // Chaotic Rift
-                        priority.Score += 500;
-                    else if (hasNonFrayerCombatTarget && unit.Entry == 26793) // Crystalline Frayer (Seed Pod while Ormorok alive)
-                        priority.Score -= 5000;
-                }
+                if (unit != null && !StyxWoW.Me.IsHealer() && unit.Entry == 26918) // Chaotic Rift
+                    priority.Score += 500;
             }
         }
 
@@ -130,24 +121,16 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
         {
             var faceTimer = new Stopwatch();
             var jumpTimer = new Stopwatch();
-            WoWGameObject sphere = null;
             WoWUnit boss = null;
             return new PrioritySelector(
                 ctx => boss = ctx as WoWUnit,
-                new Decorator(
-                    ctx => !boss.Combat && (BossManager.CurrentBoss == null || BossManager.CurrentBoss.Entry == 26723),
-                    new PrioritySelector(
-                        ctx => sphere =
-                               ObjectManager.GetObjectsOfType<WoWGameObject>().Where(
-                                   o => (o.Entry == 188526 || o.Entry == 188527 || o.Entry == 188528) && o.CanUse()).OrderBy(
-                                       o => o.DistanceSqr).FirstOrDefault(),
-                        // clear the room, 
-                        ScriptHelpers.CreateClearArea(() => boss.Location, 60, u => u != boss),
-                        // interact with the spheres.
-                        new Decorator(
-                            ctx => StyxWoW.Me.IsTank() && sphere != null && Targeting.Instance.FirstUnit == null,
-                            ScriptHelpers.CreateInteractWithObject(() => sphere))
-                        )),
+                ScriptHelpers.CreateClearAreaThenInteractWithObjects(
+                    () => boss.Location,
+                    60,
+                    u => u != boss && !u.IsNonAttackable,
+                    ScriptHelpers.SelectNexusSphereToInteract,
+                    u => u != boss,
+                    () => !boss.Combat && (BossManager.CurrentBoss == null || BossManager.CurrentBoss.Entry == 26723)),
                 new Decorator(
                     ctx => boss.Combat,
                     new PrioritySelector(

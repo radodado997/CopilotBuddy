@@ -97,6 +97,9 @@ namespace CopilotBuddy.Bots.PartyGrind
         private const float BacklineCombatRangeRanged = 34.0f;
         private const float BacklineCombatRangeHealer = 35.0f;
         private const long PullCommitTimeoutMs = 10000L;
+        private const float PullGatherDistanceHysteresis = 4.0f;
+        private const long PullGatherMinimumHoldMs = 3000L;
+        private long _pullGatherReadySinceUtcMs;
         private const float PullCommitMaxTargetDistance = 60.0f;
         private const float PullCandidateMaxDistance = 55.0f;
         private const long CombatFocusStickyMs = 2500L;
@@ -983,6 +986,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
             !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
             unit.ControllingPlayer == null &&
+            !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
             !SquadTankBridge.IsUnitTemporarilyUnattackable(unit);
 
         private void UpdateCoordinatorTargets(long now, SquadLeaderState decision)
@@ -1280,7 +1284,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             {
                 if (unit == null || !unit.IsValid || unit.Dead || SquadTankBridge.IsUnitTemporarilyUnattackable(unit))
                     continue;
-                bool isIdleFrayer = SquadTankBridge.ShouldSkipRegeneratingNexusFrayerUnit(unit);
+                bool isIdleFrayer = SquadTankBridge.IsExcludedNexusFrayerUnit(unit) ||
+                    SquadTankBridge.ShouldSkipRegeneratingNexusFrayerUnit(unit);
                 if (!IsEligibleDungeonTrashUnit(
                         isValid: true,
                         isDead: false,
@@ -2143,7 +2148,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             foreach (var unit in ObjectManager.CachedUnits)
             {
-                if (unit == null || !unit.IsValid || unit.Dead)
+                if (unit == null || !unit.IsValid || unit.Dead || SquadTankBridge.IsExcludedNexusFrayerUnit(unit))
                     continue;
                 if (!unit.Attackable || unit.IsFriendly || unit.IsPlayer || unit.IsCritter || unit.IsNonCombatPet)
                     continue;
@@ -2336,6 +2341,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             unit.IsHostile &&
             unit.Attackable &&
             !unit.IsFriendly &&
+            !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
             !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
             !SquadTankBridge.IsUnitTemporarilyUnattackable(unit) &&
             !SquadTankBridge.ShouldSkipRegeneratingNexusFrayerUnit(unit) &&
@@ -2404,6 +2410,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             _pullCommittedUntilMs = nowUtcMs + PullCommitTimeoutMs;
             _pullCommittedIsBacktrack = isBacktrack;
             _pullStartedUtcMs = nowUtcMs;
+            _pullGatherReadySinceUtcMs = 0L;
+            SquadContext.ActivePullCommitUntilMs = _pullCommittedUntilMs;
             SquadContext.ActivePullCommitGuid = targetGuid;
             Logging.WriteDebug("[PartyGrind Commit] Started {0} ({1}s)", targetGuid, PullCommitTimeoutMs / 1000L);
             SquadPartySyncService.MarkActivity();
@@ -2415,7 +2423,9 @@ namespace CopilotBuddy.Bots.PartyGrind
             _pullCommittedGuid = 0;
             _pullCommittedUntilMs = 0;
             _pullCommittedIsBacktrack = false;
+            _pullGatherReadySinceUtcMs = 0L;
             SquadContext.ActivePullCommitGuid = 0;
+            SquadContext.ActivePullCommitUntilMs = 0;
             if (wasActive)
             {
                 Logging.WriteDebug("[PartyGrind Commit] Released");
@@ -2567,6 +2577,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _lastObservedMapId = me.MapId;
                 if (changedFromKnownMap)
                 {
+                    global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ResetNexusSphereInteractionTracking();
                     _lastMapChangeUtcMs = now;
                     ClearDungeonForcedStep();
                     ResetDungeonStepFailures();
@@ -2635,7 +2646,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             {
                 var attacker = ObjectManager.CachedUnits.FirstOrDefault(u =>
                     u != null && u.IsValid && !u.Dead && u.Combat && u.Attackable && !u.IsFriendly &&
-                    u.CurrentTargetGuid == me.Guid);
+                    !SquadTankBridge.IsExcludedNexusFrayerUnit(u) && u.CurrentTargetGuid == me.Guid);
                 if (attacker != null)
                 {
                     aggroGuid = attacker.Guid;
@@ -2956,6 +2967,17 @@ namespace CopilotBuddy.Bots.PartyGrind
                     {
                         _dungeonScriptTicked = true;
                         return TraceDungeonBranch("encounter-script", () => _dungeon.TryRunDungeonEncounterBehaviors() ? RunStatus.Success : RunStatus.Failure);
+                    })
+                ),
+
+                // Let the encounter script keep driving the sphere approach and retries, but
+                // suppress later role/pull/navigation branches if that handler cannot claim this pulse.
+                new Decorator(
+                    ctx => global::Bots.DungeonBuddy.Helpers.ScriptHelpers.IsNexusSphereInteractionActive,
+                    new Action(ctx =>
+                    {
+                        _diagnosticBranch = "nexus-sphere-interaction";
+                        return RunStatus.Success;
                     })
                 ),
 
@@ -3904,6 +3926,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             ulong petGuid = me.GotAlivePet ? me.Pet?.Guid ?? 0UL : 0UL;
             return ObjectManager.CachedUnits.Any(u =>
                 u != null && u.IsValid && !u.Dead && u.Combat && !u.IsFriendly &&
+                !SquadTankBridge.IsExcludedNexusFrayerUnit(u) &&
                 (u.IsTargetingMeOrPet ||
                  (myGuid != 0 && u.CurrentTargetGuid == myGuid) ||
                  (petGuid != 0 && u.CurrentTargetGuid == petGuid)));
@@ -4031,8 +4054,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                                SquadTankBridge.IsTemporarilyPullBlacklisted(targetGuid, monotonicNowMs);
             var unit = targetGuid != 0UL ? ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid) : null;
             bool frayerDeprioritized = unit != null && unit.IsValid && !unit.Dead &&
-                                       SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit) &&
-                                       SquadTankBridge.IsFrayerPullDeprioritized(targetGuid, monotonicNowMs);
+                (SquadTankBridge.IsExcludedNexusFrayerUnit(unit) ||
+                 (SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit) &&
+                  SquadTankBridge.IsFrayerPullDeprioritized(targetGuid, monotonicNowMs)));
             if (!blacklisted && !frayerDeprioritized)
                 return false;
 
@@ -4061,6 +4085,9 @@ namespace CopilotBuddy.Bots.PartyGrind
             var me = StyxWoW.Me;
             if (me == null)
                 return RunStatus.Failure;
+
+            if (SquadTankBridge.IsExcludedNexusFrayerUnit(me.CurrentTarget))
+                me.ClearTarget();
 
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
             var leader = SquadContext.GetLeaderStateSnapshot();
@@ -4092,6 +4119,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                     if (SquadTankBridge.TryTauntLooseMob())
                         return EndCombatAndRoleTick(RunStatus.Success);
                     ulong tankFocusGuid = leader?.FocusTargetGuid ?? 0UL;
+                    if (tankFocusGuid != 0UL &&
+                        SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(tankFocusGuid)))
+                        tankFocusGuid = 0UL;
                     if (tankFocusGuid == 0 && !me.Combat && HasLivingAllyInCombat(leader, me.Guid))
                         return RunStatus.Failure;
                     if (!me.Combat && SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me) &&
@@ -4219,7 +4249,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (currentTarget == null || !currentTarget.IsValid || currentTarget.Dead ||
                 !currentTarget.Combat || currentTarget.IsFriendly || currentTarget.IsPlayer)
                 return false;
-            if (SquadCcSafety.IsCrowdControlDisqualifyingTarget(currentTarget) ||
+            if (SquadTankBridge.IsExcludedNexusFrayerUnit(currentTarget) ||
+                SquadCcSafety.IsCrowdControlDisqualifyingTarget(currentTarget) ||
                 SquadTankBridge.IsUnitTemporarilyUnattackable(currentTarget) ||
                 IsTargetProtectedForPullFocus(currentTarget.Guid, focusGuid))
                 return false;
@@ -4301,6 +4332,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     var candidate = ObjectManager.GetObjectByGuid<WoWUnit>(guid);
                     if (candidate != null && candidate.IsValid && !candidate.Dead &&
                         candidate.Attackable && !candidate.IsFriendly &&
+                        !SquadTankBridge.IsExcludedNexusFrayerUnit(candidate) &&
                         !SquadTankBridge.IsUnitTemporarilyUnattackable(candidate))
                     {
                         focus = candidate;
@@ -4315,6 +4347,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 var fallback = Targeting.Instance.FirstUnit;
                 if (fallback != null && fallback.IsValid && !fallback.Dead &&
                     fallback.Attackable && !fallback.IsFriendly &&
+                    !SquadTankBridge.IsExcludedNexusFrayerUnit(fallback) &&
                     !SquadTankBridge.IsUnitTemporarilyUnattackable(fallback))
                 {
                     ulong targetGuid = fallback.CurrentTargetGuid;
@@ -4323,7 +4356,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 }
             }
 
-            if (focus != null && focus.IsValid && !focus.Dead && focus.Attackable && !focus.IsFriendly)
+            if (focus != null && focus.IsValid && !focus.Dead && focus.Attackable && !focus.IsFriendly &&
+                !SquadTankBridge.IsExcludedNexusFrayerUnit(focus))
             {
                 var (tankKnown, tankPosForEngage) = TryGetEffectiveTankPosition(leader, me.MapId);
                 float tankDistToFocus = tankKnown ? tankPosForEngage.Distance(focus.Location) : 999f;
@@ -5195,6 +5229,27 @@ namespace CopilotBuddy.Bots.PartyGrind
             return status == RunStatus.Failure ? RunStatus.Success : status;
         }
 
+        internal static bool ShouldHoldPullGatherRelease(bool canInitiatePull, ref long readySinceMs, long nowMs)
+        {
+            if (!canInitiatePull)
+            {
+                readySinceMs = 0L;
+                return true;
+            }
+
+            if (readySinceMs == 0L)
+            {
+                readySinceMs = nowMs;
+                return true;
+            }
+
+            if (nowMs - readySinceMs < PullGatherMinimumHoldMs)
+                return true;
+
+            readySinceMs = 0L;
+            return false;
+        }
+
         internal static DungeonTankFollowAction EvaluateDungeonTankFollowAction(
             SquadRole role,
             float distanceToTank,
@@ -5217,7 +5272,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 float stopThreshold = followStandoff + 1.0f;
                 if (hasFiniteGatherLimit)
                 {
-                    float gatherSafeMove = MathF.Max(10.0f, maxPullGatherDistance - 3.5f);
+                    float gatherSafeMove = MathF.Max(10.0f, maxPullGatherDistance - PullGatherDistanceHysteresis);
                     moveThreshold = MathF.Min(moveThreshold, gatherSafeMove);
                     stopThreshold = MathF.Min(stopThreshold, MathF.Max(8.5f, moveThreshold - 2.0f));
                 }
@@ -5232,7 +5287,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             }
 
             float meleeMoveThreshold = hasFiniteGatherLimit
-                ? MathF.Min(10.0f, MathF.Max(6.5f, maxPullGatherDistance - 3.5f))
+                ? MathF.Min(10.0f, MathF.Max(6.5f, maxPullGatherDistance - PullGatherDistanceHysteresis))
                 : 10.0f;
             if (distanceToTank > meleeMoveThreshold)
                 return DungeonTankFollowAction.Move;
@@ -5671,10 +5726,12 @@ namespace CopilotBuddy.Bots.PartyGrind
                 form != ShapeshiftForm.SpiritOfRedemption && unit.HasAura(27827));
         }
 
-        private static bool IsRestingPhaseActive()
+        private bool IsRestingPhaseActive()
         {
             var me = StyxWoW.Me;
-            if (me == null || me.Combat || me.Dead || me.IsGhost || me.IsSwimming || IsSpiritOfRedemption(me))
+            if (me == null || me.Combat || me.Dead || me.IsGhost || me.IsSwimming || IsSpiritOfRedemption(me) ||
+                SquadContext.IsPullCommitActive(
+                    _pullCommittedGuid, _pullCommittedUntilMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
                 return false;
 
             var leader = SquadContext.GetLeaderStateSnapshot();
@@ -5844,6 +5901,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             var memberGuids = SquadContext.GetKnownMemberGuids();
             return ObjectManager.CachedUnits.Any(u =>
                 u != null && u.IsValid && !u.Dead && u.Combat && u.Attackable && !u.IsFriendly && !u.IsPlayer &&
+                !SquadTankBridge.IsExcludedNexusFrayerUnit(u) &&
                 u.Location.Distance(me.Location) <= 45f &&
                 (u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember ||
                  (u.CurrentTargetGuid != 0 && memberGuids.Contains(u.CurrentTargetGuid))));
@@ -6269,6 +6327,12 @@ namespace CopilotBuddy.Bots.PartyGrind
             var leader = SquadContext.GetLeaderStateSnapshot();
             bool isDungeon = SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me);
 
+            if (isDungeon && global::Bots.DungeonBuddy.Helpers.ScriptHelpers.IsNexusSphereInteractionActive)
+            {
+                _diagnosticBranch = "nexus-sphere-interaction";
+                return RunStatus.Success;
+            }
+
             if (isDungeon && !global::Bots.DungeonBuddy.Helpers.ScriptHelpers.MovementEnabled)
             {
                 _diagnosticBranch = "travel-movement-disabled";
@@ -6303,7 +6367,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                     else
                     {
                         var committed = ObjectManager.GetObjectByGuid<WoWUnit>(_pullCommittedGuid);
-                        if (committed != null && committed.IsValid && !committed.Dead && !committed.IsFriendly)
+                        if (committed != null && committed.IsValid && !committed.Dead && !committed.IsFriendly &&
+                            !SquadTankBridge.IsExcludedNexusFrayerUnit(committed))
                         {
                             bool resumeCommitted = true;
                             if (_pullCommittedIsBacktrack && !me.Combat && isDungeon && !anotherTankDrives &&
@@ -6551,12 +6616,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                         }
                     }
 
-                    if (leader != null && !SquadTankBridge.CanInitiatePull(leader, settings.MaxPullGatherDistance))
+                    bool canInitiateAfterGather = leader == null || SquadTankBridge.CanInitiatePull(
+                        leader, settings.MaxPullGatherDistance + PullGatherDistanceHysteresis);
+                    if (ShouldHoldPullGatherRelease(canInitiateAfterGather, ref _pullGatherReadySinceUtcMs, now))
                     {
                         _diagnosticBranch = "travel-wait-gather";
                         LogDungeonGatherDiagnostic("pull-gather", leader, settings);
                         SquadPartySyncService.LogAction("Dungeon: waiting for squadmates to gather");
-                        StopMovementUnlessDungeonForcedStep(leader.LeaderGuid, now);
+                        StopMovementUnlessDungeonForcedStep(leader?.LeaderGuid ?? 0UL, now);
                         return RunStatus.Success;
                     }
 

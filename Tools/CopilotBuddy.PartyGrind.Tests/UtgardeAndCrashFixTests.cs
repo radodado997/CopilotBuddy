@@ -554,6 +554,10 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(
                 DungeonTankFollowAction.Move,
                 PartyGrindBot.EvaluateDungeonTankFollowAction(
+                    SquadRole.Healer, distanceToTank: 20.25f, tankInLineOfSight: true, standoffDistance: 22f, maxPullGatherDistance: 24f));
+            Assert.Equal(
+                DungeonTankFollowAction.Move,
+                PartyGrindBot.EvaluateDungeonTankFollowAction(
                     SquadRole.Healer, distanceToTank: 21.0f, tankInLineOfSight: true, standoffDistance: 22f, maxPullGatherDistance: 24f));
             Assert.Equal(
                 DungeonTankFollowAction.Stop,
@@ -1255,6 +1259,20 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(PartyGrindBot.ShouldFollowerRunToTankWithAggro(isDungeon: true, distanceToTank: 155f, pathSafeFromIdleHostiles: true));
             Assert.False(PartyGrindBot.ShouldFollowerRunToTankWithAggro(isDungeon: true, distanceToTank: 40f, pathSafeFromIdleHostiles: false));
             Assert.True(PartyGrindBot.ShouldFollowerRunToTankWithAggro(isDungeon: true, distanceToTank: 40f, pathSafeFromIdleHostiles: true));
+        }
+
+        [Fact]
+        public void NexusCrystallineFrayer_TankTargetingExclusion_IsScopedToPartyGrindNexusDungeon()
+        {
+            // Use the all-Frayer exclusion, not the regen-only predicate: combat and Ormorok state do not apply.
+            Assert.True(Singular.Managers.TankManager.ShouldExcludeNexusFrayerFromTankTargeting(
+                partyGrindDungeonActive: true, mapId: 576U, entry: 26793U));
+            Assert.False(Singular.Managers.TankManager.ShouldExcludeNexusFrayerFromTankTargeting(
+                partyGrindDungeonActive: false, mapId: 576U, entry: 26793U));
+            Assert.False(Singular.Managers.TankManager.ShouldExcludeNexusFrayerFromTankTargeting(
+                partyGrindDungeonActive: true, mapId: 574U, entry: 26793U));
+            Assert.False(Singular.Managers.TankManager.ShouldExcludeNexusFrayerFromTankTargeting(
+                partyGrindDungeonActive: true, mapId: 576U, entry: 26794U));
         }
 
         [Fact]

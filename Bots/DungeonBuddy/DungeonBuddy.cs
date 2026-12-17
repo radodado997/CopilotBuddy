@@ -171,6 +171,7 @@ namespace Bots.DungeonBuddy
             if (currentMap != _lastMapId)
             {
                 _lastMapId = currentMap;
+                ScriptHelpers.ResetNexusSphereInteractionTracking();
                 OnMapChanged(currentMap);
             }
 
@@ -294,6 +295,12 @@ namespace Bots.DungeonBuddy
 
                         // 4) method_11
                         CreateDungeonBehavior(),
+
+                        // After the sphere script has run, stop generic combat/advance if the
+                        // interaction is still active but the script did not claim this pulse.
+                        new Decorator(
+                            ctx => ScriptHelpers.IsNexusSphereInteractionActive,
+                            new Action(ctx => RunStatus.Success)),
 
                         // 5) method_0
                         CreateCombatBehavior(),
@@ -739,6 +746,7 @@ namespace Bots.DungeonBuddy
                 // method_46 equivalent: guard + loot action
                 new Decorator(
                     ctx => lootTarget != null && lootTarget.IsValid && !StyxWoW.Me.Combat &&
+                           !ScriptHelpers.IsNexusSphereInteractionActive &&
                            StyxWoW.Me.FreeNormalBagSlots > 2,
                     new Action(ctx =>
                     {

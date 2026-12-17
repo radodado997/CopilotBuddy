@@ -219,6 +219,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _townRunRequestAckUtcMs.Clear();
         }
 
+        internal static bool ShouldSelectRestingPhase(bool anyNeedsRest, bool pullCommitActive) =>
+            anyNeedsRest && !pullCommitActive;
+
         /// <summary>
         /// Evaluates one coordinator tick using purely provided inputs and returns the broadcastable
         /// <see cref="SquadLeaderState"/>.
@@ -728,6 +731,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     anyInsideDungeon);
             }
 
+            bool pullCommitActive = SquadContext.IsActivePullCommit(nowUtcMs);
             SquadPhase phase;
             string pauseReason = string.Empty;
             if (IsPausedManually)
@@ -806,7 +810,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     phase = SquadPhase.TownRun;
                 }
-                else if (anyNeedsRest)
+                else if (ShouldSelectRestingPhase(anyNeedsRest, pullCommitActive))
                 {
                     phase = SquadPhase.Resting;
                 }
@@ -849,7 +853,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 phase = SquadPhase.Provisioning;
             }
-            else if (anyNeedsRest)
+            else if (ShouldSelectRestingPhase(anyNeedsRest, pullCommitActive))
             {
                 phase = SquadPhase.Resting;
             }
