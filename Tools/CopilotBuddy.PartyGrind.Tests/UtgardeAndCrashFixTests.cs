@@ -1265,13 +1265,13 @@ namespace CopilotBuddy.PartyGrind.Tests
         public void NexusCrystallineFrayer_TankTargetingExclusion_IsScopedToPartyGrindNexusDungeon()
         {
             // Use the all-Frayer exclusion, not the regen-only predicate: combat and Ormorok state do not apply.
-            Assert.True(SquadTankBridge.ShouldExcludeNexusFrayerFromTankTargeting(
+            Assert.True(Singular.Managers.TankManager.ShouldExcludeNexusFrayerFromTankTargeting(
                 partyGrindDungeonActive: true, mapId: 576U, entry: 26793U));
-            Assert.False(SquadTankBridge.ShouldExcludeNexusFrayerFromTankTargeting(
+            Assert.False(Singular.Managers.TankManager.ShouldExcludeNexusFrayerFromTankTargeting(
                 partyGrindDungeonActive: false, mapId: 576U, entry: 26793U));
-            Assert.False(SquadTankBridge.ShouldExcludeNexusFrayerFromTankTargeting(
+            Assert.False(Singular.Managers.TankManager.ShouldExcludeNexusFrayerFromTankTargeting(
                 partyGrindDungeonActive: true, mapId: 574U, entry: 26793U));
-            Assert.False(SquadTankBridge.ShouldExcludeNexusFrayerFromTankTargeting(
+            Assert.False(Singular.Managers.TankManager.ShouldExcludeNexusFrayerFromTankTargeting(
                 partyGrindDungeonActive: true, mapId: 576U, entry: 26794U));
         }
 
