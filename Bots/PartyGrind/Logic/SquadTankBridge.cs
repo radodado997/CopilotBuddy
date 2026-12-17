@@ -170,6 +170,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] {0}", details));
         }
 
+        internal static void LogNexusFrayerTankTargetExcluded(WoWUnit unit)
+        {
+            DiagnosticLog.TryWrite(() => LogTankDecision(
+                "nexus-frayer-tank-target-filter",
+                $"target-filter=exclude source=TankManager guid={unit.Guid} entry={unit.Entry} combat={unit.Combat}"));
+        }
+
         internal static WoWPoint GetPullApproachPoint(WoWPoint from, WoWPoint target, float maxRange, bool inRange)
         {
             float distance = from.Distance(target);
@@ -848,6 +855,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const uint OrmorokBossEntry = 26794U;
         internal static bool IsExcludedNexusFrayer(uint mapId, uint entry) =>
             mapId == NexusMapId && entry == CrystallineFrayerEntry;
+
+        internal static bool ShouldExcludeNexusFrayerFromTankTargeting(
+            bool partyGrindDungeonActive, uint mapId, uint entry) =>
+            partyGrindDungeonActive && IsExcludedNexusFrayer(mapId, entry);
 
         public static bool IsExcludedNexusFrayerUnit(WoWUnit? unit) =>
             unit != null && IsExcludedNexusFrayer(StyxWoW.Me?.MapId ?? 0U, unit.Entry);

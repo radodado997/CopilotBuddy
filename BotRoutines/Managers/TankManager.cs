@@ -40,6 +40,10 @@ namespace Singular.Managers
 
         protected override void DefaultRemoveTargetsFilter(List<WoWObject> units)
         {
+            bool partyGrindDungeonActive = Styx.PartyGrind.SquadContext.IsActive &&
+                Styx.PartyGrind.SquadContext.IsDungeonModeActive;
+            uint mapId = StyxWoW.Me.MapId;
+
             for (int i = units.Count - 1; i >= 0; i--)
             {
                 if (!units[i].IsValid)
@@ -49,6 +53,16 @@ namespace Singular.Managers
                 }
 
                 WoWUnit u = units[i].ToUnit();
+
+                if (CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ShouldExcludeNexusFrayerFromTankTargeting(
+                    partyGrindDungeonActive,
+                    mapId,
+                    u.Entry))
+                {
+                    units.RemoveAt(i);
+                    CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.LogNexusFrayerTankTargetExcluded(u);
+                    continue;
+                }
 
                 if (u.IsFriendly || u.Dead || u.IsPet || !u.Combat ||
                     CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.IsCrowdControlDisqualifyingTarget(u) ||
