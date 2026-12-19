@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Bots.DungeonBuddy.Avoidance;
 using Bots.DungeonBuddy.Enums;
+using CopilotBuddy.Bots.PartyGrind.Logic;
 using CommonBehaviors.Actions;
 using Styx;
 using Styx.Combat.CombatRoutine;
@@ -759,6 +760,385 @@ namespace Bots.DungeonBuddy.Helpers
             return CreateInteractWithObject(objectSelector, channelTime, false);
         }
 
+        internal const int MaxNexusSphereInteractAttempts = 3;
+        internal const long NexusSphereInteractRetryDelayMs = 2500L;
+        private const uint NexusMapId = 576U;
+        private const long NexusSphereHandlingHeartbeatMs = 3000L;
+        private const GameObjectFlags NexusSphereProgressFlagMask =
+            GameObjectFlags.InUse | GameObjectFlags.Triggered | GameObjectFlags.NotSelectable | GameObjectFlags.Destroyed;
+
+        internal readonly record struct NexusSphereProgressSnapshot(
+            bool IsPresent,
+            WoWGameObjectState State,
+            GameObjectFlags Flags,
+            uint DynamicFlags,
+            uint DisplayId)
+        {
+            internal bool IndicatesProgressSince(NexusSphereProgressSnapshot previous) =>
+                !IsPresent || State != previous.State ||
+                ((Flags ^ previous.Flags) & NexusSphereProgressFlagMask) != 0 ||
+                DynamicFlags != previous.DynamicFlags || DisplayId != previous.DisplayId;
+        }
+
+        internal sealed class NexusSphereInteractionState
+        {
+            private bool _awaitingOutcome;
+            private NexusSphereProgressSnapshot _preAttemptSnapshot;
+
+            internal int AttemptCount { get; private set; }
+            internal long LastAttemptMs { get; private set; }
+            internal bool IsConfirmed { get; private set; }
+            internal bool IsSkippedUnconfirmed { get; private set; }
+            internal bool IsAwaitingOutcome => _awaitingOutcome;
+            internal bool IsTerminal => IsConfirmed || IsSkippedUnconfirmed;
+            internal bool HasUnresolvedAttempts => AttemptCount > 0 && !IsTerminal;
+
+            internal bool TryBeginAttempt(NexusSphereProgressSnapshot snapshot, long nowMs)
+            {
+                Observe(snapshot, nowMs);
+                if (IsTerminal || _awaitingOutcome || AttemptCount >= MaxNexusSphereInteractAttempts)
+                    return false;
+
+                AttemptCount++;
+                LastAttemptMs = nowMs;
+                _preAttemptSnapshot = snapshot;
+                _awaitingOutcome = true;
+                return true;
+            }
+
+            internal void Observe(NexusSphereProgressSnapshot? current, long nowMs)
+            {
+                if (IsTerminal || !_awaitingOutcome)
+                    return;
+
+                if (!current.HasValue || current.Value.IndicatesProgressSince(_preAttemptSnapshot))
+                {
+                    IsConfirmed = true;
+                    _awaitingOutcome = false;
+                    return;
+                }
+
+                if (nowMs >= LastAttemptMs && nowMs - LastAttemptMs >= NexusSphereInteractRetryDelayMs)
+                {
+                    _awaitingOutcome = false;
+                    if (AttemptCount >= MaxNexusSphereInteractAttempts)
+                        IsSkippedUnconfirmed = true;
+                }
+            }
+        }
+
+        internal sealed class NexusSphereInteractionTracker
+        {
+            private readonly Dictionary<ulong, NexusSphereInteractionState> _states = new();
+
+            internal IEnumerable<ulong> TrackedGuids => _states.Keys;
+
+            internal NexusSphereInteractionState GetState(ulong guid)
+            {
+                if (guid == 0UL)
+                    throw new ArgumentOutOfRangeException(nameof(guid));
+                if (!_states.TryGetValue(guid, out var state))
+                {
+                    state = new NexusSphereInteractionState();
+                    _states.Add(guid, state);
+                }
+                return state;
+            }
+
+            internal bool TryBeginAttempt(ulong guid, NexusSphereProgressSnapshot snapshot, long nowMs) =>
+                guid != 0UL && GetState(guid).TryBeginAttempt(snapshot, nowMs);
+
+            internal void Observe(ulong guid, NexusSphereProgressSnapshot? snapshot, long nowMs)
+            {
+                if (guid != 0UL)
+                    GetState(guid).Observe(snapshot, nowMs);
+            }
+
+            internal void Reset() => _states.Clear();
+        }
+
+        private static NexusSphereInteractionTracker _nexusSphereInteractionTracker = new();
+        private static uint _nexusSphereTrackingMapId;
+        private static ulong _activeNexusSphereGuid;
+        private static long _activeNexusSphereHeartbeatMs;
+
+        private static readonly Dictionary<uint, float> GameObjectCollisionRadii = new()
+        {
+            [188526] = 3.0f,
+            [188527] = 3.0f,
+            [188528] = 3.0f
+        };
+        private static readonly DiagnosticThrottle ClearAreaInteractDiagnostic = new(5000L);
+
+        internal static float GetGameObjectCollisionRadius(uint entry)
+        {
+            return GameObjectCollisionRadii.TryGetValue(entry, out float radius) ? radius : 0f;
+        }
+
+        internal static WoWPoint ComputeGameObjectApproachDestination(WoWGameObject gameObject, WoWPoint from)
+        {
+            return ComputeGameObjectApproachDestination(gameObject.Entry, gameObject.Location, from);
+        }
+
+        internal static WoWPoint ComputeGameObjectApproachDestination(uint entry, WoWPoint center, WoWPoint from)
+        {
+            float radius = GetGameObjectCollisionRadius(entry);
+            if (radius <= 0f)
+                return center;
+
+            float dx = from.X - center.X;
+            float dy = from.Y - center.Y;
+            float distance = MathF.Sqrt(dx * dx + dy * dy);
+            if (distance <= radius || distance <= 0.0001f)
+                return from;
+
+            float scale = radius / distance;
+            return new WoWPoint(center.X + dx * scale, center.Y + dy * scale,
+                center.Z + (from.Z - center.Z) * scale);
+        }
+
+        internal static bool ShouldSuppressDungeonAdvanceForNexusSphere(uint mapId, bool interactionActive) =>
+            mapId == NexusMapId && interactionActive;
+
+        internal static bool IsNexusSphereInteractionActive
+        {
+            get
+            {
+                EnsureNexusSphereTrackingMap();
+                long nowMs = Environment.TickCount64;
+                bool active = _activeNexusSphereGuid != 0UL &&
+                    _activeNexusSphereHeartbeatMs > 0L &&
+                    nowMs >= _activeNexusSphereHeartbeatMs &&
+                    nowMs - _activeNexusSphereHeartbeatMs <= NexusSphereHandlingHeartbeatMs &&
+                    !_nexusSphereInteractionTracker.GetState(_activeNexusSphereGuid).IsTerminal;
+                return ShouldSuppressDungeonAdvanceForNexusSphere(StyxWoW.Me?.MapId ?? 0U, active);
+            }
+        }
+
+        internal static void ResetNexusSphereInteractionTracking()
+        {
+            _nexusSphereInteractionTracker.Reset();
+            _nexusSphereTrackingMapId = 0U;
+            _activeNexusSphereGuid = 0UL;
+            _activeNexusSphereHeartbeatMs = 0L;
+        }
+
+        public static WoWGameObject? SelectNexusSphereToInteract()
+        {
+            EnsureNexusSphereTrackingMap();
+            if (StyxWoW.Me?.MapId != NexusMapId)
+                return null;
+
+            long nowMs = Environment.TickCount64;
+            ObserveTrackedNexusSpheres(nowMs);
+            List<WoWGameObject> spheres = ObjectManager.GetObjectsOfType<WoWGameObject>()
+                .Where(obj => obj != null && obj.IsValid && IsNexusSphereEntry(obj.Entry))
+                .ToList();
+
+            foreach (WoWGameObject sphere in spheres)
+                _nexusSphereInteractionTracker.Observe(sphere.Guid, CaptureNexusSphereProgress(sphere), nowMs);
+
+            WoWGameObject? attemptedSphere = spheres
+                .Where(sphere => _nexusSphereInteractionTracker.GetState(sphere.Guid).HasUnresolvedAttempts)
+                .OrderBy(sphere => sphere.DistanceSqr)
+                .FirstOrDefault();
+            if (attemptedSphere != null)
+                return attemptedSphere;
+
+            return spheres
+                .Where(sphere =>
+                {
+                    var state = _nexusSphereInteractionTracker.GetState(sphere.Guid);
+                    return !state.IsTerminal && state.AttemptCount == 0 && sphere.CanUse();
+                })
+                .OrderBy(sphere => sphere.DistanceSqr)
+                .FirstOrDefault();
+        }
+
+        private static bool IsNexusSphereEntry(uint entry) =>
+            entry == 188526U || entry == 188527U || entry == 188528U;
+
+        private static void EnsureNexusSphereTrackingMap()
+        {
+            uint mapId = StyxWoW.Me?.MapId ?? 0U;
+            if (_nexusSphereTrackingMapId == mapId)
+                return;
+
+            _nexusSphereInteractionTracker = new NexusSphereInteractionTracker();
+            _activeNexusSphereGuid = 0UL;
+            _activeNexusSphereHeartbeatMs = 0L;
+            _nexusSphereTrackingMapId = mapId;
+        }
+
+        private static void ObserveTrackedNexusSpheres(long nowMs)
+        {
+            foreach (ulong guid in _nexusSphereInteractionTracker.TrackedGuids.ToArray())
+            {
+                WoWGameObject? sphere = ObjectManager.GetObjectByGuid<WoWGameObject>(guid);
+                NexusSphereProgressSnapshot? snapshot = sphere != null && sphere.IsValid &&
+                    IsNexusSphereEntry(sphere.Entry)
+                        ? CaptureNexusSphereProgress(sphere)
+                        : null;
+                _nexusSphereInteractionTracker.Observe(guid, snapshot, nowMs);
+            }
+        }
+
+        private static NexusSphereProgressSnapshot CaptureNexusSphereProgress(WoWGameObject sphere) =>
+            new(true, sphere.State, sphere.Flags, sphere.DynamicFlags, sphere.DisplayId);
+
+        private static void SetActiveNexusSphere(ulong guid, long nowMs)
+        {
+            if (guid == 0UL || StyxWoW.Me?.MapId != NexusMapId)
+            {
+                _activeNexusSphereGuid = 0UL;
+                _activeNexusSphereHeartbeatMs = 0L;
+                return;
+            }
+
+            _activeNexusSphereGuid = guid;
+            _activeNexusSphereHeartbeatMs = nowMs;
+        }
+
+        internal static bool ShouldForceClearAreaForStall(long hostileSinceMs, long nowMs, bool isInCombat)
+        {
+            return hostileSinceMs > 0 && !isInCombat && nowMs - hostileSinceMs > 60000L;
+        }
+
+        public static Composite CreateClearAreaThenInteractWithObjects(
+            Func<WoWPoint> centerLocationSelector,
+            float radius,
+            Predicate<WoWUnit> unitSelector,
+            Func<WoWGameObject?> objectSelector,
+            Predicate<WoWUnit>? diagnosticUnitSelector = null,
+            Func<bool>? shouldRun = null)
+        {
+            List<WoWUnit> units = new();
+            WoWGameObject? selectedObject = null;
+            bool roomClear = false;
+            long hostileSinceMs = 0L;
+
+            return new PrioritySelector(
+                new ContextChangeHandler(ctx =>
+                {
+                    bool active = shouldRun == null || shouldRun();
+                    units = active
+                        ? GetUnfriendlyNpsAtLocation(centerLocationSelector, radius,
+                            unit => !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) && unitSelector(unit))
+                        : new List<WoWUnit>();
+                    long now = Environment.TickCount64;
+                    bool inCombat = StyxWoW.Me.Combat;
+                    if (!active || units.Count == 0 || inCombat)
+                        hostileSinceMs = 0L;
+                    else if (hostileSinceMs == 0L)
+                        hostileSinceMs = now;
+
+                    bool stalledClear = ShouldForceClearAreaForStall(hostileSinceMs, now, inCombat);
+                    roomClear = active && (units.Count == 0 || stalledClear);
+                    selectedObject = active && roomClear ? objectSelector() : null;
+                    if (selectedObject != null && !IsNexusSphereEntry(selectedObject.Entry))
+                        selectedObject = null;
+                    WoWPoint approachDestination = selectedObject == null
+                        ? WoWPoint.Zero
+                        : ComputeGameObjectApproachDestination(selectedObject, StyxWoW.Me.Location);
+                    bool canInteractWithObject = roomClear && selectedObject != null &&
+                        StyxWoW.Me.IsTank() && Targeting.Instance.FirstUnit == null;
+                    SetActiveNexusSphere(canInteractWithObject ? selectedObject!.Guid : 0UL, now);
+                    bool objectNeedsApproach = canInteractWithObject && selectedObject!.DistanceSqr > 16f;
+                    string navDestination = objectNeedsApproach ? approachDestination.ToString() : "none";
+
+                    if (active && ClearAreaInteractDiagnostic.TryAcquire(now))
+                    {
+                        List<WoWUnit> diagnosticUnits = diagnosticUnitSelector == null
+                            ? units
+                            : GetUnfriendlyNpsAtLocation(centerLocationSelector, radius,
+                                unit => !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) && diagnosticUnitSelector(unit));
+                        WoWUnit? first = diagnosticUnits.FirstOrDefault();
+                        Logging.WriteDiagnostic(
+                            "Nexus clear-interact: roomClear={0} stalledClear={1} hostileCount={2} diagnosticHostileCount={3} firstUnit={4}:{5} firstIsNonAttackable={6} dynamicSelector={7} approachDestination={8} navDestination={9} combat={10}",
+                            roomClear, stalledClear, units.Count, diagnosticUnits.Count, first?.Name ?? "none",
+                            first?.Entry ?? 0U, first?.IsNonAttackable ?? false,
+                            selectedObject == null
+                                ? "null"
+                                : string.Format("{0}:{1}:{2:F1}", selectedObject.Entry, selectedObject.Guid,
+                                    selectedObject.Distance),
+                            approachDestination, navDestination, inCombat);
+                    }
+
+                    return ctx;
+                }),
+                new Decorator(
+                    ctx => !roomClear && units.Count > 0 && Targeting.Instance.FirstUnit == null,
+                    new Action(ctx => MoveTankTo(units[0].Location))),
+                new Decorator(
+                    ctx => roomClear && selectedObject != null && StyxWoW.Me.IsTank() && Targeting.Instance.FirstUnit == null,
+                    CreateInteractWithNexusSphere(() => selectedObject)));
+        }
+
+        private static Composite CreateInteractWithNexusSphere(Func<WoWGameObject?> objectSelector)
+        {
+            WoWGameObject? sphere = null;
+            return new PrioritySelector(
+                ctx => sphere = objectSelector(),
+                new Decorator(
+                    ctx => sphere != null && sphere.IsValid && sphere.DistanceSqr > 16f,
+                    new Action(ctx =>
+                    {
+                        if (StyxWoW.Me?.IsTank() != true || Targeting.Instance.FirstUnit != null)
+                            return RunStatus.Failure;
+
+                        WoWPoint destination = ComputeGameObjectApproachDestination(sphere!.Entry, sphere.Location,
+                            StyxWoW.Me.Location);
+                        MoveResult moveResult = Navigator.MoveTo(
+                            destination,
+                            Math.Min(Navigator.PathPrecision, 3.0f),
+                            "Moving to " + sphere.Name);
+                        if (moveResult == MoveResult.Failed || moveResult == MoveResult.PathGenerationFailed)
+                        {
+                            Logging.WriteDiagnostic("Nexus sphere approach failed: entry={0} guid={1} result={2} destination={3}",
+                                sphere.Entry, sphere.Guid, moveResult, destination);
+                        }
+                        return RunStatus.Success;
+                    })),
+                new Decorator(
+                    ctx => sphere != null && sphere.IsValid,
+                    new Action(ctx =>
+                    {
+                        var me = StyxWoW.Me;
+                        if (me?.IsTank() != true || Targeting.Instance.FirstUnit != null)
+                            return RunStatus.Failure;
+
+                        long nowMs = Environment.TickCount64;
+                        NexusSphereProgressSnapshot snapshot = CaptureNexusSphereProgress(sphere!);
+                        NexusSphereInteractionState state = _nexusSphereInteractionTracker.GetState(sphere!.Guid);
+                        state.Observe(snapshot, nowMs);
+                        if (state.IsTerminal || state.IsAwaitingOutcome)
+                            return RunStatus.Success;
+
+                        if (Navigator.HasActivePath)
+                            Navigator.Clear();
+                        if (me.IsMoving)
+                            WoWMovement.MoveStop();
+
+                        if (!_nexusSphereInteractionTracker.TryBeginAttempt(sphere.Guid, snapshot, nowMs))
+                            return RunStatus.Success;
+
+                        try
+                        {
+                            sphere.Interact();
+                        }
+                        catch (Exception ex)
+                        {
+                            Logging.WriteDiagnostic("Nexus sphere interaction threw: entry={0} guid={1} attempt={2}/{3} error={4}",
+                                sphere.Entry, sphere.Guid, state.AttemptCount, MaxNexusSphereInteractAttempts, ex.Message);
+                            return RunStatus.Success;
+                        }
+
+                        Logging.WriteDiagnostic("Nexus sphere interaction issued: entry={0} guid={1} attempt={2}/{3}; waiting for observable progress",
+                            sphere.Entry, sphere.Guid, state.AttemptCount, MaxNexusSphereInteractAttempts);
+                        return RunStatus.Success;
+                    })));
+        }
+
         public static Composite CreateInteractWithObject(Func<WoWGameObject> objectSelector, int channelTime, bool ignoreCombat)
         {
             WoWGameObject gameObject = null;
@@ -779,7 +1159,7 @@ namespace Bots.DungeonBuddy.Helpers
                     new Action(ctx =>
                     {
                         MoveResult moveResult = Navigator.MoveTo(
-                            gameObject.Location,
+                            ComputeGameObjectApproachDestination(gameObject, StyxWoW.Me.Location),
                             Math.Min(Navigator.PathPrecision, 3.0f),
                             "Moving to " + gameObject.Name);
                         if (moveResult == MoveResult.Failed ||

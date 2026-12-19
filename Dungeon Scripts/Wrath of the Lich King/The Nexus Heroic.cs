@@ -41,9 +41,13 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                         var unit = obj as WoWUnit;
                         if (unit != null)
                         {
+                            if (unit.IsNonAttackable)
+                                return true;
                             if (unit.Entry == 26763 && unit.HasAura("Rift Shield")) // Anomalus
                                 return true;
-                            if (unit.Entry == 26793 && (unit.HasAura(48082) || unit.HasAura("Seed Pod") || unit.IsNonAttackable))
+                            if (unit.Entry == 26793 &&
+                                (unit.HasAura(48082) || unit.HasAura("Seed Pod") ||
+                                 (!unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)))
                                 return true;
                         }
                         return false;
@@ -130,24 +134,16 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
         {
             var faceTimer = new Stopwatch();
             var jumpTimer = new Stopwatch();
-            WoWGameObject sphere = null;
             WoWUnit boss = null;
             return new PrioritySelector(
                 ctx => boss = ctx as WoWUnit,
-                new Decorator(
-                    ctx => !boss.Combat && (BossManager.CurrentBoss == null || BossManager.CurrentBoss.Entry == 26723),
-                    new PrioritySelector(
-                        ctx => sphere =
-                               ObjectManager.GetObjectsOfType<WoWGameObject>().Where(
-                                   o => (o.Entry == 188526 || o.Entry == 188527 || o.Entry == 188528) && o.CanUse()).OrderBy(
-                                       o => o.DistanceSqr).FirstOrDefault(),
-                        // clear the room, 
-                        ScriptHelpers.CreateClearArea(() => boss.Location, 60, u => u != boss),
-                        // interact with the spheres.
-                        new Decorator(
-                            ctx => StyxWoW.Me.IsTank() && sphere != null && Targeting.Instance.FirstUnit == null,
-                            ScriptHelpers.CreateInteractWithObject(() => sphere))
-                        )),
+                ScriptHelpers.CreateClearAreaThenInteractWithObjects(
+                    () => boss.Location,
+                    60,
+                    u => u != boss && !u.IsNonAttackable,
+                    ScriptHelpers.SelectNexusSphereToInteract,
+                    u => u != boss,
+                    () => !boss.Combat && (BossManager.CurrentBoss == null || BossManager.CurrentBoss.Entry == 26723)),
                 new Decorator(
                     ctx => boss.Combat,
                     new PrioritySelector(

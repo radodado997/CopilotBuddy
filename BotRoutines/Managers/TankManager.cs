@@ -32,6 +32,44 @@ namespace Singular.Managers
         public List<WoWUnit> NeedToTaunt { get; private set; }
 
         public static readonly WaitTimer TargetingTimer = new WaitTimer(TimeSpan.FromSeconds(1));
+        private const uint NexusMapId = 576U;
+        private const uint CrystallineFrayerEntry = 26793U;
+        private static long _lastNexusFrayerFilterLogMs;
+
+        internal static bool ShouldExcludeNexusFrayerFromTankTargeting(
+            bool partyGrindDungeonActive,
+            uint mapId,
+            uint entry,
+            bool inCombat = false,
+            bool isSeedPod = false,
+            bool hasEngagedNonFrayerInCombat = false)
+        {
+            if (!partyGrindDungeonActive || mapId != NexusMapId || entry != CrystallineFrayerEntry)
+                return false;
+            if (isSeedPod || !inCombat)
+                return true;
+            return hasEngagedNonFrayerInCombat;
+        }
+
+        private static void LogNexusFrayerTankTargetExcluded(WoWUnit unit)
+        {
+            long nowMs = Environment.TickCount64;
+            if (nowMs - _lastNexusFrayerFilterLogMs < 2000L)
+                return;
+            _lastNexusFrayerFilterLogMs = nowMs;
+
+            try
+            {
+                Logging.WriteDiagnostic(
+                    "[Dungeon Tank Decision] target-filter=exclude source=TankManager guid={0} entry={1} combat={2}",
+                    unit.Guid,
+                    unit.Entry,
+                    unit.Combat);
+            }
+            catch
+            {
+            }
+        }
 
         protected override List<WoWObject> GetInitialObjectList()
         {
@@ -40,6 +78,33 @@ namespace Singular.Managers
 
         protected override void DefaultRemoveTargetsFilter(List<WoWObject> units)
         {
+            bool partyGrindDungeonActive = Styx.PartyGrind.SquadContext.IsActive &&
+                Styx.PartyGrind.SquadContext.IsDungeonModeActive;
+            uint mapId = StyxWoW.Me.MapId;
+            bool hasEngagedNonFrayerInCombat = false;
+            if (partyGrindDungeonActive && mapId == NexusMapId)
+            {
+                for (int j = 0; j < units.Count; j++)
+                {
+                    if (!units[j].IsValid)
+                        continue;
+                    WoWUnit other = units[j].ToUnit();
+                    if (other.Entry != CrystallineFrayerEntry &&
+                        !other.IsFriendly && !other.IsPlayer && !other.Dead && !other.IsPet &&
+                        other.Attackable && other.CanSelect && !other.IsNonAttackable &&
+                        other.Combat &&
+                        (other.IsTargetingMyPartyMember || other.IsTargetingMeOrPet || other.TaggedByMe) &&
+                        other.DistanceSqr <= 40 * 40 &&
+                        !Unit.IgnoreMobs.Contains(other.Entry) &&
+                        !CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.IsCrowdControlDisqualifyingTarget(other) &&
+                        !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsUnitTemporarilyUnattackable(other))
+                    {
+                        hasEngagedNonFrayerInCombat = true;
+                        break;
+                    }
+                }
+            }
+
             for (int i = units.Count - 1; i >= 0; i--)
             {
                 if (!units[i].IsValid)
@@ -49,6 +114,21 @@ namespace Singular.Managers
                 }
 
                 WoWUnit u = units[i].ToUnit();
+
+                bool isSeedPod = u.Entry == CrystallineFrayerEntry &&
+                    (u.HasAura(48082) || u.HasAura("Seed Pod") || u.IsNonAttackable);
+                if (ShouldExcludeNexusFrayerFromTankTargeting(
+                    partyGrindDungeonActive,
+                    mapId,
+                    u.Entry,
+                    u.Combat,
+                    isSeedPod,
+                    hasEngagedNonFrayerInCombat))
+                {
+                    units.RemoveAt(i);
+                    LogNexusFrayerTankTargetExcluded(u);
+                    continue;
+                }
 
                 if (u.IsFriendly || u.Dead || u.IsPet || !u.Combat ||
                     CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.IsCrowdControlDisqualifyingTarget(u) ||

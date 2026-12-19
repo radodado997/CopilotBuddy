@@ -26,6 +26,19 @@ namespace CopilotBuddy.PartyGrind.Tests
             BossManager.Reset();
         }
 
+        [Fact]
+        public void LfgProposalFailure_IsIgnoredOutsideWorldAndDuringPendingSuccess()
+        {
+            Assert.False(LfgManager.ShouldHandleProposalFailed(
+                isInWorld: false, proposalSucceeded: false, postProposalTimerFinished: true));
+            Assert.False(LfgManager.ShouldHandleProposalFailed(
+                isInWorld: true, proposalSucceeded: true, postProposalTimerFinished: false));
+            Assert.True(LfgManager.ShouldHandleProposalFailed(
+                isInWorld: true, proposalSucceeded: true, postProposalTimerFinished: true));
+            Assert.True(LfgManager.ShouldHandleProposalFailed(
+                isInWorld: true, proposalSucceeded: false, postProposalTimerFinished: false));
+        }
+
         private static SquadSettings CreateLfgSettings(SquadDungeonEntryMode mode = SquadDungeonEntryMode.LfgRandomNormal) =>
             new()
             {

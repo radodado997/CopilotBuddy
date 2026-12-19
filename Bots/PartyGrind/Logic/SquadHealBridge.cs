@@ -836,7 +836,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
 
             WoWUnit? target = ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid);
-            if (target == null || !target.IsValid || target.Dead || !target.Attackable || target.IsFriendly)
+            if (target == null || !target.IsValid || target.Dead || !target.Attackable || target.IsFriendly ||
+                SquadTankBridge.IsExcludedNexusFrayerUnit(target))
                 return false;
 
             if (target.Distance > 30f || !target.InLineOfSpellSight)

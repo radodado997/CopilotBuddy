@@ -554,6 +554,10 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(
                 DungeonTankFollowAction.Move,
                 PartyGrindBot.EvaluateDungeonTankFollowAction(
+                    SquadRole.Healer, distanceToTank: 20.25f, tankInLineOfSight: true, standoffDistance: 22f, maxPullGatherDistance: 24f));
+            Assert.Equal(
+                DungeonTankFollowAction.Move,
+                PartyGrindBot.EvaluateDungeonTankFollowAction(
                     SquadRole.Healer, distanceToTank: 21.0f, tankInLineOfSight: true, standoffDistance: 22f, maxPullGatherDistance: 24f));
             Assert.Equal(
                 DungeonTankFollowAction.Stop,
@@ -1255,6 +1259,45 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(PartyGrindBot.ShouldFollowerRunToTankWithAggro(isDungeon: true, distanceToTank: 155f, pathSafeFromIdleHostiles: true));
             Assert.False(PartyGrindBot.ShouldFollowerRunToTankWithAggro(isDungeon: true, distanceToTank: 40f, pathSafeFromIdleHostiles: false));
             Assert.True(PartyGrindBot.ShouldFollowerRunToTankWithAggro(isDungeon: true, distanceToTank: 40f, pathSafeFromIdleHostiles: true));
+        }
+
+        [Fact]
+        public void NexusCrystallineFrayer_TankTargetingExclusion_IsScopedToPartyGrindNexusDungeon()
+        {
+            string? dir = AppContext.BaseDirectory;
+            string? repoRoot = null;
+            while (!string.IsNullOrEmpty(dir))
+            {
+                if (Directory.Exists(Path.Combine(dir, "BotRoutines")) &&
+                    File.Exists(Path.Combine(dir, "CopilotBuddy.csproj")))
+                {
+                    repoRoot = dir;
+                    break;
+                }
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+
+            Assert.NotNull(repoRoot);
+            var collection = new Styx.Helpers.ClassCollection<Styx.Combat.CombatRoutine.CombatRoutine>();
+            collection.CompileAndLoadFrom(Path.Combine(repoRoot!, "BotRoutines"), out _);
+            Assert.NotEmpty(collection);
+
+            var tankManager = collection
+                .Select(r => r.GetType().Assembly.GetType("Singular.Managers.TankManager"))
+                .FirstOrDefault(t => t != null);
+            Assert.NotNull(tankManager);
+            var shouldExclude = tankManager!.GetMethod(
+                "ShouldExcludeNexusFrayerFromTankTargeting",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            Assert.NotNull(shouldExclude);
+
+            Assert.Equal(true, shouldExclude!.Invoke(null, new object[] { true, 576U, 26793U, false, false, false }));
+            Assert.Equal(true, shouldExclude.Invoke(null, new object[] { true, 576U, 26793U, true, true, false }));
+            Assert.Equal(true, shouldExclude.Invoke(null, new object[] { true, 576U, 26793U, true, false, true }));
+            Assert.Equal(false, shouldExclude.Invoke(null, new object[] { true, 576U, 26793U, true, false, false }));
+            Assert.Equal(false, shouldExclude.Invoke(null, new object[] { false, 576U, 26793U, false, false, false }));
+            Assert.Equal(false, shouldExclude.Invoke(null, new object[] { true, 574U, 26793U, false, false, false }));
+            Assert.Equal(false, shouldExclude.Invoke(null, new object[] { true, 576U, 26794U, false, false, false }));
         }
 
         [Fact]

@@ -71,9 +71,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private bool _isHardBacktracking;
         private long _waitingSinceUtcMs;
         private long _notWaitingSinceUtcMs;
+        private long _softWaitEscalationSinceUtcMs;
         private bool _isWaitingForFollowerDebounced;
 
         private const long DistanceDebounceMs = 2000L;
+        internal const long SoftWaitToBacktrackEscalationMs = 15000L;
+        internal const long ActiveRitualProvisionTimeoutMs = 25000L;
         private const long UnreachableCorpseReleaseGraceMs = 5000L;
         private const float MaxResurrectionReach3dDistance = 55f;
         private const float MaxResurrectionVerticalDistance = 25f;
@@ -151,6 +154,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private bool _wasAnyInCombat;
         private long _resWaitStartedUtcMs;
         private long _unreachableCorpseWaitStartedUtcMs;
+        private string _unreachableCorpseWaitKey = string.Empty;
         private string _resWaitMemberKey = string.Empty;
         private bool _inCorpseRun;
         private bool _migratingZone;
@@ -163,6 +167,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private string _activeProvisioner = string.Empty;
         private string _activeTradeTarget = string.Empty;
         private long _provisionStartedUtcMs;
+        private bool _provisionUsedRitualWindow;
         private SquadPhase? _lastLoggedPhase;
         private bool _assignedFood, _assignedDrink, _assignedHealthstone, _assignedDungeonItems;
         private uint _assignedDungeonId;
@@ -190,6 +195,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _isHardBacktracking = false;
             _waitingSinceUtcMs = 0;
             _notWaitingSinceUtcMs = 0;
+            _softWaitEscalationSinceUtcMs = 0;
             _isWaitingForFollowerDebounced = false;
             MaxFollowerDistance = 0f;
             _inTownRun = false;
@@ -203,6 +209,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _wasAnyInCombat = false;
             _resWaitStartedUtcMs = 0;
             _unreachableCorpseWaitStartedUtcMs = 0;
+            _unreachableCorpseWaitKey = string.Empty;
             _resWaitMemberKey = string.Empty;
             _inCorpseRun = false;
             _migratingZone = false;
@@ -211,6 +218,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _activeProvisioner = string.Empty;
             _activeTradeTarget = string.Empty;
             _provisionStartedUtcMs = 0;
+            _provisionUsedRitualWindow = false;
             _assignedFood = _assignedDrink = _assignedHealthstone = _assignedDungeonItems = false;
             _assignedDungeonId = 0;
             _townRunRequestedByName = string.Empty;
@@ -218,6 +226,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _townRunRequestedUtcMs = 0;
             _townRunRequestAckUtcMs.Clear();
         }
+
+        internal static bool ShouldSelectRestingPhase(bool anyNeedsRest, bool pullCommitActive) =>
+            anyNeedsRest && !pullCommitActive;
 
         /// <summary>
         /// Evaluates one coordinator tick using purely provided inputs and returns the broadcastable
@@ -420,6 +431,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             // 5. Evaluate combat, death/resurrection, looting, resting, provisioning, town run.
             bool anyInCombat = rosterStates.Any(m => SquadPrePullCrowdControl.CountsAsActiveCombat(m.IsInCombat, m.PrePullCcTargetGuid));
+            if (!IsPausedManually && isDungeonMode && !anyInCombat && _isWaitingForFollowerDebounced && maxFollowerDist > settings.ResumeDistance)
+            {
+                if (_softWaitEscalationSinceUtcMs == 0)
+                    _softWaitEscalationSinceUtcMs = nowUtcMs;
+                else if (!_isHardBacktracking && nowUtcMs - _softWaitEscalationSinceUtcMs >= SoftWaitToBacktrackEscalationMs)
+                    _isHardBacktracking = true;
+            }
+            else
+            {
+                _softWaitEscalationSinceUtcMs = 0;
+            }
             bool anyDead = rosterStates.Any(m => m.IsDead || m.IsGhost);
             bool allDead = rosterStates.Count > 0 && rosterStates.All(m => m.IsDead || m.IsGhost);
             bool hasLivingResCapable = rosterStates.Any(m =>
@@ -491,6 +513,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 _resWaitStartedUtcMs = 0;
                 _unreachableCorpseWaitStartedUtcMs = 0;
+                _unreachableCorpseWaitKey = string.Empty;
                 _resWaitMemberKey = string.Empty;
                 _inCorpseRun = false;
             }
@@ -498,12 +521,27 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool allDeadMembersUnreachable = isDungeonMode && anyDead && !allDead && !anyInCombat && !rosterIncomplete &&
                 AreAllDeadMembersUnreachableForResurrection(rosterStates);
 
+            string currentUnreachableKey = allDeadMembersUnreachable
+                ? string.Join(",", rosterStates
+                    .Where(m => m.IsDead && !m.IsGhost)
+                    .OrderBy(m => m.CharacterName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(m => m.Guid)
+                    .Select(m => $"{m.CharacterName?.Trim()}|{m.Guid}"))
+                : string.Empty;
+            bool regularResTimeoutExceeded = _resWaitStartedUtcMs > 0 &&
+                (nowUtcMs - _resWaitStartedUtcMs) >= Math.Max(5, settings.WaitForPartyRessSeconds) * 1000L;
+            if (!string.Equals(currentUnreachableKey, _unreachableCorpseWaitKey, StringComparison.Ordinal))
+            {
+                _unreachableCorpseWaitKey = currentUnreachableKey;
+                _unreachableCorpseWaitStartedUtcMs = 0L;
+                if (_inCorpseRun && !allDead && hasLivingResCapable && !regularResTimeoutExceeded)
+                    _inCorpseRun = false;
+            }
+
             bool unreachableRessTimeoutExceeded = ShouldTriggerUnreachableCorpseRelease(
                 allDeadMembersUnreachable, ref _unreachableCorpseWaitStartedUtcMs, nowUtcMs);
 
-            bool resTimeoutExceeded = unreachableRessTimeoutExceeded ||
-                (_resWaitStartedUtcMs > 0 &&
-                 (nowUtcMs - _resWaitStartedUtcMs) >= Math.Max(5, settings.WaitForPartyRessSeconds) * 1000L);
+            bool resTimeoutExceeded = unreachableRessTimeoutExceeded || regularResTimeoutExceeded;
 
             if (!rosterIncomplete &&
                 (allDead || (anyDead && !hasLivingResCapable && !anyInCombat) || resTimeoutExceeded))
@@ -725,9 +763,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     dungeon?.ActiveDungeonId ?? 0U,
                     dungeon?.EffectiveTankGuid ?? (settings.Role == SquadRole.TankLeader ? leaderLocal.Guid : 0UL),
                     lootClear,
-                    anyInsideDungeon);
+                    anyInsideDungeon,
+                    anyInsideDungeon && leaderLocal.IsInsideDungeon && leaderLocal.HasValidMap ? leaderLocal.MapId : (uint?)null);
             }
 
+            bool pullCommitActive = SquadContext.IsActivePullCommit(nowUtcMs);
             SquadPhase phase;
             string pauseReason = string.Empty;
             if (IsPausedManually)
@@ -806,7 +846,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     phase = SquadPhase.TownRun;
                 }
-                else if (anyNeedsRest)
+                else if (ShouldSelectRestingPhase(anyNeedsRest, pullCommitActive))
                 {
                     phase = SquadPhase.Resting;
                 }
@@ -849,7 +889,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 phase = SquadPhase.Provisioning;
             }
-            else if (anyNeedsRest)
+            else if (ShouldSelectRestingPhase(anyNeedsRest, pullCommitActive))
             {
                 phase = SquadPhase.Resting;
             }
@@ -1575,6 +1615,38 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return rosterStates.Count(m => !m.IsDead && !m.IsGhost && (m.WantsFood || m.WantsDrink)) >= 2;
         }
 
+        internal static bool AreProvisionParticipantsOnExpectedMap(
+            bool isDungeonMode,
+            bool anyInsideDungeon,
+            uint? expectedDungeonMapId,
+            SquadMemberState provider,
+            SquadMemberState receiver)
+        {
+            if (provider.MapId != receiver.MapId)
+                return false;
+            if (!isDungeonMode || !anyInsideDungeon)
+                return true;
+            if (!provider.IsInsideDungeon || !receiver.IsInsideDungeon)
+                return false;
+            return !expectedDungeonMapId.HasValue || provider.MapId == expectedDungeonMapId.Value;
+        }
+
+        internal static long ResolveProvisionTimeoutMs(
+            long baseTimeoutMs,
+            bool assignedFoodOrDrink,
+            bool assignedHealthstone,
+            bool providerBusy,
+            bool ritualPending,
+            bool receiverStillNeeds,
+            bool usedRitualWindow = false)
+        {
+            if (ritualPending || usedRitualWindow)
+                return Math.Max(baseTimeoutMs, ActiveRitualProvisionTimeoutMs);
+            if ((assignedFoodOrDrink || assignedHealthstone) && providerBusy && receiverStillNeeds)
+                return Math.Max(baseTimeoutMs, ActiveRitualProvisionTimeoutMs);
+            return baseTimeoutMs;
+        }
+
         private void EvaluateProvisioningArbitration(
             SquadSettings settings,
             List<SquadMemberState> rosterStates,
@@ -1584,7 +1656,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             uint activeDungeonId = 0U,
             ulong effectiveTankGuid = 0UL,
             bool allowDungeonItems = false,
-            bool anyInsideDungeon = false)
+            bool anyInsideDungeon = false,
+            uint? expectedDungeonMapId = null)
         {
             if (!allowFoodAndDrink && (_assignedFood || _assignedDrink))
             {
@@ -1592,7 +1665,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 SquadPartySyncService.MarkActivity();
             }
 
-            long timeoutMs = Math.Max(4, settings.TradeOfferTimeoutSeconds + 3) * 1000L;
+            long baseTimeoutMs = Math.Max(4, settings.TradeOfferTimeoutSeconds + 3) * 1000L;
 
             if (!string.IsNullOrEmpty(_activeProvisioner))
             {
@@ -1600,6 +1673,26 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 var recv = string.IsNullOrEmpty(_activeTradeTarget)
                     ? null
                     : rosterStates.FirstOrDefault(m => string.Equals(m.CharacterName, _activeTradeTarget, StringComparison.OrdinalIgnoreCase));
+
+                bool ritualPending = (_assignedHealthstone && prov?.IsHealthstoneRitualPending == true) ||
+                    ((_assignedFood || _assignedDrink) && prov?.IsRefreshmentRitualPending == true);
+                bool receiverNeedsAssigned = recv != null && ((_assignedFood && recv.WantsFood) ||
+                    (_assignedDrink && recv.WantsDrink) || (_assignedHealthstone && recv.WantsHealthstone));
+                if (ritualPending)
+                    _provisionUsedRitualWindow = true;
+                bool activePreparation = _provisionUsedRitualWindow ||
+                    prov?.IsProvisioningBusy == true ||
+                    recv?.IsProvisioningBusy == true;
+                long timeoutMs = _assignedDungeonItems
+                    ? baseTimeoutMs
+                    : ResolveProvisionTimeoutMs(
+                        baseTimeoutMs,
+                        _assignedFood || _assignedDrink,
+                        _assignedHealthstone,
+                        activePreparation,
+                        ritualPending,
+                        receiverNeedsAssigned,
+                        _provisionUsedRitualWindow);
 
                 if (_provisionDiagnostic.TryAcquire(nowUtcMs))
                 {
@@ -1609,12 +1702,23 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[PartyGrind Provision Diagnostic] assignment: utcMs={0} provider={1} receiver={2} elapsedMs={3} timeoutMs={4} food={5} drink={6} healthstone={7} dungeonItems={8} dungeonId={9} providerPresent={10} providerBusy={11} ritualPending={12} providerMap={13} receiverPresent={14} receiverMap={15} receiverBags={16} wantsFood={17} wantsDrink={18} wantsHealthstone={19} distance={20} allowFoodDrink={21} allowDungeonItems={22} receiverResting={23} receiverMounted={24}",
                         nowUtcMs, _activeProvisioner, _activeTradeTarget, Math.Max(0L, nowUtcMs - _provisionStartedUtcMs), timeoutMs,
                         _assignedFood, _assignedDrink, _assignedHealthstone, _assignedDungeonItems, _assignedDungeonId,
-                        prov != null, prov?.IsProvisioningBusy, prov?.IsHealthstoneRitualPending, prov?.MapId,
+                        prov != null, prov?.IsProvisioningBusy, ritualPending, prov?.MapId,
                         recv != null, recv?.MapId, recv?.FreeBagSlots, recv?.WantsFood, recv?.WantsDrink, recv?.WantsHealthstone,
                         distance, allowFoodAndDrink, allowDungeonItems, recv?.IsResting, recv?.IsMounted));
                 }
 
-                bool ritualHardCapExceeded = (nowUtcMs - _provisionStartedUtcMs) > Math.Max(timeoutMs, 20000L);
+                if (!_assignedDungeonItems &&
+                    (prov == null || recv == null ||
+                     !AreProvisionParticipantsOnExpectedMap(isDungeonMode, anyInsideDungeon, expectedDungeonMapId, prov, recv)))
+                {
+                    Logging.WriteDebug("[PartyGrind Provision] Released '{0}' -> '{1}' (participants no longer on expected map)",
+                        _activeProvisioner, _activeTradeTarget);
+                    SquadPartySyncService.MarkActivity();
+                    ClearProvisioning();
+                }
+                else
+                {
+                bool ritualHardCapExceeded = (nowUtcMs - _provisionStartedUtcMs) > Math.Max(timeoutMs, ActiveRitualProvisionTimeoutMs);
                 if (!ritualHardCapExceeded && _assignedHealthstone && recv != null && prov?.IsHealthstoneRitualPending == true)
                     return;
 
@@ -1672,6 +1776,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     bool stillNeeded = prov != null && (prov.IsProvisioningBusy || (recv?.IsProvisioningBusy == true) || receiverStillNeeds);
 
                     bool healthstoneSupplyLost = _assignedHealthstone &&
+                        receiverStillNeeds &&
                         (prov == null || (!prov.IsProvisioningBusy &&
                             (recv == null || !CanProvideHealthstoneTo(prov, recv))));
 
@@ -1711,6 +1816,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         SquadPartySyncService.MarkActivity();
                         ClearProvisioning();
                     }
+                }
                 }
             }
 
@@ -1767,7 +1873,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     var target = rosterStates.FirstOrDefault(m =>
                         !m.IsDead && !m.IsGhost &&
                         !string.Equals(m.CharacterName, mage.CharacterName, StringComparison.OrdinalIgnoreCase) &&
-                        m.MapId == mage.MapId &&
+                        AreProvisionParticipantsOnExpectedMap(isDungeonMode, anyInsideDungeon, expectedDungeonMapId, mage, m) &&
                         magePos.Distance(new WoWPoint(m.X, m.Y, m.Z)) <= 40f &&
                         m.FreeBagSlots >= 2 &&
                         ((mage.CanProvideMageFood && m.WantsFood) || (mage.CanProvideMageDrink && m.WantsDrink)) &&
@@ -1797,7 +1903,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     var target = rosterStates.FirstOrDefault(m =>
                         !m.IsDead && !m.IsGhost &&
                         !string.Equals(m.CharacterName, warlock.CharacterName, StringComparison.OrdinalIgnoreCase) &&
-                        m.MapId == warlock.MapId &&
+                        AreProvisionParticipantsOnExpectedMap(isDungeonMode, anyInsideDungeon, expectedDungeonMapId, warlock, m) &&
                         lockPos.Distance(new WoWPoint(m.X, m.Y, m.Z)) <= 40f &&
                         m.FreeBagSlots >= 2 &&
                         m.WantsHealthstone && CanProvideHealthstoneTo(warlock, m) &&
@@ -1836,6 +1942,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _activeProvisioner = string.Empty;
             _activeTradeTarget = string.Empty;
             _provisionStartedUtcMs = 0;
+            _provisionUsedRitualWindow = false;
             _assignedFood = _assignedDrink = _assignedHealthstone = _assignedDungeonItems = false;
             _assignedDungeonId = 0;
         }
