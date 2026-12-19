@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Singular.Helpers;
 using Singular.Managers;
@@ -161,7 +161,10 @@ namespace Singular.Utilities
                     else if (e.Args[11].ToString() == "IMMUNE")
                     {
                         WoWUnit unit = e.DestUnit;
-                        if (unit != null && !unit.IsPlayer)
+                        if (unit != null && !unit.IsPlayer &&
+                            unit.Entry != 26793 &&
+                            unit.Entry != 26763 &&
+                            !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.HasTemporarySpellImmunityAura(unit))
                         {
                             Logger.WriteDebug("{0} is immune to {1} spell school", unit.Name,e.SpellSchool);
                             SpellImmunityManager.Add(unit.Entry, e.SpellSchool);

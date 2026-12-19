@@ -55,10 +55,7 @@ namespace Singular.ClassSpecific.Warlock
 
         private static IEnumerable<WoWUnit> GetEngagedInstanceUnits()
         {
-            return Unit.NearbyUnfriendlyUnits.Where(u =>
-                u.Combat &&
-                !u.IsCrowdControlled() &&
-                (u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember));
+            return Unit.GetEngagedInstanceUnits();
         }
 
         private static bool ShouldCastFelguardCleave(bool requireCombat)
@@ -325,7 +322,7 @@ namespace Singular.ClassSpecific.Warlock
                             "Seed of Corruption",
                             true,
                             ret => GetEngagedInstanceUnits()
-                                .FirstOrDefault(u => !u.HasMyAura("Seed of Corruption") && u.InLineOfSpellSight && u.DistanceSqr <= 30 * 30),
+                                .FirstOrDefault(u => Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Seed of Corruption") && u.InLineOfSpellSight && u.DistanceSqr <= 30 * 30),
                             ret => SpellManager.HasSpell("Seed of Corruption") && StyxWoW.Me.ManaPercent > 20),
                         Spell.CastOnGround(
                             "Rain of Fire",
@@ -342,7 +339,7 @@ namespace Singular.ClassSpecific.Warlock
                             "Corruption",
                             true,
                             ret => GetEngagedInstanceUnits()
-                                .FirstOrDefault(u => u.HealthPercent > 30 && !u.HasMyAura("Corruption") && u.InLineOfSpellSight && u.DistanceSqr <= 30 * 30),
+                                .FirstOrDefault(u => u.HealthPercent > 30 && Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Corruption") && u.InLineOfSpellSight && u.DistanceSqr <= 30 * 30),
                             ret => GetEngagedInstanceUnits().Count(u => u.HasMyAura("Corruption")) < 3)
                         )),
 

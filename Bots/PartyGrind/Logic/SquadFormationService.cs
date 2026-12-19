@@ -235,6 +235,120 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 tankPos.Z);
         }
 
+        private static bool TryResolveNextBreadcrumbTarget(
+            WoWPoint memberPos,
+            SquadLeaderState leader,
+            SquadTravelProgress? progress,
+            float arrivalRadius,
+            float triggerLeaderDistance,
+            out List<SquadBreadcrumb> route,
+            out WoWPoint nextTarget)
+        {
+            nextTarget = WoWPoint.Zero;
+            if (leader.Breadcrumbs == null || leader.Breadcrumbs.Count == 0)
+            {
+                route = new List<SquadBreadcrumb>();
+                return false;
+            }
+
+            route = leader.Breadcrumbs.Where(b => b.MapId == leader.MapId).ToList();
+            int routeGeneration = route.Count > 0 ? route[^1].RouteGeneration : 0;
+            bool routeTrimmedPastProgress = progress != null && route.Count > 0 &&
+                progress.LastReachedSequence > route[^1].Sequence;
+            if (progress != null && (progress.MapId != leader.MapId || progress.LeaderGuid != leader.LeaderGuid ||
+                                     progress.RouteGeneration != routeGeneration || routeTrimmedPastProgress))
+            {
+                progress.LastReachedSequence = 0;
+                progress.MapId = leader.MapId;
+                progress.LeaderGuid = leader.LeaderGuid;
+                progress.RouteGeneration = routeGeneration;
+            }
+
+            int nearest = -1;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < route.Count; i++)
+            {
+                var bc = route[i];
+                if (bc.RouteGeneration != routeGeneration)
+                    continue;
+                if (progress != null && bc.Sequence <= progress.LastReachedSequence)
+                    continue;
+                float d = memberPos.Distance(new WoWPoint(bc.X, bc.Y, bc.Z));
+                if (d <= bestDist)
+                {
+                    nearest = i;
+                    bestDist = d;
+                }
+            }
+
+            bool hasFarUnreachedSegment = nearest >= 0 && bestDist > 60f;
+            bool teleportedBackFromTail = nearest < 0 && route.Count > 0 &&
+                memberPos.Distance(new WoWPoint(route[^1].X, route[^1].Y, route[^1].Z)) > 60f;
+            if (progress != null && progress.LastReachedSequence > 0 && (hasFarUnreachedSegment || teleportedBackFromTail))
+            {
+                int rewindNearest = -1;
+                float rewindBestDist = float.MaxValue;
+                for (int i = 0; i < route.Count; i++)
+                {
+                    var bc = route[i];
+                    if (bc.RouteGeneration != routeGeneration || bc.Sequence > progress.LastReachedSequence)
+                        continue;
+                    float d = memberPos.Distance(new WoWPoint(bc.X, bc.Y, bc.Z));
+                    if (d <= 25f && d < rewindBestDist)
+                    {
+                        rewindBestDist = d;
+                        rewindNearest = i;
+                    }
+                }
+                if (rewindNearest >= 0)
+                {
+                    if (rewindNearest + 1 < route.Count &&
+                        route[rewindNearest + 1].RouteGeneration == routeGeneration)
+                    {
+                        var curPt = new WoWPoint(route[rewindNearest].X, route[rewindNearest].Y, route[rewindNearest].Z);
+                        var nextPt = new WoWPoint(route[rewindNearest + 1].X, route[rewindNearest + 1].Y, route[rewindNearest + 1].Z);
+                        float segX = nextPt.X - curPt.X;
+                        float segY = nextPt.Y - curPt.Y;
+                        float segZ = nextPt.Z - curPt.Z;
+                        float segLenSq = segX * segX + segY * segY + segZ * segZ;
+                        if (segLenSq > 0.01f)
+                        {
+                            float dot = (memberPos.X - curPt.X) * segX +
+                                        (memberPos.Y - curPt.Y) * segY +
+                                        (memberPos.Z - curPt.Z) * segZ;
+                            float nextDist = memberPos.Distance(nextPt);
+                            if (dot > 0f && dot <= segLenSq && nextDist <= 25f)
+                            {
+                                rewindNearest++;
+                                rewindBestDist = nextDist;
+                            }
+                        }
+                    }
+
+                    progress.LastReachedSequence = rewindNearest > 0 ? route[rewindNearest - 1].Sequence : 0;
+                    nearest = rewindNearest;
+                    bestDist = rewindBestDist;
+                }
+            }
+
+            if (progress != null && nearest >= 0 && bestDist < arrivalRadius)
+                progress.LastReachedSequence = route[nearest].Sequence;
+
+            float distToLeader = memberPos.Distance(new WoWPoint(leader.X, leader.Y, leader.Z));
+            if (distToLeader > triggerLeaderDistance && route.Count > 0)
+            {
+                int next = bestDist < arrivalRadius ? nearest + 1 : nearest;
+                if (next >= 0 && next < route.Count)
+                {
+                    var chosen = route[next];
+                    nextTarget = new WoWPoint(chosen.X, chosen.Y, chosen.Z);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>
         /// Computes travel formation follow point using leader breadcrumbs and a small slot offset
         /// so 3–5 clients travel naturally in column/stagger without stacking on one coordinate.
@@ -248,49 +362,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var leaderPos = new WoWPoint(leader.X, leader.Y, leader.Z);
             WoWPoint baseAnchor = leaderPos;
 
-            if (leader.Breadcrumbs != null && leader.Breadcrumbs.Count > 0)
-            {
-                // Track route progress on every pulse, even while in close formation,
-                // so a follower that later falls behind resumes after the last breadcrumb
-                // it actually reached.
-                var route = leader.Breadcrumbs.Where(b => b.MapId == leader.MapId).ToList();
-                int routeGeneration = route.Count > 0 ? route[^1].RouteGeneration : 0;
-                if (progress != null && (progress.MapId != leader.MapId || progress.LeaderGuid != leader.LeaderGuid ||
-                                         progress.RouteGeneration != routeGeneration))
-                {
-                    progress.LastReachedSequence = 0;
-                    progress.MapId = leader.MapId;
-                    progress.LeaderGuid = leader.LeaderGuid;
-                    progress.RouteGeneration = routeGeneration;
-                }
-                int nearest = -1;
-                float bestDist = float.MaxValue;
-                for (int i = 0; i < route.Count; i++)
-                {
-                    var bc = route[i];
-                    if (bc.RouteGeneration != routeGeneration) continue;
-                    if (progress != null && bc.Sequence <= progress.LastReachedSequence) continue;
-                    float d = memberPos.Distance(new WoWPoint(bc.X, bc.Y, bc.Z));
-                    if (d <= bestDist)
-                    {
-                        nearest = i;
-                        bestDist = d;
-                    }
-                }
-                if (progress != null && nearest >= 0 && bestDist < 5f)
-                    progress.LastReachedSequence = route[nearest].Sequence;
-
-                float distToLeader = memberPos.Distance(leaderPos);
-                if (distToLeader > 22f)
-                {
-                    int next = bestDist < 5f ? nearest + 1 : nearest;
-                    if (next >= 0 && next < route.Count)
-                    {
-                        var chosen = route[next];
-                        return new WoWPoint(chosen.X, chosen.Y, chosen.Z);
-                    }
-                }
-            }
+            if (TryResolveNextBreadcrumbTarget(memberPos, leader, progress, 5f, 22f, out _, out WoWPoint crumbTarget))
+                return crumbTarget;
 
             float backAngle = leader.Facing + MathF.PI;
             float dirX = MathF.Cos(backAngle);
@@ -329,71 +402,30 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             float desiredTrail = 2.8f + clampedSlot * 1.9f;
             float lateral = (clampedSlot % 2 == 0 ? 1f : -1f) * Math.Min(1.1f, 0.55f + (clampedSlot / 2) * 0.45f);
 
-            if (leader.Breadcrumbs != null && leader.Breadcrumbs.Count > 0)
+            if (TryResolveNextBreadcrumbTarget(memberPos, leader, progress, 4.5f, 16f, out var route, out WoWPoint crumbTarget))
+                return crumbTarget;
+
+            if (route.Count >= 1)
             {
-                var route = leader.Breadcrumbs.Where(b => b.MapId == leader.MapId).ToList();
-                int routeGeneration = route.Count > 0 ? route[^1].RouteGeneration : 0;
-                if (progress != null && (progress.MapId != leader.MapId || progress.LeaderGuid != leader.LeaderGuid ||
-                                         progress.RouteGeneration != routeGeneration))
+                for (int i = route.Count - 1; i >= 0; i--)
                 {
-                    progress.LastReachedSequence = 0;
-                    progress.MapId = leader.MapId;
-                    progress.LeaderGuid = leader.LeaderGuid;
-                    progress.RouteGeneration = routeGeneration;
-                }
-
-                int nearest = -1;
-                float bestDist = float.MaxValue;
-                for (int i = 0; i < route.Count; i++)
-                {
-                    var bc = route[i];
-                    if (bc.RouteGeneration != routeGeneration)
-                        continue;
-                    if (progress != null && bc.Sequence <= progress.LastReachedSequence)
-                        continue;
-                    float d = memberPos.Distance(new WoWPoint(bc.X, bc.Y, bc.Z));
-                    if (d <= bestDist)
+                    var bcPt = new WoWPoint(route[i].X, route[i].Y, route[i].Z);
+                    float dLeader = leaderPos.Distance(bcPt);
+                    if (dLeader >= desiredTrail * 0.7f && dLeader <= desiredTrail + 6.0f)
                     {
-                        nearest = i;
-                        bestDist = d;
-                    }
-                }
-
-                if (progress != null && nearest >= 0 && bestDist < 4.5f)
-                    progress.LastReachedSequence = route[nearest].Sequence;
-
-                if (memberPos.Distance(leaderPos) > 16f && route.Count > 0)
-                {
-                    int next = bestDist < 4.5f ? nearest + 1 : nearest;
-                    if (next >= 0 && next < route.Count)
-                    {
-                        var chosen = route[next];
-                        return new WoWPoint(chosen.X, chosen.Y, chosen.Z);
-                    }
-                }
-
-                if (route.Count >= 1)
-                {
-                    for (int i = route.Count - 1; i >= 0; i--)
-                    {
-                        var bcPt = new WoWPoint(route[i].X, route[i].Y, route[i].Z);
-                        float dLeader = leaderPos.Distance(bcPt);
-                        if (dLeader >= desiredTrail * 0.7f && dLeader <= desiredTrail + 6.0f)
+                        float dx = bcPt.X - leaderPos.X;
+                        float dy = bcPt.Y - leaderPos.Y;
+                        float len = MathF.Sqrt(dx * dx + dy * dy);
+                        if (len > 0.1f)
                         {
-                            float dx = bcPt.X - leaderPos.X;
-                            float dy = bcPt.Y - leaderPos.Y;
-                            float len = MathF.Sqrt(dx * dx + dy * dy);
-                            if (len > 0.1f)
-                            {
-                                float ux = dx / len;
-                                float uy = dy / len;
-                                float px = -uy;
-                                float py = ux;
-                                return new WoWPoint(
-                                    leaderPos.X + ux * desiredTrail + px * lateral,
-                                    leaderPos.Y + uy * desiredTrail + py * lateral,
-                                    bcPt.Z);
-                            }
+                            float ux = dx / len;
+                            float uy = dy / len;
+                            float px = -uy;
+                            float py = ux;
+                            return new WoWPoint(
+                                leaderPos.X + ux * desiredTrail + px * lateral,
+                                leaderPos.Y + uy * desiredTrail + py * lateral,
+                                bcPt.Z);
                         }
                     }
                 }
@@ -464,13 +496,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool IsAlreadyChecked(WoWPoint pt) =>
                 checkedPoints.Any(existing => existing.Distance2D(pt) <= 0.01f && MathF.Abs(existing.Z - pt.Z) <= 0.05f);
 
-            bool CheckReachable(WoWPoint pt)
+            int breadcrumbProbesRemaining = 4;
+            int sweepProbesRemaining = 6;
+            bool CheckReachable(WoWPoint pt, ref int probesRemaining)
             {
                 if (isReachableCheck == null)
                     return true;
                 var key = (pt.X, pt.Y, pt.Z);
                 if (reachabilityCache!.TryGetValue(key, out bool cached))
                     return cached;
+                if (probesRemaining <= 0)
+                    return false;
+                probesRemaining--;
                 bool result = isReachableCheck(pt);
                 reachabilityCache[key] = result;
                 checkedPoints.Add(pt);
@@ -520,20 +557,37 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         float px = -uy;
                         float py = ux;
                         float clampedDist = Math.Min(dist, dTank + 3.0f);
-                        var candidate = new WoWPoint(
-                            tankPos.X + ux * clampedDist + px * lateral,
-                            tankPos.Y + uy * clampedDist + py * lateral,
-                            bcPt.Z);
-                        if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
-                            continue;
-                        if (!focusTargetPos.HasValue || candidate.Distance(focusTargetPos.Value) >= dist)
+                        float[] candidateLaterals = lateral != 0f && isPointSafe != null
+                            ? new[] { lateral, 0f }
+                            : new[] { lateral };
+                        foreach (float candLateral in candidateLaterals)
                         {
-                            bool reachable = CheckReachable(candidate);
-                            if (reachable)
+                            var candidate = new WoWPoint(
+                                tankPos.X + ux * clampedDist + px * candLateral,
+                                tankPos.Y + uy * clampedDist + py * candLateral,
+                                bcPt.Z);
+                            if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
+                                continue;
+                            if (!focusTargetPos.HasValue || candidate.Distance(focusTargetPos.Value) >= dist)
                             {
-                                if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
-                                    return candidate;
-                                fallbackCandidate ??= candidate;
+                                bool reachable = CheckReachable(candidate, ref breadcrumbProbesRemaining);
+                                if (reachable)
+                                {
+                                    if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
+                                        return candidate;
+                                    fallbackCandidate ??= candidate;
+                                }
+                            }
+                        }
+
+                        if (isPointSafe != null && !IsAlreadyChecked(bcPt) && IsCandidateSafe(bcPt) &&
+                            (!focusTargetPos.HasValue || bcPt.Distance(focusTargetPos.Value) >= dist))
+                        {
+                            if (CheckReachable(bcPt, ref breadcrumbProbesRemaining))
+                            {
+                                if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(bcPt, focusTargetPos.Value))
+                                    return bcPt;
+                                fallbackCandidate ??= bcPt;
                             }
                         }
                     }
@@ -617,22 +671,31 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
                 }
 
-                var candidate = new WoWPoint(
-                    tankPos.X + dirX * stepAxial + perpX * lateral,
-                    tankPos.Y + dirY * stepAxial + perpY * lateral,
-                    tankPos.Z);
-                if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
-                    continue;
-                if (focusTargetPos.HasValue && candidate.Distance(focusTargetPos.Value) < dist)
-                    continue;
+                float[] sweepLaterals = deg == 0f && lateral != 0f && isPointSafe != null
+                    ? new[] { lateral, 0f }
+                    : new[] { lateral };
+                foreach (float sweepLateral in sweepLaterals)
+                {
+                    float sweepAxial = sweepLateral == 0f
+                        ? (stepAxial == axial ? dist : stepAxial)
+                        : stepAxial;
+                    var candidate = new WoWPoint(
+                        tankPos.X + dirX * sweepAxial + perpX * sweepLateral,
+                        tankPos.Y + dirY * sweepAxial + perpY * sweepLateral,
+                        tankPos.Z);
+                    if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
+                        continue;
+                    if (focusTargetPos.HasValue && candidate.Distance(focusTargetPos.Value) < dist)
+                        continue;
 
-                bool reachable = CheckReachable(candidate);
-                if (!reachable)
-                    continue;
+                    bool reachable = CheckReachable(candidate, ref sweepProbesRemaining);
+                    if (!reachable)
+                        continue;
 
-                firstReachableCandidate ??= candidate;
-                if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
-                    return candidate;
+                    firstReachableCandidate ??= candidate;
+                    if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
+                        return candidate;
+                }
             }
 
             if (fallbackCandidate.HasValue)

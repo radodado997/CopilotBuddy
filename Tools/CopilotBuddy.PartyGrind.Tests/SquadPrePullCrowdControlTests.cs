@@ -30,6 +30,21 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(expected, SquadPrePullCrowdControl.IsCompatibleTarget(actorClass, spellName, creatureType));
         }
 
+        [Fact]
+        public void CcCreatureTypeCheckIsDeferredUntilTheTargetIsWithinCastRange()
+        {
+            Assert.True(SquadPrePullCrowdControl.IsCompatibleTargetAtDistance(
+                WoWClass.Mage, "Polymorph", WoWCreatureType.Unknown, 31f));
+            Assert.False(SquadPrePullCrowdControl.IsCompatibleTargetAtDistance(
+                WoWClass.Mage, "Polymorph", WoWCreatureType.Undead, 35f));
+            Assert.False(SquadPrePullCrowdControl.IsCompatibleTargetAtDistance(
+                WoWClass.Mage, "Polymorph", WoWCreatureType.Unknown, 30f));
+            Assert.True(SquadPrePullCrowdControl.IsCompatibleTargetAtDistance(
+                WoWClass.Mage, "Polymorph", WoWCreatureType.Humanoid, 30f));
+            Assert.False(SquadPrePullCrowdControl.IsCompatibleTargetAtDistance(
+                WoWClass.Warrior, "Polymorph", WoWCreatureType.Unknown, 31f));
+        }
+
         [Theory]
         [InlineData(0f, 0f, 0f, 55f, 0f, 0f, true)]
         [InlineData(0f, 0f, 0f, 10f, 0f, 7f, false)]

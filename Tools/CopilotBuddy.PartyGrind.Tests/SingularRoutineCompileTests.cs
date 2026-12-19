@@ -51,6 +51,17 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.NotNull(paladinCommon!.GetMethod(
                 "CreatePaladinCleanseBehavior",
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
+            Assert.NotNull(paladinCommon.GetMethod(
+                "HasForbearanceLockout",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
+            Assert.NotNull(paladinCommon.GetMethod(
+                "HasDefensiveCooldownLockout",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
+
+            Type? paladinProt = compiledAssembly.GetType("Singular.ClassSpecific.Paladin.Protection");
+            Assert.NotNull(paladinProt);
+            Assert.NotNull(paladinProt!.GetMethod("CreateProtectionPaladinCombat"));
+            Assert.NotNull(paladinProt.GetMethod("CreateProtectionPaladinPull"));
 
             Type? druidBalance = compiledAssembly.GetType("Singular.ClassSpecific.Druid.Balance");
             Assert.NotNull(druidBalance);
@@ -86,6 +97,32 @@ namespace CopilotBuddy.PartyGrind.Tests
                 "GetMeleeApproachRange",
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
 
+            var doubleCastField = spellType.GetField("DoubleCastPreventionDict",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public);
+            var isDoubleCastBlocked = spellType.GetMethod("IsDoubleCastBlocked",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            var expiryConst = spellType.GetField("DoubleCastPreventionExpiryMs",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            Assert.NotNull(doubleCastField);
+            Assert.NotNull(isDoubleCastBlocked);
+            Assert.NotNull(expiryConst);
+            var dict = (System.Collections.Generic.Dictionary<string, DateTime>)doubleCastField!.GetValue(null)!;
+            double expiryMs = (double)expiryConst!.GetValue(null)!;
+            dict.Clear();
+            try
+            {
+                DateTime castAt = new(2026, 12, 14, 12, 0, 0, DateTimeKind.Utc);
+                Assert.Equal(false, isDoubleCastBlocked!.Invoke(null, new object[] { "Fade", castAt }));
+                dict["Fade"] = castAt;
+                Assert.Equal(true, isDoubleCastBlocked.Invoke(null, new object[] { "Fade", castAt.AddMilliseconds(500) }));
+                Assert.Equal(false, isDoubleCastBlocked.Invoke(null, new object[] { "Fade", castAt.AddMilliseconds(expiryMs + 10.0) }));
+                Assert.False(dict.ContainsKey("Fade"));
+            }
+            finally
+            {
+                dict.Clear();
+            }
+
             Type? groupType = compiledAssembly.GetType("Singular.Helpers.Group");
             Assert.NotNull(groupType);
             var isHealerCandidate = groupType!.GetMethod(
@@ -95,6 +132,15 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(false, isHealerCandidate!.Invoke(null, new object[] { Styx.Combat.CombatRoutine.WoWClass.Paladin, true }));
             Assert.Equal(false, isHealerCandidate.Invoke(null, new object[] { Styx.Combat.CombatRoutine.WoWClass.Druid, true }));
             Assert.Equal(true, isHealerCandidate.Invoke(null, new object[] { Styx.Combat.CombatRoutine.WoWClass.Priest, false }));
+
+            Type? unitHelperType = compiledAssembly.GetType("Singular.Helpers.Unit");
+            Assert.NotNull(unitHelperType);
+            Assert.NotNull(unitHelperType!.GetMethod(
+                "GetEngagedInstanceUnits",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public));
+            Assert.NotNull(unitHelperType.GetMethod(
+                "CanOffTargetDotUnit",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public));
         }
 
         [Fact]

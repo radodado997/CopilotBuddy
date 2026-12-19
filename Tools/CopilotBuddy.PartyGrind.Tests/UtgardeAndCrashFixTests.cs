@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using DungeonAvoidanceManager = global::Bots.DungeonBuddy.Avoidance.AvoidanceManager;
+using ScriptHelpers = global::Bots.DungeonBuddy.Helpers.ScriptHelpers;
 using CopilotBuddy.Bots.PartyGrind;
 using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx;
@@ -181,8 +182,7 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             _ = typeof(global::Bots.DungeonBuddy.Dungeon).Assembly;
 
-            string deployedWotlkDir = Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "WotLK");
-            Assert.True(File.Exists(Path.Combine(deployedWotlkDir, "Utgarde Keep.cs")));
+            string deployedWotlkDir = ResolveDeployedWotlkScriptDirectory("Utgarde Keep.cs");
 
             var loader = new Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(deployedWotlkDir, compileSource: true);
             Assert.NotNull(loader.CompilerResults);
@@ -239,6 +239,10 @@ namespace CopilotBuddy.PartyGrind.Tests
 
             Assert.False(PartyGrindBot.ShouldRejectGhostEntranceSource(7));
             Assert.True(PartyGrindBot.ShouldRejectGhostEntranceSource(8));
+            Assert.True(PartyGrindBot.ShouldPreferGhostPortalInteract(true, 0, 0));
+            Assert.False(PartyGrindBot.ShouldPreferGhostPortalInteract(true, 1, 0));
+            Assert.True(PartyGrindBot.ShouldPreferGhostPortalInteract(true, 1, 1));
+            Assert.False(PartyGrindBot.ShouldPreferGhostPortalInteract(true, 3, 3));
         }
 
         [Fact]
@@ -550,6 +554,10 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(
                 DungeonTankFollowAction.Move,
                 PartyGrindBot.EvaluateDungeonTankFollowAction(
+                    SquadRole.Healer, distanceToTank: 20.25f, tankInLineOfSight: true, standoffDistance: 22f, maxPullGatherDistance: 24f));
+            Assert.Equal(
+                DungeonTankFollowAction.Move,
+                PartyGrindBot.EvaluateDungeonTankFollowAction(
                     SquadRole.Healer, distanceToTank: 21.0f, tankInLineOfSight: true, standoffDistance: 22f, maxPullGatherDistance: 24f));
             Assert.Equal(
                 DungeonTankFollowAction.Stop,
@@ -634,6 +642,1147 @@ namespace CopilotBuddy.PartyGrind.Tests
                 pathPrecision: 2.0f,
                 isPointSafe: IsSafe);
             Assert.Equal(tankTop, alreadyAtSlotUnsafeTank);
+        }
+
+        [Fact]
+        public void TechnicalUtgardeAndFlyingIdleUnits_AreExcludedFromIdleHostiles()
+        {
+            Assert.False(SquadTankBridge.IsIdleHostileUnit(
+                true, false, false, true, false, false, false, false, false, false, false,
+                1UL, 0UL, 0UL, true, 574U, 23997U, true, NpcFlags.None, WoWUnitReaction.Hostile,
+                canSelect: true, isFlying: false, isNonAttackable: false));
+
+            Assert.False(SquadTankBridge.IsIdleHostileUnit(
+                true, false, false, true, false, false, false, false, false, false, false,
+                2UL, 0UL, 0UL, true, 574U, 24849U, true, NpcFlags.None, WoWUnitReaction.Hostile,
+                canSelect: true, isFlying: false, isNonAttackable: false));
+
+            Assert.False(SquadTankBridge.IsIdleHostileUnit(
+                true, false, false, true, false, false, false, false, false, false, false,
+                3UL, 0UL, 0UL, true, 576U, 26723U, true, NpcFlags.None, WoWUnitReaction.Hostile,
+                canSelect: true, isFlying: false, isNonAttackable: true));
+
+            Assert.False(SquadTankBridge.IsIdleHostileUnit(
+                true, false, false, true, false, false, false, false, false, false, false,
+                4UL, 0UL, 0UL, true, 576U, 26799U, true, NpcFlags.None, WoWUnitReaction.Hostile,
+                canSelect: false, isFlying: false, isNonAttackable: false));
+
+            Assert.False(SquadTankBridge.IsIdleHostileUnit(
+                true, false, false, true, false, false, false, false, false, false, false,
+                5UL, 0UL, 0UL, true, 576U, 26799U, true, NpcFlags.None, WoWUnitReaction.Hostile,
+                canSelect: true, isFlying: true, isNonAttackable: false));
+
+            Assert.True(SquadTankBridge.IsIdleHostileUnit(
+                true, false, false, true, false, false, false, false, false, false, false,
+                6UL, 0UL, 0UL, true, 576U, 26799U, true, NpcFlags.None, WoWUnitReaction.Hostile,
+                canSelect: true, isFlying: false, isNonAttackable: false));
+        }
+
+        [Fact]
+        public void NexusTargetingAndLuaLeaderApi_HandleChaoticRiftRiftShieldAndWotlkLeader()
+        {
+            Assert.True(SquadTankBridge.IsPriorityEncounterTrap(23965U));
+            Assert.True(SquadTankBridge.IsPriorityEncounterTrap(26918U));
+
+            var targetList = new ulong[] { 200UL };
+            Assert.False(PartyGrindBot.IsUnitAllowedByTargetingFilter(100UL, unitInCombat: true, targetList));
+            Assert.True(PartyGrindBot.IsUnitAllowedByTargetingFilter(200UL, unitInCombat: true, targetList));
+            Assert.True(PartyGrindBot.IsUnitAllowedByTargetingFilter(100UL, unitInCombat: false, targetList));
+
+            string lua = WoWPartyMember.BuildGroupLeaderLua("party1");
+            Assert.DoesNotContain("UnitIsGroupLeader", lua);
+            Assert.Contains("GetPartyLeaderIndex", lua);
+            Assert.Contains("IsPartyLeader", lua);
+            Assert.Equal(string.Empty, WoWPartyMember.BuildGroupLeaderLua(string.Empty));
+        }
+
+        [Fact]
+        public void DungeonCliffSafetyAndReachabilityCap_PreventFallAndTpsDrop()
+        {
+            var tankRef = new WoWPoint(633f, 33f, -16f);
+            Assert.False(PartyGrindBot.IsSafeDungeonBacklinePoint(
+                new WoWPoint(643.2f, 29.4f, -8.58f), tankRef, wallDistance: 0.4f, hasWallCheck: true));
+            Assert.False(PartyGrindBot.IsSafeDungeonBacklinePoint(
+                new WoWPoint(643.2f, 29.4f, -8.58f), tankRef, wallDistance: 5.0f, hasWallCheck: true));
+            Assert.False(PartyGrindBot.IsSafeDungeonBacklinePoint(
+                new WoWPoint(635f, 30f, -16f), tankRef, wallDistance: 0.8f, hasWallCheck: true));
+            Assert.True(PartyGrindBot.IsSafeDungeonBacklinePoint(
+                new WoWPoint(635f, 30f, -15f), tankRef, wallDistance: 2.5f, hasWallCheck: true));
+
+            int probes = 0;
+            WoWPoint capResult = SquadFormationService.ComputeDungeonStandoffPosition(
+                new WoWPoint(100f, 100f, 0f),
+                0f,
+                new WoWPoint(110f, 100f, 0f),
+                Array.Empty<SquadBreadcrumb>(),
+                576U,
+                18f,
+                0,
+                1,
+                lineOfSightCheck: null,
+                isReachableCheck: _ =>
+                {
+                    probes++;
+                    return false;
+                },
+                isPointSafe: _ => true);
+            Assert.Equal(WoWPoint.Zero, capResult);
+            Assert.InRange(probes, 1, 10);
+        }
+
+        [Fact]
+        public void EncounterScriptStallTimeoutAndAvoidanceBossPreference_RecoverFromStuckObjectsAndPreferAwayFromBoss()
+        {
+            var anchor = WoWPoint.Zero;
+            long sinceMs = 0L;
+            var loc = new WoWPoint(283.36f, -27.01f, -16.63f);
+
+            Assert.False(SquadDungeonService.ShouldTimeOutStalledEncounterScript(false, false, loc, ref anchor, ref sinceMs, 1000L));
+            Assert.False(SquadDungeonService.ShouldTimeOutStalledEncounterScript(false, false, new WoWPoint(284.5f, -24.0f, -16.6f), ref anchor, ref sinceMs, 20000L));
+            Assert.True(SquadDungeonService.ShouldTimeOutStalledEncounterScript(false, false, new WoWPoint(284.5f, -24.0f, -16.6f), ref anchor, ref sinceMs, 21000L));
+            Assert.False(SquadDungeonService.ShouldTimeOutStalledEncounterScript(true, false, loc, ref anchor, ref sinceMs, 22000L));
+            Assert.False(SquadDungeonService.ShouldRunEncounterHandlersScript(inCombat: false, nowUtcMs: 22000L, suppressedUntilUtcMs: 36000L));
+            Assert.True(SquadDungeonService.ShouldRunEncounterHandlersScript(inCombat: true, nowUtcMs: 22000L, suppressedUntilUtcMs: 36000L));
+            Assert.True(SquadDungeonService.ShouldRunEncounterHandlersScript(inCombat: false, nowUtcMs: 36000L, suppressedUntilUtcMs: 36000L));
+
+            var origin = new WoWPoint(224.95f, -306.12f, 180.5f);
+            var boss = new WoWPoint(237.5f, -325.8f, 180.5f);
+            var towardBoss = new WoWPoint(229.93f, -313.85f, 180.5f);
+            var awayFromBoss = new WoWPoint(218.0f, -296.0f, 180.5f);
+            Assert.False(SquadDungeonService.IsAvoidanceCandidateAwayFromBoss(origin, towardBoss, boss));
+            Assert.True(SquadDungeonService.IsAvoidanceCandidateAwayFromBoss(origin, awayFromBoss, boss));
+
+            var axe = new DungeonAvoidanceManager.AvoidZone(new WoWPoint(225f, -306f, 180.5f), 8f);
+            WoWPoint chosen = DungeonAvoidanceManager.SelectSafeEscapePoint(
+                origin,
+                10f,
+                new[] { axe },
+                isPointInAvoidance: pt => pt.Distance2D(axe.Location) <= axe.Radius,
+                canNavigate: (_, _) => true,
+                isPointSafeExtra: _ => true,
+                adjustHeight: null,
+                isPointPreferred: candidate => SquadDungeonService.IsAvoidanceCandidateAwayFromBoss(origin, candidate, boss));
+            Assert.True(SquadDungeonService.IsAvoidanceCandidateAwayFromBoss(origin, chosen, boss));
+        }
+
+        [Fact]
+        public void ShouldWaitForTankToPullInSquad_DoesNotFreezeDpsBeyondGatherLimitOrWhileTankInCombat()
+        {
+            var belmondo = new WoWPoint(485.34f, 150.39f, -33.95f);
+            var bedogie = new WoWPoint(515.35f, 154.31f, -25.81f);
+            var nearTank = new WoWPoint(508.0f, 153.0f, -26.0f);
+            var farWaitSpot = new WoWPoint(545.62f, 108.41f, -16.64f);
+
+            Assert.False(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldWaitForTankToPullInSquad(
+                belmondo, bedogie, tankInCombat: false, waitLocation: null, maxPullGatherDistance: 24.0f));
+            Assert.True(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldWaitForTankToPullInSquad(
+                nearTank, bedogie, tankInCombat: false, waitLocation: null, maxPullGatherDistance: 24.0f));
+            Assert.False(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldWaitForTankToPullInSquad(
+                nearTank, bedogie, tankInCombat: true, waitLocation: null, maxPullGatherDistance: 24.0f));
+            Assert.False(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldWaitForTankToPullInSquad(
+                belmondo, bedogie, tankInCombat: false, waitLocation: farWaitSpot, maxPullGatherDistance: 24.0f));
+            Assert.False(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldWaitForTankToPullInSquad(
+                nearTank, bedogie, tankInCombat: false, waitLocation: farWaitSpot, maxPullGatherDistance: 24.0f));
+            Assert.True(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldWaitForTankToPullInSquad(
+                belmondo, bedogie, tankInCombat: false, waitLocation: nearTank, maxPullGatherDistance: 24.0f));
+
+            string nexusDir = ResolveDeployedWotlkScriptDirectory("The Nexus.cs");
+            Assert.True(File.Exists(Path.Combine(nexusDir, "The Nexus Heroic.cs")));
+
+            var loader = new Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(nexusDir, compileSource: true);
+            Assert.NotNull(loader.CompilerResults);
+            string errors = string.Join(Environment.NewLine,
+                loader.CompilerResults!.Errors.Cast<CompilerError>()
+                    .Where(e => !e.IsWarning)
+                    .Select(e => $"{e.FileName}:{e.Line}: {e.ErrorText}"));
+            Assert.True(string.IsNullOrEmpty(errors), errors);
+
+            var normal = loader.FirstOrDefault(d => d.DungeonId == 225U);
+            var heroic = loader.FirstOrDefault(d => d.DungeonId == 226U);
+            Assert.NotNull(normal);
+            Assert.NotNull(heroic);
+            Assert.NotNull(normal!.GetType().GetMethod("GrandMagusTelestraEncounter"));
+            Assert.NotNull(normal.GetType().GetMethod("OrmorokTheTreeShaperEncounter"));
+            Assert.NotNull(normal.GetType().GetMethod("KeristraszaEncounter"));
+            Assert.NotNull(heroic!.GetType().GetMethod("GrandMagusTelestraEncounter"));
+            Assert.NotNull(heroic.GetType().GetMethod("KeristraszaEncounter"));
+        }
+
+        private static string ResolveDeployedWotlkScriptDirectory(string requiredScriptFile)
+        {
+            string dir = Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "Wrath of the Lich King");
+            if (!File.Exists(Path.Combine(dir, requiredScriptFile)))
+                dir = Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "WotLK");
+            Assert.True(File.Exists(Path.Combine(dir, requiredScriptFile)));
+            return dir;
+        }
+
+        [Fact]
+        public void CombatMeleePackAndBacktrackBlocker_ClearBlockingEnforcerAndApproachChaoticRift()
+        {
+            var riftLoc = new WoWPoint(571.52f, -120.98f, -26.62f);
+            var wraith1 = new WoWPoint(572.52f, -119.98f, -26.79f);
+            var wraith2 = new WoWPoint(574.86f, -123.32f, -26.21f);
+            var wraith3 = new WoWPoint(568.13f, -128.60f, -25.81f);
+            var farMob = new WoWPoint(544.23f, -3.27f, -15.02f);
+            var idleUnits = new[]
+            {
+                (101UL, wraith1),
+                (102UL, wraith2),
+                (103UL, wraith3),
+                (104UL, farMob)
+            };
+
+            var excludedTrapAdds = SquadTankBridge.ExpectedTargetAdjacentIdleMembers(
+                "combat-melee", 9001UL, 26918U, targetEngaged: true, riftLoc, idleUnits, packSize: 4);
+            Assert.Contains(101UL, excludedTrapAdds);
+            Assert.Contains(102UL, excludedTrapAdds);
+            Assert.Contains(103UL, excludedTrapAdds);
+            Assert.DoesNotContain(104UL, excludedTrapAdds);
+            Assert.True(SquadTankBridge.IsPriorityEncounterTrap(28619U));
+
+            Assert.Empty(SquadTankBridge.ExpectedTargetAdjacentIdleMembers(
+                "backtrack", 9001UL, 26918U, targetEngaged: true, riftLoc, idleUnits, packSize: 2));
+
+            var leader = new SquadLeaderState
+            {
+                LeaderGuid = 1UL,
+                LeaderName = "Bedogie",
+                MapId = 576U,
+                X = 587.69f,
+                Y = -120.47f,
+                Z = -28.18f,
+                Members = new List<SquadMemberSummary>
+                {
+                    new SquadMemberSummary { Guid = 1UL, CharacterName = "Bedogie", IsConnected = true, HasTelemetry = true, MapId = 576U, X = 587.69f, Y = -120.47f, Z = -28.18f },
+                    new SquadMemberSummary { Guid = 2UL, CharacterName = "Bedoes", IsConnected = true, HasTelemetry = true, MapId = 576U, X = 572.0f, Y = -120.0f, Z = -28.0f },
+                    new SquadMemberSummary { Guid = 3UL, CharacterName = "Belmondo", IsConnected = true, HasTelemetry = true, MapId = 576U, X = 589.39f, Y = -123.45f, Z = -28.17f },
+                    new SquadMemberSummary { Guid = 4UL, CharacterName = "Sentino", IsConnected = true, HasTelemetry = true, MapId = 576U, X = 590.01f, Y = -124.87f, Z = -28.18f },
+                    new SquadMemberSummary { Guid = 5UL, CharacterName = "Ksionc", IsConnected = true, HasTelemetry = true, MapId = 576U, X = 467.62f, Y = -9.22f, Z = -15.69f }
+                }
+            };
+
+            Assert.True(SquadTankBridge.CanClearBacktrackPathBlocker(leader, 24f, "Ksionc", blockerFound: true, blockerPackSize: 1));
+            Assert.False(SquadTankBridge.CanClearBacktrackPathBlocker(
+                leader, 24f, "Ksionc", blockerFound: true, blockerPackSize: 1, blockerIsBoss: true, bossPullBlocked: true));
+            Assert.True(SquadTankBridge.CanClearBacktrackPathBlocker(
+                leader, 24f, "Ksionc", blockerFound: true, blockerPackSize: 1, blockerIsBoss: true, bossPullBlocked: false));
+            Assert.False(SquadTankBridge.CanClearBacktrackPathBlocker(leader, 24f, "Ksionc", blockerFound: true, blockerPackSize: 8));
+            leader.Members[0].IsConnected = false;
+            Assert.False(SquadTankBridge.CanClearBacktrackPathBlocker(leader, 24f, "Ksionc", blockerFound: true, blockerPackSize: 1));
+            leader.Members[0].IsConnected = true;
+            leader.Members[2].NeedsRest = true;
+            Assert.False(SquadTankBridge.CanClearBacktrackPathBlocker(leader, 24f, "Ksionc", blockerFound: true, blockerPackSize: 1));
+
+            long tickNow = Environment.TickCount64;
+            const ulong testBlacklistGuid = 9900112233UL;
+            SquadTankBridge.BlacklistPullTarget(testBlacklistGuid, tickNow, 15000L);
+            try
+            {
+                Assert.True(SquadTankBridge.IsTemporarilyPullBlacklisted(testBlacklistGuid, tickNow + 1000L));
+                Assert.False(SquadTankBridge.IsTemporarilyPullBlacklisted(testBlacklistGuid, tickNow + 16000L));
+            }
+            finally
+            {
+                SquadTankBridge.IsTemporarilyPullBlacklisted(testBlacklistGuid, tickNow + 16000L);
+            }
+        }
+
+        [Fact]
+        public void StuckJumpCliffGuard_AndUnreachableCorpseRelease_PreventBridgeDropAndLongRessHold()
+        {
+            Assert.False(DefaultStuckHandler.IsJumpLandingElevationSafe(-28.98f, new[] { -40.94f }, null));
+            Assert.False(DefaultStuckHandler.IsJumpLandingElevationSafe(-28.98f, Array.Empty<float>(), null));
+            Assert.False(DefaultStuckHandler.IsJumpLandingElevationSafe(40.0f, new[] { 25.0f, 43.0f }, null));
+            Assert.True(DefaultStuckHandler.IsJumpLandingElevationSafe(40.0f, new[] { 41.5f }, null));
+            Assert.True(DefaultStuckHandler.IsJumpLandingElevationSafe(-28.98f, new[] { -29.10f }, null));
+
+            var tankRef = new WoWPoint(592.71f, -118.41f, -27.75f);
+            Assert.False(PartyGrindBot.IsSafeDungeonBacklinePoint(
+                new WoWPoint(612.08f, -122.81f, -27.40f), tankRef, wallDistance: 1.50f, hasWallCheck: true));
+
+            var roster = new List<SquadMemberState>
+            {
+                new SquadMemberState { Guid = 1UL, CharacterName = "Bedogie", HasValidMap = true, MapId = 576U, X = 592.71f, Y = -118.41f, Z = -27.75f, CanResurrect = true },
+                new SquadMemberState { Guid = 2UL, CharacterName = "Belmondo", HasValidMap = true, MapId = 576U, X = 595.51f, Y = -116.51f, Z = -25.91f, CanResurrect = true },
+                new SquadMemberState { Guid = 3UL, CharacterName = "Ksionc", HasValidMap = true, MapId = 576U, X = 581.93f, Y = -90.07f, Z = -268.56f, IsDead = true }
+            };
+            Assert.True(SquadCoordinatorService.AreAllDeadMembersUnreachableForResurrection(roster));
+
+            long unreachableSince = 0L;
+            Assert.False(SquadCoordinatorService.ShouldTriggerUnreachableCorpseRelease(true, ref unreachableSince, 1000L));
+            Assert.False(SquadCoordinatorService.ShouldTriggerUnreachableCorpseRelease(false, ref unreachableSince, 2000L));
+            Assert.Equal(0L, unreachableSince);
+            Assert.False(SquadCoordinatorService.ShouldTriggerUnreachableCorpseRelease(true, ref unreachableSince, 31000L));
+            Assert.False(SquadCoordinatorService.ShouldTriggerUnreachableCorpseRelease(true, ref unreachableSince, 35999L));
+            Assert.True(SquadCoordinatorService.ShouldTriggerUnreachableCorpseRelease(true, ref unreachableSince, 36000L));
+
+            roster[2].X = 590f;
+            roster[2].Y = -117f;
+            roster[2].Z = -27.5f;
+            Assert.False(SquadCoordinatorService.AreAllDeadMembersUnreachableForResurrection(roster));
+
+            roster[2].X = 581.93f;
+            roster[2].Y = -90.07f;
+            roster[2].Z = -268.56f;
+            roster.Add(new SquadMemberState { Guid = 4UL, CharacterName = "Sentino", HasValidMap = true, MapId = 576U, X = 590f, Y = -115f, Z = -27.5f, IsDead = true });
+            Assert.False(SquadCoordinatorService.AreAllDeadMembersUnreachableForResurrection(roster));
+        }
+
+        [Fact]
+        public void ScriptHelpersPullToLocation_AbortsWhenAllyTargetedOrPullTargetRangedCasting()
+        {
+            Assert.True(ScriptHelpers.ShouldContinuePullNpcMove(
+                canRun: true,
+                inCombat: true,
+                anyPartyMemberDead: false,
+                myHealthPercent: 85.0,
+                pullUnitValidAlive: true,
+                anyAllyTargetedByCombatHostile: false));
+
+            Assert.False(ScriptHelpers.ShouldContinuePullNpcMove(
+                canRun: true,
+                inCombat: true,
+                anyPartyMemberDead: false,
+                myHealthPercent: 85.0,
+                pullUnitValidAlive: true,
+                anyAllyTargetedByCombatHostile: true));
+
+            Assert.False(ScriptHelpers.ShouldContinuePullNpcMove(
+                canRun: false,
+                inCombat: true,
+                anyPartyMemberDead: false,
+                myHealthPercent: 85.0,
+                pullUnitValidAlive: true,
+                anyAllyTargetedByCombatHostile: false));
+
+            Assert.False(ScriptHelpers.ShouldContinuePullNpcMove(
+                canRun: true,
+                inCombat: true,
+                anyPartyMemberDead: false,
+                myHealthPercent: 70.0,
+                pullUnitValidAlive: true,
+                anyAllyTargetedByCombatHostile: false));
+
+            Assert.False(ScriptHelpers.ShouldStopWaitingAtPullLocation(
+                canRun: true,
+                anyPartyMemberDead: false,
+                myHealthPercent: 85.0,
+                pullUnitValidAlive: true,
+                currentTargetInMeleeRange: false,
+                pullUnitInMeleeRange: false,
+                anyCombatHostileInMeleeRange: false,
+                anyAllyTargetedByCombatHostile: false,
+                pullUnitStationaryOrCastingInLos: false));
+
+            Assert.True(ScriptHelpers.ShouldStopWaitingAtPullLocation(
+                canRun: true,
+                anyPartyMemberDead: false,
+                myHealthPercent: 85.0,
+                pullUnitValidAlive: true,
+                currentTargetInMeleeRange: false,
+                pullUnitInMeleeRange: false,
+                anyCombatHostileInMeleeRange: false,
+                anyAllyTargetedByCombatHostile: true,
+                pullUnitStationaryOrCastingInLos: false));
+
+            Assert.True(ScriptHelpers.ShouldStopWaitingAtPullLocation(
+                canRun: true,
+                anyPartyMemberDead: false,
+                myHealthPercent: 85.0,
+                pullUnitValidAlive: true,
+                currentTargetInMeleeRange: false,
+                pullUnitInMeleeRange: false,
+                anyCombatHostileInMeleeRange: false,
+                anyAllyTargetedByCombatHostile: false,
+                pullUnitStationaryOrCastingInLos: true));
+
+            Assert.True(ScriptHelpers.ShouldStopWaitingAtPullLocation(
+                canRun: true,
+                anyPartyMemberDead: false,
+                myHealthPercent: 85.0,
+                pullUnitValidAlive: true,
+                currentTargetInMeleeRange: false,
+                pullUnitInMeleeRange: false,
+                anyCombatHostileInMeleeRange: true,
+                anyAllyTargetedByCombatHostile: false,
+                pullUnitStationaryOrCastingInLos: false));
+        }
+
+        [Fact]
+        public void PriestHealPriority_PrefersGreaterHealOverHeal_AndDoesNotFallbackToLesserHealAtModerateHp()
+        {
+            var fullSpells = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "Power Word: Shield", "Renew", "Flash Heal", "Heal", "Greater Heal", "Lesser Heal"
+            };
+
+            var combatModerate = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 70.0,
+                isTank: true,
+                inCombat: true,
+                emergencyOnly: false,
+                injured78Count: 1,
+                injured82Count: 1,
+                hasWeakenedSoul: true,
+                hasAuraFromHealer: aura => aura == "Renew",
+                hasSpell: fullSpells.Contains,
+                canCastSpell: fullSpells.Contains);
+            Assert.Equal("Greater Heal", combatModerate.SpellName);
+
+            var combatHealthy = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 78.0,
+                isTank: true,
+                inCombat: true,
+                emergencyOnly: false,
+                injured78Count: 0,
+                injured82Count: 1,
+                hasWeakenedSoul: true,
+                hasAuraFromHealer: aura => aura == "Renew",
+                hasSpell: fullSpells.Contains,
+                canCastSpell: fullSpells.Contains);
+            Assert.Null(combatHealthy.SpellName);
+
+            var oocModerate = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 70.0,
+                isTank: true,
+                inCombat: false,
+                emergencyOnly: false,
+                injured78Count: 1,
+                injured82Count: 1,
+                hasWeakenedSoul: false,
+                hasAuraFromHealer: aura => aura == "Renew",
+                hasSpell: fullSpells.Contains,
+                canCastSpell: fullSpells.Contains);
+            Assert.Null(oocModerate.SpellName);
+
+            var oocLesserOnlyAboveThreshold = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 70.0,
+                isTank: true,
+                inCombat: false,
+                emergencyOnly: false,
+                injured78Count: 1,
+                injured82Count: 1,
+                hasWeakenedSoul: false,
+                hasAuraFromHealer: aura => aura == "Renew",
+                hasSpell: fullSpells.Contains,
+                canCastSpell: s => s == "Lesser Heal");
+            Assert.Null(oocLesserOnlyAboveThreshold.SpellName);
+
+            var combatLesserOnlyAboveThreshold = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 76.0,
+                isTank: true,
+                inCombat: true,
+                emergencyOnly: false,
+                injured78Count: 0,
+                injured82Count: 1,
+                hasWeakenedSoul: true,
+                hasAuraFromHealer: aura => aura == "Renew",
+                hasSpell: fullSpells.Contains,
+                canCastSpell: s => s == "Lesser Heal");
+            Assert.Null(combatLesserOnlyAboveThreshold.SpellName);
+
+            var combatLesserOnlyWithinThreshold = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 70.0,
+                isTank: true,
+                inCombat: true,
+                emergencyOnly: false,
+                injured78Count: 1,
+                injured82Count: 1,
+                hasWeakenedSoul: true,
+                hasAuraFromHealer: aura => aura == "Renew",
+                hasSpell: fullSpells.Contains,
+                canCastSpell: s => s == "Lesser Heal");
+            Assert.Equal("Lesser Heal", combatLesserOnlyWithinThreshold.SpellName);
+        }
+
+        [Fact]
+        public void GhostPortalTransitionAction_SwallowsPortalSehAndInvalidPointerExceptionsCleanly()
+        {
+            bool executed = false;
+            Assert.False(PartyGrindBot.ExecutePortalTransitionAction(false, () => executed = true));
+            Assert.False(executed);
+
+            Assert.True(PartyGrindBot.ExecutePortalTransitionAction(true, () => executed = true));
+            Assert.True(executed);
+
+            Assert.False(PartyGrindBot.ExecutePortalTransitionAction(
+                true,
+                () => throw new GreenMagic.InjectionSEHException(0xC0000005u)));
+            Assert.False(PartyGrindBot.ExecutePortalTransitionAction(
+                true,
+                () => throw new Styx.InvalidObjectPointerException("stale")));
+
+            Assert.Throws<InvalidOperationException>(() =>
+                PartyGrindBot.ExecutePortalTransitionAction(true, () => throw new InvalidOperationException("unexpected")));
+        }
+
+        [Fact]
+        public void CurvedDungeonBreadcrumbs_AndCorridorFollow_PreserveClearedRouteWithoutShortcuts()
+        {
+            var route = new List<SquadBreadcrumb>();
+            long seq = 0;
+            void AddLeg(WoWPoint a, WoWPoint b, int steps)
+            {
+                for (int i = 0; i < steps; i++)
+                {
+                    float t = (float)i / steps;
+                    route.Add(new SquadBreadcrumb
+                    {
+                        MapId = 576U,
+                        RouteGeneration = 1,
+                        Sequence = ++seq,
+                        X = a.X + (b.X - a.X) * t,
+                        Y = a.Y + (b.Y - a.Y) * t,
+                        Z = a.Z + (b.Z - a.Z) * t
+                    });
+                }
+            }
+
+            var entrance = new WoWPoint(145.9f, -10.5f, -16.6f);
+            var northBend = new WoWPoint(295f, 104f, -17.0f);
+            var telestra = new WoWPoint(494.7f, 89.1f, -16.1f);
+            var eastRing = new WoWPoint(634f, -0.9f, -5.9f);
+            var anomalusEdge = new WoWPoint(576.2f, -122.2f, -27.1f);
+
+            AddLeg(entrance, northBend, 25);
+            AddLeg(northBend, telestra, 25);
+            AddLeg(telestra, eastRing, 25);
+            AddLeg(eastRing, anomalusEdge, 25);
+            route.Add(new SquadBreadcrumb
+            {
+                MapId = 576U,
+                RouteGeneration = 1,
+                Sequence = ++seq,
+                X = anomalusEdge.X,
+                Y = anomalusEdge.Y,
+                Z = anomalusEdge.Z
+            });
+
+            // Curved backtrack step must move back along East->North trail (~12-15 yd), even though Euclidean
+            // distance to Entrance temporarily increases from 445 yd to ~460 yd.
+            WoWPoint? backtrackTarget = SquadCoordinatorService.ResolveBacktrackTarget(route, anomalusEdge, entrance);
+            Assert.NotNull(backtrackTarget);
+            Assert.True(backtrackTarget!.Value.X > anomalusEdge.X, $"Expected east corridor retreat, got {backtrackTarget}");
+            Assert.True(backtrackTarget.Value.Y > anomalusEdge.Y, $"Expected north corridor retreat, got {backtrackTarget}");
+            Assert.True(backtrackTarget.Value.Distance(anomalusEdge) >= 10f);
+
+            // Rejoining follower at entrance must walk along the cleared North hallway, never jump straight to anomalusEdge.
+            WoWPoint followTarget = PartyGrindBot.SelectDungeonTankFollowDestination(
+                entrance,
+                anomalusEdge,
+                tankInLineOfSight: false,
+                tankPointSafe: true,
+                computedBackGoal: anomalusEdge,
+                breadcrumbs: route,
+                mapId: 576U,
+                pathPrecision: 2.0f,
+                isPointSafe: _ => true,
+                isPathSafe: _ => true);
+            Assert.True(followTarget.Y > 0f, $"Expected cleared North wing step, got {followTarget}");
+            Assert.True(followTarget.Distance(entrance) <= 50f);
+
+            // Follower respawning at entrance with stale high LastReachedSequence must rewind to entrance breadcrumbs.
+            var progress = new SquadTravelProgress { MapId = 576U, LeaderGuid = 1UL, RouteGeneration = 1, LastReachedSequence = seq - 2 };
+            var leader = new SquadLeaderState
+            {
+                LeaderGuid = 1UL,
+                MapId = 576U,
+                X = anomalusEdge.X,
+                Y = anomalusEdge.Y,
+                Z = anomalusEdge.Z,
+                Breadcrumbs = route
+            };
+            WoWPoint travelFollow = SquadFormationService.ComputeDungeonFollowPosition(entrance, leader, 0, progress);
+            Assert.True(travelFollow.Y > entrance.Y && travelFollow.Distance(entrance) < 25f);
+            Assert.True(progress.LastReachedSequence < 10);
+        }
+
+        [Fact]
+        public void FollowerCombatDeferral_RoutineMovePathGuard_AndPeelSafety_PreventUnsafeFollowBypass()
+        {
+            Assert.True(PartyGrindBot.ShouldFollowerDeferCombatForFollow(
+                isDungeon: true,
+                SquadRole.DpsRanged,
+                meInCombat: false,
+                hasSelfOrPetThreat: false,
+                hasHealCandidateNearby: false,
+                distanceToTank: 163.2f,
+                hasFocusTargetWithinJoinRange: false));
+
+            Assert.False(PartyGrindBot.ShouldFollowerDeferCombatForFollow(
+                isDungeon: true,
+                SquadRole.DpsRanged,
+                meInCombat: true,
+                hasSelfOrPetThreat: false,
+                hasHealCandidateNearby: false,
+                distanceToTank: 163.2f,
+                hasFocusTargetWithinJoinRange: false));
+
+            Assert.False(PartyGrindBot.ShouldFollowerDeferCombatForFollow(
+                isDungeon: true,
+                SquadRole.DpsRanged,
+                meInCombat: false,
+                hasSelfOrPetThreat: false,
+                hasHealCandidateNearby: false,
+                distanceToTank: 38.0f,
+                hasFocusTargetWithinJoinRange: false));
+
+            Assert.False(PartyGrindBot.ShouldFollowerDeferCombatForFollow(
+                isDungeon: true,
+                SquadRole.TankLeader,
+                meInCombat: false,
+                hasSelfOrPetThreat: false,
+                hasHealCandidateNearby: false,
+                distanceToTank: 163.2f,
+                hasFocusTargetWithinJoinRange: false));
+
+            // Endpoint at tank is >= 22 yd from idle hostiles, yet intermediate routine path crosses through unpulled trash.
+            var me = new WoWPoint(378.49f, -8.08f, -16.64f);
+            var safeTankSideDest = new WoWPoint(376.79f, -178.79f, -14.09f);
+            var idleMidPath = new[] { new WoWPoint(375.50f, -100.00f, -15.00f) };
+            var waypoints = new[] { new WoWPoint(378f, -60f, -16f), safeTankSideDest };
+
+            Assert.False(PartyGrindBot.ShouldBlockRangedRoutineMove(
+                me, safeTankSideDest, safeTankSideDest, targetInLineOfSight: false, currentTargetDistance: 170f,
+                idleMidPath, destinationInAvoidance: false));
+            Assert.True(PartyGrindBot.ShouldBlockRangedRoutineMove(
+                me, safeTankSideDest, safeTankSideDest, targetInLineOfSight: false, currentTargetDistance: 170f,
+                idleMidPath, destinationInAvoidance: false, waypoints));
+
+            Assert.False(PartyGrindBot.ShouldFollowerRunToTankWithAggro(isDungeon: true, distanceToTank: 155f, pathSafeFromIdleHostiles: true));
+            Assert.False(PartyGrindBot.ShouldFollowerRunToTankWithAggro(isDungeon: true, distanceToTank: 40f, pathSafeFromIdleHostiles: false));
+            Assert.True(PartyGrindBot.ShouldFollowerRunToTankWithAggro(isDungeon: true, distanceToTank: 40f, pathSafeFromIdleHostiles: true));
+        }
+
+        [Fact]
+        public void NexusCrystallineFrayer_TankTargetingExclusion_IsScopedToPartyGrindNexusDungeon()
+        {
+            string? dir = AppContext.BaseDirectory;
+            string? repoRoot = null;
+            while (!string.IsNullOrEmpty(dir))
+            {
+                if (Directory.Exists(Path.Combine(dir, "BotRoutines")) &&
+                    File.Exists(Path.Combine(dir, "CopilotBuddy.csproj")))
+                {
+                    repoRoot = dir;
+                    break;
+                }
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+
+            Assert.NotNull(repoRoot);
+            var collection = new Styx.Helpers.ClassCollection<Styx.Combat.CombatRoutine.CombatRoutine>();
+            collection.CompileAndLoadFrom(Path.Combine(repoRoot!, "BotRoutines"), out _);
+            Assert.NotEmpty(collection);
+
+            var tankManager = collection
+                .Select(r => r.GetType().Assembly.GetType("Singular.Managers.TankManager"))
+                .FirstOrDefault(t => t != null);
+            Assert.NotNull(tankManager);
+            var shouldExclude = tankManager!.GetMethod(
+                "ShouldExcludeNexusFrayerFromTankTargeting",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            Assert.NotNull(shouldExclude);
+
+            Assert.Equal(true, shouldExclude!.Invoke(null, new object[] { true, 576U, 26793U, false, false, false }));
+            Assert.Equal(true, shouldExclude.Invoke(null, new object[] { true, 576U, 26793U, true, true, false }));
+            Assert.Equal(true, shouldExclude.Invoke(null, new object[] { true, 576U, 26793U, true, false, true }));
+            Assert.Equal(false, shouldExclude.Invoke(null, new object[] { true, 576U, 26793U, true, false, false }));
+            Assert.Equal(false, shouldExclude.Invoke(null, new object[] { false, 576U, 26793U, false, false, false }));
+            Assert.Equal(false, shouldExclude.Invoke(null, new object[] { true, 574U, 26793U, false, false, false }));
+            Assert.Equal(false, shouldExclude.Invoke(null, new object[] { true, 576U, 26794U, false, false, false }));
+        }
+
+        [Fact]
+        public void NexusCrystallineFrayer_DeprioritizationAndRepullCooldown_PreferKillableTargets()
+        {
+            Assert.True(SquadTankBridge.IsRegeneratingNexusFrayer(576U, 26793U, ormorokDead: false));
+            Assert.False(SquadTankBridge.IsRegeneratingNexusFrayer(576U, 26793U, ormorokDead: true));
+            Assert.False(SquadTankBridge.IsRegeneratingNexusFrayer(576U, 28231U, ormorokDead: false));
+            Assert.False(SquadTankBridge.IsRegeneratingNexusFrayer(574U, 26793U, ormorokDead: false));
+
+            double tankedFrayer = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: false,
+                isTargetingHealer: false,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 4f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: false,
+                isDeprioritizedFrayer: true);
+            double rangedCasterTender = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: false,
+                isTargetingHealer: false,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 25f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: false,
+                isDeprioritizedFrayer: false);
+            double healerPeelFrayer = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: true,
+                isTargetingHealer: true,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 15f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: false,
+                isDeprioritizedFrayer: true);
+            double healerPeelReal = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: true,
+                isTargetingHealer: true,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 15f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: false,
+                isDeprioritizedFrayer: false);
+            double healerPeelFrayerMelee = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: true,
+                isTargetingHealer: true,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 5f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: false,
+                isDeprioritizedFrayer: true);
+            double tankedRealMelee = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: false,
+                isTargetingHealer: false,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 5f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: false,
+                isDeprioritizedFrayer: false);
+
+            Assert.True(rangedCasterTender > tankedFrayer);
+            Assert.True(healerPeelReal > healerPeelFrayer);
+            Assert.True(healerPeelFrayer > tankedFrayer);
+            Assert.True(healerPeelFrayerMelee > tankedRealMelee);
+
+            long now = 50_000L;
+            Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 1UL,
+                candidateFocusGuid: 2UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs: now - 1000L,
+                nowUtcMs: now,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: true));
+
+            Assert.True(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 2UL,
+                candidateFocusGuid: 1UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs: now - 1000L,
+                nowUtcMs: now,
+                candidateIsDeprioritizedFrayer: true,
+                currentIsDeprioritizedFrayer: false));
+
+            SquadTankBridge.ResetPullStateForTests();
+            try
+            {
+                const ulong frayerGuid = 0xF1300068A9000028UL;
+                SquadTankBridge.RecordDownedFrayerPullCooldown(frayerGuid, now);
+                Assert.True(SquadTankBridge.IsFrayerPullDeprioritized(frayerGuid, now + 5000L));
+                Assert.False(SquadTankBridge.IsFrayerPullDeprioritized(frayerGuid, now + SquadTankBridge.RegeneratingFrayerPullCooldownMs + 1L));
+
+                var leader = new SquadLeaderState
+                {
+                    LeaderGuid = 1UL,
+                    LeaderName = "Bedogie",
+                    MapId = 576U,
+                    Members = new List<SquadMemberSummary>
+                    {
+                        new() { Guid = 1UL, CharacterName = "Bedogie", IsConnected = true, HasTelemetry = true, MapId = 576U },
+                        new() { Guid = 2UL, CharacterName = "Sentino", IsConnected = true, HasTelemetry = true, MapId = 576U }
+                    }
+                };
+                Assert.False(SquadTankBridge.CanClearBacktrackPathBlocker(
+                    leader, 24f, "Bedoes", blockerFound: true, blockerPackSize: 1,
+                    blockerIsBoss: false, bossPullBlocked: false, blockerIsDeprioritizedFrayer: true));
+            }
+            finally
+            {
+                SquadTankBridge.ResetPullStateForTests();
+            }
+        }
+
+        [Fact]
+        public void HardBacktrack_Over80Yards_PreservesBreadcrumbsWhileSuddenJumpClears()
+        {
+            var coord = new SquadCoordinatorService();
+            var settings = new SquadSettings
+            {
+                BotMode = SquadBotMode.Dungeon,
+                Role = SquadRole.TankLeader,
+                IsCoordinator = true,
+                CoordinatorName = "Bedogie",
+                ExpectedMemberNamesCsv = "Bedogie,Bedoes",
+                HardBacktrackDistance = 75f,
+                SoftWaitDistance = 40f
+            };
+            var profile = new SquadProfileSnapshot { HasProfile = true, MapId = 576U };
+            var dungeon = new SquadDungeonSnapshot
+            {
+                IsInsideDungeon = true,
+                ActiveDungeonId = 225U,
+                ActiveDungeonMapId = 576U
+            };
+
+            SquadMemberState MakeMember(string name, ulong guid, SquadRole role, float x) =>
+                new()
+                {
+                    CharacterName = name,
+                    Guid = guid,
+                    Role = role,
+                    Class = role == SquadRole.TankLeader ? WoWClass.Paladin : WoWClass.Warlock,
+                    Level = 72,
+                    HealthPercent = 100f,
+                    PowerPercent = 100f,
+                    PowerType = WoWPowerType.Mana,
+                    MapId = 576U,
+                    X = x,
+                    Y = 0f,
+                    Z = 0f,
+                    IsInsideDungeon = true,
+                    HasDungeonTelemetry = true
+                };
+
+            long now = 50_000L;
+            var followerState = MakeMember("Bedoes", 2UL, SquadRole.DpsRanged, 0f);
+            SquadConnectedMemberSnapshot WrapFollower(long ts) =>
+                new()
+                {
+                    CharacterName = "Bedoes",
+                    IsConnected = true,
+                    LastReceivedUtcMs = ts,
+                    Handshake = new SquadHandshake { CharacterName = "Bedoes", Guid = 2UL, Role = SquadRole.DpsRanged, Class = WoWClass.Warlock, Level = 72 },
+                    LatestState = followerState
+                };
+
+            SquadLeaderState latest = null!;
+            for (int step = 0; step <= 18; step++)
+            {
+                float tankX = step * 10f;
+                followerState.X = tankX;
+                now += 200L;
+                var tankState = MakeMember("Bedogie", 1UL, SquadRole.TankLeader, tankX);
+                latest = coord.EvaluateTick(settings, tankState, new[] { WrapFollower(now) }, profile, 0UL, 0UL, 0L, 0f, now, dungeon: dungeon);
+            }
+
+            Assert.False(coord.IsHardBacktracking);
+            int preBacktrackCount = latest.Breadcrumbs.Count;
+            int generationBefore = latest.Breadcrumbs[^1].RouteGeneration;
+            Assert.True(preBacktrackCount >= 18);
+
+            // Follower respawns back at entrance (x=0), activating hard backtrack with tail frozen at x=180.
+            followerState.X = 0f;
+            for (int back = 0; back <= 9; back++)
+            {
+                float tankX = 180f - back * 10f;
+                now += 200L;
+                var tankState = MakeMember("Bedogie", 1UL, SquadRole.TankLeader, tankX);
+                latest = coord.EvaluateTick(settings, tankState, new[] { WrapFollower(now) }, profile, 0UL, 0UL, 0L, 0f, now, dungeon: dungeon);
+                Assert.True(coord.IsHardBacktracking);
+            }
+
+            Assert.Equal(preBacktrackCount, latest.Breadcrumbs.Count);
+            Assert.Equal(generationBefore, latest.Breadcrumbs[^1].RouteGeneration);
+
+            // When follower catches up at x=90, resuming forward movement must trim the abandoned x=100..180 suffix.
+            followerState.X = 90f;
+            now += 200L;
+            var catchupTank = MakeMember("Bedogie", 1UL, SquadRole.TankLeader, 90f);
+            catchupTank.Y = 10f;
+            var afterRebase = coord.EvaluateTick(settings, catchupTank, new[] { WrapFollower(now) }, profile, 0UL, 0UL, 0L, 0f, now, dungeon: dungeon);
+            Assert.False(coord.IsHardBacktracking);
+            Assert.True(afterRebase.Breadcrumbs.Count < preBacktrackCount);
+            Assert.True(afterRebase.Breadcrumbs[^1].RouteGeneration > generationBefore);
+            Assert.All(afterRebase.Breadcrumbs, b => Assert.Equal(afterRebase.Breadcrumbs[^1].RouteGeneration, b.RouteGeneration));
+            Assert.Equal(90f, afterRebase.Breadcrumbs[^1].X, precision: 1);
+            Assert.Equal(10f, afterRebase.Breadcrumbs[^1].Y, precision: 1);
+
+            followerState.X = 0f;
+            now += 200L;
+            var jumpedTank = MakeMember("Bedogie", 1UL, SquadRole.TankLeader, 250f);
+            coord.EvaluateTick(settings, MakeMember("Bedogie", 1UL, SquadRole.TankLeader, 90f), new[] { WrapFollower(now) }, profile, 0UL, 0UL, 0L, 0f, now, dungeon: dungeon);
+            now += 200L;
+            var afterJump = coord.EvaluateTick(settings, jumpedTank, new[] { WrapFollower(now) }, profile, 0UL, 0UL, 0L, 0f, now, dungeon: dungeon);
+            Assert.Empty(afterJump.Breadcrumbs);
+
+            // An invalid-map frame (HasValidMap=false) during zoning must not clear an active breadcrumb trail.
+            var coord2 = new SquadCoordinatorService();
+            SquadLeaderState validRoute = null!;
+            for (int step = 0; step < 3; step++)
+            {
+                now += 200L;
+                followerState.X = step * 10f;
+                validRoute = coord2.EvaluateTick(settings, MakeMember("Bedogie", 1UL, SquadRole.TankLeader, step * 10f),
+                    new[] { WrapFollower(now) }, profile, 0UL, 0UL, 0L, 0f, now, dungeon: dungeon);
+            }
+            Assert.Equal(3, validRoute.Breadcrumbs.Count);
+            int genValid = validRoute.Breadcrumbs[^1].RouteGeneration;
+
+            now += 200L;
+            var invalidMapTank = MakeMember("Bedogie", 1UL, SquadRole.TankLeader, 500f);
+            invalidMapTank.MapId = 0U;
+            invalidMapTank.HasValidMap = false;
+            var duringInvalidMap = coord2.EvaluateTick(settings, invalidMapTank, new[] { WrapFollower(now) }, profile, 0UL, 0UL, 0L, 0f, now, dungeon: dungeon);
+            Assert.Equal(3, duringInvalidMap.Breadcrumbs.Count);
+            Assert.Equal(genValid, duringInvalidMap.Breadcrumbs[^1].RouteGeneration);
+
+            now += 200L;
+            var resumedValid = coord2.EvaluateTick(settings, MakeMember("Bedogie", 1UL, SquadRole.TankLeader, 25f),
+                new[] { WrapFollower(now) }, profile, 0UL, 0UL, 0L, 0f, now, dungeon: dungeon);
+            Assert.Equal(4, resumedValid.Breadcrumbs.Count);
+            Assert.Equal(genValid, resumedValid.Breadcrumbs[^1].RouteGeneration);
+        }
+
+        [Fact]
+        public void FollowerAtRouteTail_DoesNotRewindBackward_AndCorridorFallbackStaysSafe()
+        {
+            var route = new List<SquadBreadcrumb>
+            {
+                new() { MapId = 576U, RouteGeneration = 1, Sequence = 1, X = 0f, Y = 0f, Z = 0f },
+                new() { MapId = 576U, RouteGeneration = 1, Sequence = 2, X = 10f, Y = 0f, Z = 0f },
+                new() { MapId = 576U, RouteGeneration = 1, Sequence = 3, X = 20f, Y = 0f, Z = 0f },
+                new() { MapId = 576U, RouteGeneration = 1, Sequence = 4, X = 30f, Y = 0f, Z = 0f },
+                new() { MapId = 576U, RouteGeneration = 1, Sequence = 5, X = 40f, Y = 0f, Z = 0f }
+            };
+            var progress = new SquadTravelProgress
+            {
+                MapId = 576U,
+                LeaderGuid = 1UL,
+                RouteGeneration = 1,
+                LastReachedSequence = 5
+            };
+            var leader = new SquadLeaderState
+            {
+                LeaderGuid = 1UL,
+                MapId = 576U,
+                X = 65f,
+                Y = 0f,
+                Z = 0f,
+                Breadcrumbs = route
+            };
+
+            WoWPoint nextPos = SquadFormationService.ComputeDungeonFollowPosition(
+                new WoWPoint(47f, 0f, 0f), leader, 0, progress);
+            Assert.Equal(5, progress.LastReachedSequence);
+            Assert.True(nextPos.X > 55f, $"Expected forward follow toward leader, got {nextPos}");
+
+            var longRoute = Enumerable.Range(0, 12)
+                .Select(i => new SquadBreadcrumb { MapId = 576U, RouteGeneration = 1, Sequence = i + 1, X = i * 10f, Y = 0f, Z = 0f })
+                .ToList();
+            var longProgress = new SquadTravelProgress { MapId = 576U, LeaderGuid = 1UL, RouteGeneration = 1, LastReachedSequence = 12 };
+            var farLeader = new SquadLeaderState { LeaderGuid = 1UL, MapId = 576U, X = 115f, Y = 0f, Z = 0f, Breadcrumbs = longRoute };
+            WoWPoint rewound = SquadFormationService.ComputeDungeonFollowPosition(
+                new WoWPoint(5f, 0f, 0f), farLeader, 0, longProgress);
+            Assert.True(rewound.X > 5f && rewound.X < 25f, $"Expected forward rewind after >60y drop behind route tail, got {rewound}");
+            Assert.True(longProgress.LastReachedSequence < 12);
+
+            WoWPoint fallbackWhenUnsafe = PartyGrindBot.SelectDungeonTankFollowDestination(
+                currentLocation: new WoWPoint(0f, 0f, 0f),
+                tankLocation: new WoWPoint(50f, 0f, 0f),
+                tankInLineOfSight: false,
+                tankPointSafe: false,
+                computedBackGoal: new WoWPoint(50f, 0f, 0f),
+                breadcrumbs: route,
+                mapId: 576U,
+                pathPrecision: 2.0f,
+                isPointSafe: pt => pt.X < 5f,
+                isPathSafe: _ => true);
+            Assert.Equal(new WoWPoint(50f, 0f, 0f), fallbackWhenUnsafe);
+
+            var trimmedRoute = Enumerable.Range(0, 5)
+                .Select(i => new SquadBreadcrumb { MapId = 576U, RouteGeneration = 1, Sequence = i + 1, X = i * 10f, Y = 0f, Z = 0f })
+                .ToList();
+            var trimmedProgress = new SquadTravelProgress { MapId = 576U, LeaderGuid = 1UL, RouteGeneration = 1, LastReachedSequence = 9 };
+            var trimmedLeader = new SquadLeaderState { LeaderGuid = 1UL, MapId = 576U, X = 60f, Y = 0f, Z = 0f, Breadcrumbs = trimmedRoute };
+            WoWPoint rejoinedAfterTrim = SquadFormationService.ComputeDungeonFollowPosition(
+                new WoWPoint(15f, 0f, 0f), trimmedLeader, 0, trimmedProgress);
+            Assert.True(trimmedProgress.LastReachedSequence < 9);
+            Assert.InRange(rejoinedAfterTrim.X, 19f, 41f);
+        }
+
+        [Fact]
+        public void CombatMeleePackExemption_ExcludesNormalMobIdleNeighbors_KeepsTrapExemption()
+        {
+            var engagedPos = new WoWPoint(125f, 0f, 0f);
+            var adjacentPackMob = new WoWPoint(130f, 0f, 0f);
+            var idleUnits = new[] { (501UL, adjacentPackMob) };
+
+            var normalCombatMelee = SquadTankBridge.ExpectedTargetAdjacentIdleMembers(
+                "combat-melee", 401UL, 26795U, targetEngaged: true, engagedPos, idleUnits, packSize: 2);
+            Assert.Empty(normalCombatMelee);
+
+            var trapCombatMelee = SquadTankBridge.ExpectedTargetAdjacentIdleMembers(
+                "combat-melee", 402UL, 26918U, targetEngaged: true, engagedPos, idleUnits, packSize: 2);
+            Assert.Contains(501UL, trapCombatMelee);
+            Assert.False(SquadTankBridge.WasObservedEngagedNexusFrayer(402UL));
+
+            var coordPos = new WoWPoint(500f, 0f, 0f);
+            var rosterTankPos = new WoWPoint(540f, 0f, 0f);
+            var pugTankPos = new WoWPoint(535f, 0f, 0f);
+            var dungeonLeaderWithRosterTank = new SquadLeaderState
+            {
+                LeaderGuid = 1UL,
+                EffectiveTankGuid = 2UL,
+                MapId = 576U,
+                X = coordPos.X,
+                Y = coordPos.Y,
+                Z = coordPos.Z,
+                Members = new List<SquadMemberSummary>
+                {
+                    new SquadMemberSummary
+                    {
+                        Guid = 2UL,
+                        Role = SquadRole.TankLeader,
+                        IsConnected = true,
+                        IsDead = false,
+                        IsGhost = false,
+                        MapId = 576U,
+                        X = rosterTankPos.X,
+                        Y = rosterTankPos.Y,
+                        Z = rosterTankPos.Z
+                    }
+                }
+            };
+            Assert.True(PartyGrindBot.TryResolveDungeonPeelTargetPosition(true, dungeonLeaderWithRosterTank, 576U, 3UL, pugTankPos, out var resolvedLocal));
+            Assert.Equal(pugTankPos, resolvedLocal);
+            Assert.True(PartyGrindBot.TryResolveDungeonPeelTargetPosition(true, dungeonLeaderWithRosterTank, 576U, 3UL, null, out var resolvedRoster));
+            Assert.Equal(rosterTankPos, resolvedRoster);
+
+            var dungeonLeaderMissingTank = new SquadLeaderState
+            {
+                LeaderGuid = 1UL,
+                EffectiveTankGuid = 99UL,
+                MapId = 576U,
+                X = coordPos.X,
+                Y = coordPos.Y,
+                Z = coordPos.Z
+            };
+            Assert.False(PartyGrindBot.TryResolveDungeonPeelTargetPosition(true, dungeonLeaderMissingTank, 576U, 3UL, null, out _));
+            Assert.True(PartyGrindBot.TryResolveDungeonPeelTargetPosition(false, dungeonLeaderMissingTank, 576U, 3UL, pugTankPos, out var resolvedNonDungeon));
+            Assert.Equal(coordPos, resolvedNonDungeon);
+        }
+
+        [Fact]
+        public void NexusCrystallineFrayer_SkippedWhenIdle_RetainsNonFrayerFocusOverDpsAndHealerPeel_AndExcludedFromAdvanceSafetyAndCc()
+        {
+            Assert.True(SquadTankBridge.ShouldSkipRegeneratingNexusFrayerForTrashOrPull(
+                isRegeneratingFrayer: true,
+                inCombat: false,
+                targetingSquad: false));
+            Assert.False(SquadTankBridge.ShouldSkipRegeneratingNexusFrayerForTrashOrPull(
+                isRegeneratingFrayer: true,
+                inCombat: true,
+                targetingSquad: false));
+            Assert.False(SquadTankBridge.ShouldSkipRegeneratingNexusFrayerForTrashOrPull(
+                isRegeneratingFrayer: false,
+                inCombat: false,
+                targetingSquad: false));
+
+            Assert.False(PartyGrindBot.IsEligibleDungeonTrashUnit(
+                isValid: true,
+                isDead: false,
+                canSelect: true,
+                attackable: true,
+                isHostile: true,
+                inCombat: false,
+                isFriendly: false,
+                isPlayer: false,
+                isCritter: false,
+                isNonCombatPet: false,
+                hasControllingPlayer: false,
+                inPullBlackspot: false,
+                distance: 15f,
+                scanRadius: 65f,
+                isIdleRegeneratingFrayer: true));
+            Assert.True(PartyGrindBot.IsEligibleDungeonTrashUnit(
+                isValid: true,
+                isDead: false,
+                canSelect: true,
+                attackable: true,
+                isHostile: true,
+                inCombat: false,
+                isFriendly: false,
+                isPlayer: false,
+                isCritter: false,
+                isNonCombatPet: false,
+                hasControllingPlayer: false,
+                inPullBlackspot: false,
+                distance: 15f,
+                scanRadius: 65f,
+                isIdleRegeneratingFrayer: false));
+
+            double dpsPeelFrayer = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: true,
+                isTargetingHealer: false,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 5f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: false,
+                isDeprioritizedFrayer: true);
+            double tankedKeeper = SquadTankBridge.ComputeTankTargetBonus(
+                isTargetingNonTankPartyMember: false,
+                isTargetingHealer: false,
+                alreadyInCombatWithSquad: true,
+                distanceToTank: 5f,
+                tankInCombat: true,
+                isBoss: false,
+                isPriorityTrap: false,
+                isDeprioritizedFrayer: false);
+            Assert.True(tankedKeeper > dpsPeelFrayer);
+
+            long now = 75_000L;
+            Assert.True(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 2UL,
+                candidateFocusGuid: 1UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: true,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs: now - 5000L,
+                nowUtcMs: now,
+                candidateIsDeprioritizedFrayer: true,
+                currentIsDeprioritizedFrayer: false));
+
+            Assert.True(SquadTankBridge.ShouldExcludeIdleUnitFromTankMoveSafety("advance", isRegeneratingFrayer: true));
+            Assert.True(SquadTankBridge.ShouldExcludeIdleUnitFromTankMoveSafety("follow", isRegeneratingFrayer: true));
+            Assert.False(SquadTankBridge.ShouldExcludeIdleUnitFromTankMoveSafety("advance", isRegeneratingFrayer: false));
+            Assert.False(SquadTankBridge.ShouldExcludeIdleUnitFromTankMoveSafety("pull-approach", isRegeneratingFrayer: true));
+            Assert.False(SquadTankBridge.ShouldExcludeIdleUnitFromTankMoveSafety("combat-melee", isRegeneratingFrayer: true));
+
+            Assert.False(SquadCombatCrowdControl.IsCandidateEligibleForCombatCc(
+                unitGuid: 999UL,
+                focusGuid: 100UL,
+                isAliveAttackableHostile: true,
+                isBoss: false,
+                isCrowdControlled: false,
+                isEngagedWithSquad: true,
+                hasActiveDamagingDot: false,
+                spellName: "Banish",
+                isDeprioritizedFrayer: true));
         }
     }
 }

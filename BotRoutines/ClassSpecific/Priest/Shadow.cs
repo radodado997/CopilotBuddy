@@ -223,7 +223,7 @@ namespace Singular.ClassSpecific.Priest
                 Spell.BuffSelf("Shadowform"),
 
                 // Use Fade to drop aggro
-                Spell.Cast("Fade", ret => (StyxWoW.Me.IsInParty || StyxWoW.Me.IsInRaid) && Targeting.GetAggroOnMeWithin(StyxWoW.Me.Location, 30) > 0),
+                Spell.BuffSelf("Fade", ret => (StyxWoW.Me.IsInParty || StyxWoW.Me.IsInRaid) && Targeting.GetAggroOnMeWithin(StyxWoW.Me.Location, 30) > 0),
 
                 // Shadow immune NPCs
                 Spell.Cast("Holy Fire", ctx => StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Shadow)),

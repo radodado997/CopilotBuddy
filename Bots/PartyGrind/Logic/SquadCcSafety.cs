@@ -35,11 +35,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool ShouldBlockSpellCast(int spellId, ulong targetGuid)
         {
-            if (!SquadContext.IsActive || spellId <= 0)
+            if (spellId <= 0)
                 return false;
 
             var me = StyxWoW.Me;
-            if (me == null || !IsPullActive(me))
+            if (me == null)
+                return false;
+            if (targetGuid != 0UL &&
+                SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid)))
+                return true;
+            if (!SquadContext.IsActive || !IsPullActive(me))
                 return false;
 
             var spell = WoWSpell.FromId(spellId);
@@ -135,15 +140,75 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         private static bool IsActivePullUnit(WoWUnit? unit) =>
             unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
+            !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
             !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter && unit.ControllingPlayer == null &&
             (unit.Combat || unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
              unit.Guid == SquadContext.ActivePullCommitGuid);
 
+        internal static bool IsAoeBreakableCrowdControlState(
+            bool isPolymorphed,
+            bool isIncapacitated,
+            bool isSapped,
+            bool isShackled,
+            bool isAsleep,
+            bool isCharmed,
+            bool isHorrified,
+            bool isFleeing,
+            bool isTurned,
+            bool isHexed,
+            bool isFreezingTrap = false) =>
+            isPolymorphed ||
+            isIncapacitated ||
+            isSapped ||
+            isShackled ||
+            isAsleep ||
+            isCharmed ||
+            isHorrified ||
+            isFleeing ||
+            isTurned ||
+            isHexed ||
+            isFreezingTrap;
+
+        public static bool HasDamageBreakableCrowdControl(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid)
+                return false;
+
+            return IsAoeBreakableCrowdControlState(
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Polymorphed),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Incapacitated),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Sapped),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Shackled),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Asleep),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Charmed),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Horrified),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Fleeing),
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Turned),
+                unit.HasAura("Hex"),
+                unit.HasAura("Freezing Trap") ||
+                unit.HasAura("Freezing Trap Effect") ||
+                unit.HasAura("Freezing Arrow") ||
+                unit.HasAura("Freezing Arrow Effect"));
+        }
+
+        public static bool IsCrowdControlDisqualifyingTarget(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid || SquadTankBridge.IsExcludedNexusFrayerUnit(unit))
+                return false;
+
+            return HasDamageBreakableCrowdControl(unit) ||
+                   unit.HasAuraWithMechanic(WoWSpellMechanic.Banished) ||
+                   unit.HasAura("Banish") ||
+                   unit.HasAura("Cyclone") ||
+                   SquadTankBridge.IsUnitTemporarilyUnattackable(unit);
+        }
+
         private static bool IsHostileCcTarget(WoWUnit? unit) =>
             unit != null && unit.IsValid && !unit.Dead &&
-            (unit.IsCrowdControlled ||
-             SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(unit.Guid) ||
-             SquadCombatCrowdControl.IsTargetReservedForCombatCc(unit.Guid)) &&
+            !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
+            (HasDamageBreakableCrowdControl(unit) ||
+             SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(unit.Guid, aoeBreakableOnly: true) ||
+             SquadCombatCrowdControl.IsTargetReservedForCombatCc(unit.Guid, aoeBreakableOnly: true)) &&
             unit.Attackable &&
             !unit.IsFriendly && !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
             unit.ControllingPlayer == null;

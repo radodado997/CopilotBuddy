@@ -172,6 +172,9 @@ namespace Bots.DungeonBuddy
 
         public static bool IsFinalBossDead => IsFinalBossDeadForFaction(TryGetLocalIsHorde());
 
+        public static bool IsBossDead(uint entryId) =>
+            _killedBossIds.Contains(entryId) || _bosses.Any(b => b.EntryId == entryId && b.IsDead);
+
         /// <summary>
         /// Liste de tous les boss du donjon
         /// </summary>
@@ -442,7 +445,7 @@ namespace Bots.DungeonBuddy
                     IsFinal = isFinal,
                     FinalFaction = finalFaction,
                     Faction = faction,
-                    IsDead = false,
+                    IsDead = _killedBossIds.Contains(entryId),
                     HasNavigationData = hasNavigationData
                 });
             }

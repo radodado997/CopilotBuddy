@@ -95,9 +95,16 @@ namespace Bots.DungeonBuddy.Avoidance
         internal readonly record struct AvoidZone(WoWPoint Location, float Radius);
 
         public static WoWPoint GetSafePoint(WoWPoint from, float minDistance = 10f) =>
-            GetSafePoint(from, minDistance, null);
+            GetSafePoint(from, minDistance, null, null);
 
-        public static WoWPoint GetSafePoint(WoWPoint from, float minDistance, Func<WoWPoint, bool>? additionalValidator)
+        public static WoWPoint GetSafePoint(WoWPoint from, float minDistance, Func<WoWPoint, bool>? additionalValidator) =>
+            GetSafePoint(from, minDistance, additionalValidator, null);
+
+        public static WoWPoint GetSafePoint(
+            WoWPoint from,
+            float minDistance,
+            Func<WoWPoint, bool>? additionalValidator,
+            Func<WoWPoint, bool>? preferredValidator)
         {
             var snapshot = Avoids
                 .Where(a => a != null && a.IsValid && a.Radius > 0f && a.Location != WoWPoint.Zero)
@@ -114,7 +121,7 @@ namespace Bots.DungeonBuddy.Avoidance
                 if (Navigator.NavigationProvider != null && Navigator.IsNavigatorLoaded &&
                     !Navigator.CanNavigateWithinDistance(from, candidate, from.Distance(candidate) * 1.8f + 4f))
                     return false;
-                return additionalValidator == null || additionalValidator(candidate);
+                return true;
             }
 
             return SelectSafeEscapePoint(
@@ -124,7 +131,9 @@ namespace Bots.DungeonBuddy.Avoidance
                 IsInAvoidance,
                 CheckNav,
                 StrictValidator,
-                Helpers.SnapToNavHeight);
+                Helpers.SnapToNavHeight,
+                preferredValidator,
+                additionalValidator);
         }
 
         internal static WoWPoint SelectSafeEscapePoint(
@@ -134,7 +143,9 @@ namespace Bots.DungeonBuddy.Avoidance
             Func<WoWPoint, bool>? isPointInAvoidance = null,
             Func<WoWPoint, WoWPoint, bool>? canNavigate = null,
             Func<WoWPoint, bool>? isPointSafeExtra = null,
-            Func<WoWPoint, WoWPoint>? adjustHeight = null)
+            Func<WoWPoint, WoWPoint>? adjustHeight = null,
+            Func<WoWPoint, bool>? isPointPreferred = null,
+            Func<WoWPoint, bool>? isPointMandatorySafe = null)
         {
             if (avoids == null || avoids.Count == 0)
                 return from;
@@ -153,6 +164,7 @@ namespace Bots.DungeonBuddy.Avoidance
 
             WoWPoint? TryFindCandidate(bool enforceExtra)
             {
+                WoWPoint? unpreferredFallback = null;
                 foreach (AvoidZone zone in nearby)
                 {
                     float dx = from.X - zone.Location.X;
@@ -194,13 +206,20 @@ namespace Bots.DungeonBuddy.Avoidance
                                 continue;
                             if (canNavigate != null && !canNavigate(from, candidate))
                                 continue;
+                            if (isPointMandatorySafe != null && !isPointMandatorySafe(candidate))
+                                continue;
                             if (enforceExtra && isPointSafeExtra != null && !isPointSafeExtra(candidate))
                                 continue;
+                            if (enforceExtra && isPointPreferred != null && !isPointPreferred(candidate))
+                            {
+                                unpreferredFallback ??= candidate;
+                                continue;
+                            }
                             return candidate;
                         }
                     }
                 }
-                return null;
+                return unpreferredFallback;
             }
 
             WoWPoint? strictMatch = TryFindCandidate(enforceExtra: true);

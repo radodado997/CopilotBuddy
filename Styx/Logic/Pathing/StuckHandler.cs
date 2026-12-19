@@ -179,18 +179,20 @@ namespace Styx.Logic.Pathing
             }
             else if (!_triedJump)
             {
-                // HB 6.2.3 Class469: ONE jump attempt, only if forward path is clear (LOS check).
-                // If blocked ahead, jumping won't help — skip straight to strafe.
                 WoWPoint fwd = location.RayCast(rotation, JumpRaycastDistance).Add(0f, 0f, 2f);
                 WoWPoint src = location.Add(0f, 0f, 2f);
 
-                if (GameWorld.IsInLineOfSight(src, fwd))
+                if (GameWorld.IsInLineOfSight(src, fwd) && IsSafeJump(location, rotation))
                 {
                     Logging.WriteVerbose("Trying jump");
                     WoWMovement.Move(WoWMovement.MovementDirection.Forward | WoWMovement.MovementDirection.JumpAscend);
                     StyxWoW.Sleep(100);
                     WoWMovement.MoveStop(WoWMovement.MovementDirection.Forward | WoWMovement.MovementDirection.JumpAscend);
                     StyxWoW.Sleep(200);
+                }
+                else if (GameWorld.IsInLineOfSight(src, fwd))
+                {
+                    Logging.WriteVerbose("Skipping unsafe jump");
                 }
                 _triedJump = true;
             }
@@ -285,6 +287,103 @@ namespace Styx.Logic.Pathing
             _triedStrafeRight = false;
         }
 
+        internal static bool IsJumpLandingElevationSafe(
+            float originZ,
+            IReadOnlyList<float>? heights,
+            float? fallbackHeight,
+            float maxElevationDelta = 3.5f)
+        {
+            float maxJumpUpDelta = Math.Min(1.8f, maxElevationDelta);
+            if (heights != null && heights.Count > 0)
+            {
+                foreach (float h in heights)
+                {
+                    if (h >= originZ - maxElevationDelta && h <= originZ + maxJumpUpDelta)
+                        return true;
+                }
+                return false;
+            }
+
+            if (fallbackHeight.HasValue)
+                return fallbackHeight.Value >= originZ - maxElevationDelta && fallbackHeight.Value <= originZ + maxJumpUpDelta;
+
+            return false;
+        }
+
+        private static bool TryResolvePointElevation(
+            WoWPoint target,
+            float referenceZ,
+            float? maxNearestSnapDistance2D,
+            out float resolvedZ)
+        {
+            resolvedZ = referenceZ;
+            try
+            {
+                var heights = Navigator.FindHeights(target.X, target.Y);
+                if (heights != null && heights.Count > 0)
+                {
+                    resolvedZ = heights.OrderBy(h => Math.Abs(h - referenceZ)).First();
+                    return true;
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (Navigator.FindHeight(target.X, target.Y, out float h))
+                {
+                    resolvedZ = h;
+                    return true;
+                }
+            }
+            catch { }
+
+            try
+            {
+                var probe = new WoWPoint(target.X, target.Y, referenceZ);
+                var nearest = Navigator.FindNearestPoint(probe);
+                if (nearest != probe && nearest != WoWPoint.Zero && nearest.IsValid &&
+                    (!maxNearestSnapDistance2D.HasValue || probe.Distance2D(nearest) <= maxNearestSnapDistance2D.Value))
+                {
+                    resolvedZ = nearest.Z;
+                    return true;
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
+        private static bool IsSafeJump(WoWPoint location, float rotation, float distance = JumpRaycastDistance + 1f)
+        {
+            try
+            {
+                if (!Navigator.IsNavigatorLoaded)
+                    return true;
+
+                WoWPoint target = location.RayCast(rotation, distance);
+                List<float>? heights = null;
+                try
+                {
+                    heights = Navigator.FindHeights(target.X, target.Y);
+                }
+                catch { }
+
+                float? fallback = null;
+                if ((heights == null || heights.Count == 0) &&
+                    TryResolvePointElevation(target, location.Z, maxNearestSnapDistance2D: 0.35f, out float resolvedZ))
+                {
+                    fallback = resolvedZ;
+                }
+
+                return IsJumpLandingElevationSafe(location.Z, heights, fallback);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static bool IsSafeStrafe(WoWPoint location, float rotation, float angleOffset, float distance = 2.5f)
         {
             try
@@ -298,48 +397,8 @@ namespace Styx.Logic.Pathing
                 if (!Navigator.CanNavigateFully(location, target))
                     return false;
 
-                float targetZ = location.Z;
-                bool foundElevation = false;
-                try
-                {
-                    var heights = Navigator.FindHeights(target.X, target.Y);
-                    if (heights != null && heights.Count > 0)
-                    {
-                        targetZ = heights.OrderBy(h => Math.Abs(h - location.Z)).First();
-                        foundElevation = true;
-                    }
-                }
-                catch { }
-
-                if (!foundElevation)
-                {
-                    try
-                    {
-                        if (Navigator.FindHeight(target.X, target.Y, out float h))
-                        {
-                            targetZ = h;
-                            foundElevation = true;
-                        }
-                    }
-                    catch { }
-                }
-
-                if (!foundElevation)
-                {
-                    try
-                    {
-                        var probe = new WoWPoint(target.X, target.Y, location.Z);
-                        var nearest = Navigator.FindNearestPoint(probe);
-                        if (nearest != probe && nearest != WoWPoint.Zero && nearest.IsValid)
-                        {
-                            targetZ = nearest.Z;
-                            foundElevation = true;
-                        }
-                    }
-                    catch { }
-                }
-
-                if (!foundElevation || Math.Abs(targetZ - location.Z) > 3.0f)
+                if (!TryResolvePointElevation(target, location.Z, maxNearestSnapDistance2D: null, out float targetZ) ||
+                    Math.Abs(targetZ - location.Z) > 3.0f)
                     return false;
 
                 return true;

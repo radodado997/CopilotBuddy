@@ -836,7 +836,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
 
             WoWUnit? target = ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid);
-            if (target == null || !target.IsValid || target.Dead || !target.Attackable || target.IsFriendly)
+            if (target == null || !target.IsValid || target.Dead || !target.Attackable || target.IsFriendly ||
+                SquadTankBridge.IsExcludedNexusFrayerUnit(target))
                 return false;
 
             if (target.Distance > 30f || !target.InLineOfSpellSight)
@@ -977,13 +978,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         return ("Renew", null);
                     if (hp < 55.0 && CanCastHeal("Flash Heal"))
                         return ("Flash Heal", null);
-                    if (hp < 55.0 && CanCastHeal("Greater Heal"))
+                    if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Greater Heal"))
                         return ("Greater Heal", null);
                     if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Heal"))
                         return ("Heal", null);
-                    if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Greater Heal"))
-                        return ("Greater Heal", null);
-                    if (hp < (inCombat ? 82.0 : 75.0) && CanCastHeal("Lesser Heal"))
+                    if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Lesser Heal"))
                         return ("Lesser Heal", null);
                     break;
 

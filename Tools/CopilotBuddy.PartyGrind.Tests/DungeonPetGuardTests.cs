@@ -104,10 +104,16 @@ namespace CopilotBuddy.PartyGrind.Tests
         [Theory]
         [InlineData("Shadowfiend", 12f)]
         [InlineData("Army of the Dead", 25f)]
-        [InlineData("Mirror Image", 25f)]
         public void TemporarySummonSafetyRadiusAccountsForSingleVsMultiSummons(string spell, float expected)
         {
             Assert.Equal(expected, SquadPetGuard.GetTemporarySummonSafetyRadius(spell));
+        }
+
+        [Fact]
+        public void TemporarySummonSafetyRadius_UsesFifteenYardsForMirrorImageAndAlias()
+        {
+            Assert.Equal(15f, SquadPetGuard.GetTemporarySummonSafetyRadius("Mirror Image"));
+            Assert.Equal(15f, SquadPetGuard.GetTemporarySummonSafetyRadius("Mirror"));
         }
 
         [Theory]
@@ -146,6 +152,36 @@ namespace CopilotBuddy.PartyGrind.Tests
         public void PetManagerPermitsWithdrawalActionsRegardlessOfTargetState(string action, bool expected)
         {
             Assert.Equal(expected, Styx.WoWInternals.WoWPetControl.IsControlOrWithdrawalAction(action));
+        }
+
+        [Theory]
+        [InlineData(true, false, false, true, 4.0f, false)]
+        [InlineData(true, true, false, true, 4.0f, true)]
+        [InlineData(true, false, false, true, 9.5f, true)]
+        [InlineData(true, false, true, true, 4.0f, true)]
+        [InlineData(true, false, false, false, 4.0f, true)]
+        [InlineData(true, false, false, null, 4.0f, true)]
+        [InlineData(false, true, true, false, 15.0f, false)]
+        public void PetFollowAvoidsIdleSpamWhenPassiveAndNearOwner(
+            bool mustFollow, bool hasPetTarget, bool stateChanged, bool? passiveBefore, float distanceToOwner, bool expected)
+        {
+            Assert.Equal(expected, SquadPetGuard.ShouldIssuePetFollow(
+                mustFollow, hasPetTarget, stateChanged, passiveBefore, distanceToOwner));
+        }
+
+        [Fact]
+        public void PetObservedDiagnostic_SkipsSteadyCombatWhenStateAndModeUnchanged()
+        {
+            Assert.False(SquadPetGuard.ShouldLogObservedPetState(
+                stateChanged: false, passiveBefore: true, cleaveSlot: 0, followIssued: false));
+            Assert.True(SquadPetGuard.ShouldLogObservedPetState(
+                stateChanged: true, passiveBefore: true, cleaveSlot: 0, followIssued: false));
+            Assert.True(SquadPetGuard.ShouldLogObservedPetState(
+                stateChanged: false, passiveBefore: false, cleaveSlot: 0, followIssued: false));
+            Assert.True(SquadPetGuard.ShouldLogObservedPetState(
+                stateChanged: false, passiveBefore: true, cleaveSlot: 3, followIssued: false));
+            Assert.True(SquadPetGuard.ShouldLogObservedPetState(
+                stateChanged: false, passiveBefore: true, cleaveSlot: 0, followIssued: true));
         }
 
         [Theory]

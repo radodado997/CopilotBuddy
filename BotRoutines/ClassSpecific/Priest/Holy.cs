@@ -21,6 +21,9 @@ namespace Singular.ClassSpecific.Priest
         {
             return Unit.NearbyUnfriendlyUnits
                 .Where(u => u.Combat &&
+                            u.Attackable &&
+                            !u.IsFriendly &&
+                            !u.HasAura("Rift Shield") &&
                             !u.IsCrowdControlled &&
                             u.InLineOfSpellSight &&
                             u.DistanceSqr <= 30 * 30 &&
@@ -28,6 +31,35 @@ namespace Singular.ClassSpecific.Priest
                             CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon("Shadowfiend", u, u.Location))
                 .OrderByDescending(u => u.CurrentHealth)
                 .FirstOrDefault();
+        }
+
+        private static bool HasSafeGroupHealthForManaRecovery()
+        {
+            var me = StyxWoW.Me;
+            if (me == null)
+                return false;
+
+            if (me.ManaPercent <= 15)
+                return true;
+
+            return me.HealthPercent > 55 &&
+                   !Unit.NearbyFriendlyPlayers.Any(p => p.IsInMyPartyOrRaid && p.IsAlive && p.HealthPercent < 55);
+        }
+
+        private static bool CanUseShadowfiendNow()
+        {
+            if (!SpellManager.HasSpell("Shadowfiend"))
+                return false;
+
+            var me = StyxWoW.Me;
+            if (me == null || me.ManaPercent > SingularSettings.Instance.Priest.ShadowfiendMana)
+                return false;
+
+            if (!HasSafeGroupHealthForManaRecovery())
+                return false;
+
+            WoWUnit sfTarget = GetShadowfiendTarget();
+            return sfTarget != null && SpellManager.CanCast("Shadowfiend", sfTarget);
         }
 
         private static WoWPlayer GetDispelTarget(DispelCapabilities dispelType)
@@ -93,22 +125,36 @@ namespace Singular.ClassSpecific.Priest
                             ret => moveInRange,
                             Movement.CreateMoveToLosBehavior(ret => (WoWUnit)ret)),
                         // use fade to drop aggro.
-                        Spell.Cast("Fade", ret => (StyxWoW.Me.IsInParty || StyxWoW.Me.IsInRaid) && StyxWoW.Me.Combat && StyxWoW.Me.CurrentMap.IsInstance && Targeting.GetAggroOnMeWithin(StyxWoW.Me.Location, 30) > 0),
+                        Spell.BuffSelf("Fade", ret => (StyxWoW.Me.IsInParty || StyxWoW.Me.IsInRaid) && StyxWoW.Me.Combat && StyxWoW.Me.CurrentMap.IsInstance && Targeting.GetAggroOnMeWithin(StyxWoW.Me.Location, 30) > 0),
 
                         Spell.BuffSelf("Desperate Prayer", ret => StyxWoW.Me.HealthPercent <= 50),
                         Spell.Buff("Guardian Spirit",
                             ret => (WoWUnit)ret,
                             ret => ((WoWUnit)ret).HealthPercent <= 25),
+                        Spell.Heal(
+                            "Binding Heal",
+                            ret => (WoWUnit)ret,
+                            ret => !selfOnly &&
+                                   SpellManager.HasSpell("Binding Heal") &&
+                                   !((WoWUnit)ret).IsMe &&
+                                   StyxWoW.Me.HealthPercent <= 75 &&
+                                   ((WoWUnit)ret).HealthPercent <= 80),
+                        Spell.Heal(
+                            "Flash Heal",
+                            ret => StyxWoW.Me,
+                            ret => !selfOnly &&
+                                   StyxWoW.Me.HealthPercent <= 55 &&
+                                   (((WoWUnit)ret).IsMe || ((WoWUnit)ret).HealthPercent > 40)),
 
                         Spell.Cast("Shadowfiend",
                             ret => GetShadowfiendTarget(),
-                            ret => SpellManager.HasSpell("Shadowfiend") &&
-                                   StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.ShadowfiendMana),
+                            ret => CanUseShadowfiendNow()),
 
                         // WotLK Level 60: Hymn of Hope and Divine Hymn are level 80.
                         Spell.BuffSelf("Hymn of Hope", ret => SpellManager.HasSpell("Hymn of Hope") &&
                                                                StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.HymnofHopeMana &&
-                                                               (!SpellManager.HasSpell("Shadowfiend") || SpellManager.Spells["Shadowfiend"].Cooldown)),
+                                                               HasSafeGroupHealthForManaRecovery() &&
+                                                               !CanUseShadowfiendNow()),
                         Spell.BuffSelf("Divine Hymn", ret => SpellManager.HasSpell("Divine Hymn") &&
                                                              Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid && p.IsAlive && p.HealthPercent <= SingularSettings.Instance.Priest.DivineHymnHealth) >= SingularSettings.Instance.Priest.DivineHymnCount),
 
@@ -155,14 +201,6 @@ namespace Singular.ClassSpecific.Priest
                                                                          p.HealthPercent <= 75 &&
                                                                          p.Location.Distance(((WoWUnit)ret).Location) <= 30) >= 3),
                         Spell.Heal(
-                            "Binding Heal",
-                            ret => (WoWUnit)ret,
-                            ret => !selfOnly &&
-                                   SpellManager.HasSpell("Binding Heal") &&
-                                   !((WoWUnit)ret).IsMe &&
-                                   StyxWoW.Me.HealthPercent <= 75 &&
-                                   ((WoWUnit)ret).HealthPercent <= 80),
-                        Spell.Heal(
                             "Renew",
                             ret => (WoWUnit)ret,
                             ret => ret is WoWPlayer && ((WoWUnit)ret).Combat && ((WoWUnit)ret).HealthPercent < 92 &&
@@ -186,8 +224,8 @@ namespace Singular.ClassSpecific.Priest
                         Spell.Heal(
                             "Lesser Heal",
                             ret => (WoWUnit)ret,
-                            ret => !Spell.CanCastOnUnit("Greater Heal", (WoWUnit)ret) &&
-                                   !Spell.CanCastOnUnit("Heal", (WoWUnit)ret) &&
+                            ret => !SpellManager.HasSpell("Heal") &&
+                                   !SpellManager.HasSpell("Flash Heal") &&
                                    ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyHeal),
                         Spell.Heal(
                             "Renew",

@@ -111,5 +111,61 @@ namespace CopilotBuddy.PartyGrind.Tests
                 localPrePullCcTargetGuid: 555UL,
                 leader: null));
         }
+
+        [Fact]
+        public void BreakableCcExcludesBanishFrozenStunnedAndSeedPodWhileProtectingSoftCc()
+        {
+            Assert.False(SquadCcSafety.IsAoeBreakableCrowdControlState(
+                isPolymorphed: false,
+                isIncapacitated: false,
+                isSapped: false,
+                isShackled: false,
+                isAsleep: false,
+                isCharmed: false,
+                isHorrified: false,
+                isFleeing: false,
+                isTurned: false,
+                isHexed: false));
+
+            Assert.True(SquadCcSafety.IsAoeBreakableCrowdControlState(
+                isPolymorphed: true,
+                isIncapacitated: false,
+                isSapped: false,
+                isShackled: false,
+                isAsleep: false,
+                isCharmed: false,
+                isHorrified: false,
+                isFleeing: false,
+                isTurned: false,
+                isHexed: false));
+
+            Assert.True(SquadCcSafety.IsAoeBreakableCrowdControlState(
+                isPolymorphed: false,
+                isIncapacitated: false,
+                isSapped: false,
+                isShackled: false,
+                isAsleep: false,
+                isCharmed: false,
+                isHorrified: false,
+                isFleeing: false,
+                isTurned: false,
+                isHexed: true));
+
+            Assert.True(SquadCcSafety.IsAoeBreakableCrowdControlState(
+                isPolymorphed: false,
+                isIncapacitated: false,
+                isSapped: false,
+                isShackled: false,
+                isAsleep: false,
+                isCharmed: false,
+                isHorrified: false,
+                isFleeing: false,
+                isTurned: false,
+                isHexed: false,
+                isFreezingTrap: true));
+
+            Assert.False(SquadCombatCrowdControl.DoesDamageBreakCrowdControl("Banish"));
+            Assert.True(SquadCombatCrowdControl.DoesDamageBreakCrowdControl("Polymorph"));
+        }
     }
 }

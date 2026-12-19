@@ -57,10 +57,7 @@ namespace Singular.ClassSpecific.Druid
 
         private static IEnumerable<WoWUnit> GetEngagedUnits()
         {
-            return Unit.NearbyUnfriendlyUnits.Where(u =>
-                u.Combat &&
-                !u.IsCrowdControlled() &&
-                (u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember));
+            return Unit.GetEngagedInstanceUnits();
         }
 
         private static bool IsStarfallSafe()
@@ -331,11 +328,11 @@ namespace Singular.ClassSpecific.Druid
                                    BestAoeTarget != null &&
                                    Clusters.GetClusterCount(BestAoeTarget, GetEngagedUnits(), ClusterType.Radius, 10f) >= 4)),
                         Spell.Cast("Moonfire",
-                            ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 50 && !u.HasMyAura("Moonfire") && u.InLineOfSpellSight),
+                            ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 50 && Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Moonfire") && u.InLineOfSpellSight),
                             ret => StyxWoW.Me.ManaPercent >= 45 &&
                                    GetEngagedUnits().Count(u => u.HasMyAura("Moonfire")) < 3),
                         Spell.Cast("Insect Swarm",
-                            ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 50 && !u.HasMyAura("Insect Swarm") && u.InLineOfSpellSight),
+                            ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 50 && Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Insect Swarm") && u.InLineOfSpellSight),
                             ret => StyxWoW.Me.ManaPercent >= 45 &&
                                    GetEngagedUnits().Count(u => u.HasMyAura("Insect Swarm")) < 3)
                         )),
