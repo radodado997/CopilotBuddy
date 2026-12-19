@@ -104,10 +104,16 @@ namespace CopilotBuddy.PartyGrind.Tests
         [Theory]
         [InlineData("Shadowfiend", 12f)]
         [InlineData("Army of the Dead", 25f)]
-        [InlineData("Mirror Image", 25f)]
         public void TemporarySummonSafetyRadiusAccountsForSingleVsMultiSummons(string spell, float expected)
         {
             Assert.Equal(expected, SquadPetGuard.GetTemporarySummonSafetyRadius(spell));
+        }
+
+        [Fact]
+        public void TemporarySummonSafetyRadius_UsesFifteenYardsForMirrorImageAndAlias()
+        {
+            Assert.Equal(15f, SquadPetGuard.GetTemporarySummonSafetyRadius("Mirror Image"));
+            Assert.Equal(15f, SquadPetGuard.GetTemporarySummonSafetyRadius("Mirror"));
         }
 
         [Theory]

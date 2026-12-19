@@ -312,16 +312,59 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 WoWUnit? focusUnit = focusGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(focusGuid) : null;
                 WoWPoint approachPoint = SquadPrePullCrowdControl.GetPrePullCcApproachDestination(
                     me.Location, target.Location, local.SpellName, target.InLineOfSpellSight, 0.5f);
-                if (approachPoint.Distance(me.Location) <= 0.5f ||
-                    !SquadTankBridge.IsSafeTankMove(
-                        approachPoint,
-                        focusUnit?.Guid ?? target.Guid,
-                        "combat-cc",
-                        focusUnit,
-                        target.Guid))
+                if (approachPoint.Distance(me.Location) <= 0.5f)
                 {
                     CastAttemptUtcMs[target.Guid] = now;
                     return false;
+                }
+
+                if (!SquadTankBridge.EvaluateSafeTankMove(
+                        approachPoint,
+                        focusUnit?.Guid ?? target.Guid,
+                        "combat-cc",
+                        out var ccBlockReason,
+                        focusUnit,
+                        target.Guid))
+                {
+                    WoWPoint safePartialPoint = WoWPoint.Zero;
+                    if (ccBlockReason == SquadTankBridge.TankMoveBlockReason.PathUnavailable ||
+                        ccBlockReason == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
+                    {
+                        WoWPoint TryResolveSafeCcPrefix(WoWPoint candidateTarget)
+                        {
+                            WoWPoint[] candidatePath = Navigator.GeneratePath(me.Location, candidateTarget);
+                            return SquadDungeonService.ResolveSafePartialAdvanceStep(
+                                me.Location,
+                                candidatePath,
+                                candidateTarget,
+                                candidate => candidate != WoWPoint.Zero &&
+                                             SquadTankBridge.IsSafeTankMove(
+                                                 candidate,
+                                                 focusUnit?.Guid ?? target.Guid,
+                                                 "combat-cc",
+                                                 focusUnit,
+                                                 target.Guid),
+                                minProgressYards: 1.5f,
+                                sampleIntervalYards: 1.0f,
+                                isEligibleDestination: candidate => candidate.Distance(target.Location) < distToTarget - 1.0f);
+                        }
+
+                        var (tankKnown, tankPos) = PartyGrindBot.TryGetEffectiveTankPosition(leader, me.MapId);
+                        bool tankImprovesTargetDistance = tankKnown &&
+                            tankPos != WoWPoint.Zero &&
+                            tankPos.Distance(me.Location) > 2.0f &&
+                            tankPos.Distance(target.Location) < distToTarget - 1.5f;
+                        if (tankImprovesTargetDistance)
+                            safePartialPoint = TryResolveSafeCcPrefix(tankPos);
+                        if (safePartialPoint == WoWPoint.Zero)
+                            safePartialPoint = TryResolveSafeCcPrefix(approachPoint);
+                    }
+                    if (safePartialPoint == WoWPoint.Zero)
+                    {
+                        CastAttemptUtcMs[target.Guid] = now;
+                        return false;
+                    }
+                    approachPoint = safePartialPoint;
                 }
 
                 MoveResult moveResult = Navigator.MoveTo(approachPoint, "Approaching combat CC target");

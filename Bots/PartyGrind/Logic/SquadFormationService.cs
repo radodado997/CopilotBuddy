@@ -557,20 +557,37 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         float px = -uy;
                         float py = ux;
                         float clampedDist = Math.Min(dist, dTank + 3.0f);
-                        var candidate = new WoWPoint(
-                            tankPos.X + ux * clampedDist + px * lateral,
-                            tankPos.Y + uy * clampedDist + py * lateral,
-                            bcPt.Z);
-                        if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
-                            continue;
-                        if (!focusTargetPos.HasValue || candidate.Distance(focusTargetPos.Value) >= dist)
+                        float[] candidateLaterals = lateral != 0f && isPointSafe != null
+                            ? new[] { lateral, 0f }
+                            : new[] { lateral };
+                        foreach (float candLateral in candidateLaterals)
                         {
-                            bool reachable = CheckReachable(candidate, ref breadcrumbProbesRemaining);
-                            if (reachable)
+                            var candidate = new WoWPoint(
+                                tankPos.X + ux * clampedDist + px * candLateral,
+                                tankPos.Y + uy * clampedDist + py * candLateral,
+                                bcPt.Z);
+                            if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
+                                continue;
+                            if (!focusTargetPos.HasValue || candidate.Distance(focusTargetPos.Value) >= dist)
                             {
-                                if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
-                                    return candidate;
-                                fallbackCandidate ??= candidate;
+                                bool reachable = CheckReachable(candidate, ref breadcrumbProbesRemaining);
+                                if (reachable)
+                                {
+                                    if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
+                                        return candidate;
+                                    fallbackCandidate ??= candidate;
+                                }
+                            }
+                        }
+
+                        if (isPointSafe != null && !IsAlreadyChecked(bcPt) && IsCandidateSafe(bcPt) &&
+                            (!focusTargetPos.HasValue || bcPt.Distance(focusTargetPos.Value) >= dist))
+                        {
+                            if (CheckReachable(bcPt, ref breadcrumbProbesRemaining))
+                            {
+                                if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(bcPt, focusTargetPos.Value))
+                                    return bcPt;
+                                fallbackCandidate ??= bcPt;
                             }
                         }
                     }
@@ -654,22 +671,31 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
                 }
 
-                var candidate = new WoWPoint(
-                    tankPos.X + dirX * stepAxial + perpX * lateral,
-                    tankPos.Y + dirY * stepAxial + perpY * lateral,
-                    tankPos.Z);
-                if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
-                    continue;
-                if (focusTargetPos.HasValue && candidate.Distance(focusTargetPos.Value) < dist)
-                    continue;
+                float[] sweepLaterals = deg == 0f && lateral != 0f && isPointSafe != null
+                    ? new[] { lateral, 0f }
+                    : new[] { lateral };
+                foreach (float sweepLateral in sweepLaterals)
+                {
+                    float sweepAxial = sweepLateral == 0f
+                        ? (stepAxial == axial ? dist : stepAxial)
+                        : stepAxial;
+                    var candidate = new WoWPoint(
+                        tankPos.X + dirX * sweepAxial + perpX * sweepLateral,
+                        tankPos.Y + dirY * sweepAxial + perpY * sweepLateral,
+                        tankPos.Z);
+                    if (IsAlreadyChecked(candidate) || !IsCandidateSafe(candidate))
+                        continue;
+                    if (focusTargetPos.HasValue && candidate.Distance(focusTargetPos.Value) < dist)
+                        continue;
 
-                bool reachable = CheckReachable(candidate, ref sweepProbesRemaining);
-                if (!reachable)
-                    continue;
+                    bool reachable = CheckReachable(candidate, ref sweepProbesRemaining);
+                    if (!reachable)
+                        continue;
 
-                firstReachableCandidate ??= candidate;
-                if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
-                    return candidate;
+                    firstReachableCandidate ??= candidate;
+                    if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
+                        return candidate;
+                }
             }
 
             if (fallbackCandidate.HasValue)

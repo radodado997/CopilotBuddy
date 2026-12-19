@@ -41,11 +41,13 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                         var unit = obj as WoWUnit;
                         if (unit != null)
                         {
-                            if (StyxWoW.Me?.MapId == 576U && unit.Entry == 26793U)
+                            if (unit.IsNonAttackable)
                                 return true;
                             if (unit.Entry == 26763 && unit.HasAura("Rift Shield")) // Anomalus
                                 return true;
-                            if (unit.Entry == 26793 && (unit.HasAura(48082) || unit.HasAura("Seed Pod")))
+                            if (unit.Entry == 26793 &&
+                                (unit.HasAura(48082) || unit.HasAura("Seed Pod") ||
+                                 (!unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)))
                                 return true;
                         }
                         return false;
@@ -67,14 +69,25 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
 
         public override void WeighTargetsFilter(List<Targeting.TargetPriority> units)
         {
-            if (StyxWoW.Me?.MapId == 576U)
-                units.RemoveAll(priority => (priority.Object as WoWUnit)?.Entry == 26793U);
+            bool ormorokDead = BossManager.Bosses.Any(b => b.Entry == 26794 && b.IsDead);
+            bool hasNonFrayerCombatTarget = !ormorokDead && units.Any(p =>
+            {
+                var u = p.Object as WoWUnit;
+                return u != null && u.IsValid && !u.Dead &&
+                       (u.Combat || u.IsTargetingMyPartyMember || u.IsTargetingMeOrPet) &&
+                       u.Entry != 26793;
+            });
 
             foreach (var priority in units)
             {
                 var unit = priority.Object as WoWUnit;
-                if (unit != null && !StyxWoW.Me.IsHealer() && unit.Entry == 26918) // Chaotic Rift
-                    priority.Score += 500;
+                if (unit != null)
+                {
+                    if (!StyxWoW.Me.IsHealer() && unit.Entry == 26918) // Chaotic Rift
+                        priority.Score += 500;
+                    else if (hasNonFrayerCombatTarget && unit.Entry == 26793) // Crystalline Frayer (Seed Pod while Ormorok alive)
+                        priority.Score -= 5000;
+                }
             }
         }
 

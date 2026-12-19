@@ -34,7 +34,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         }
 
         private static readonly Dictionary<ulong, (int Marker, long ExpiresUtcMs)> MarkerCache = new();
+        private static readonly Dictionary<ulong, (int Marker, long ExpiresUtcMs)> ObservedMarkers = new();
         private static readonly Dictionary<ulong, (int Marker, long SinceUtcMs)> OwnMarkers = new();
+        private static readonly Dictionary<ulong, (int Marker, long SentUtcMs)> MarkerSetAttempts = new();
+        private const long MarkerSetRetryThrottleMs = 900L;
         private static readonly Dictionary<ulong, long> CastAttemptUtcMs = new();
         private static readonly Dictionary<ulong, long> MarkerWaitStartedUtcMs = new();
         private static readonly HashSet<(ulong FocusGuid, ulong TargetGuid)> ExpiredMarkerBarrierKeys = new();
@@ -70,7 +73,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         public static void Reset()
         {
             MarkerCache.Clear();
+            ObservedMarkers.Clear();
             OwnMarkers.Clear();
+            MarkerSetAttempts.Clear();
             CastAttemptUtcMs.Clear();
             MarkerWaitStartedUtcMs.Clear();
             ExpiredMarkerBarrierKeys.Clear();
@@ -217,7 +222,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             WoWCreatureType creatureType,
             float distanceToTarget)
         {
-            if (distanceToTarget > GetCcAssignmentRange(spellName) && IsKnownCrowdControlSpellForClass(actorClass, spellName))
+            if (creatureType == WoWCreatureType.Unknown &&
+                distanceToTarget > GetCcAssignmentRange(spellName) &&
+                IsKnownCrowdControlSpellForClass(actorClass, spellName))
                 return true;
 
             return IsCompatibleTarget(actorClass, spellName, creatureType);
@@ -424,23 +431,28 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
                     else
                     {
-                        if (!SetMarker(target, local.Marker))
+                        if (SetMarker(target, local.Marker, out bool markerConfirmed))
+                        {
+                            OwnMarkers[target.Guid] = (local.Marker, now);
+                            if (markerConfirmed)
+                            {
+                                MarkerWaitStartedUtcMs.Remove(focusGuid);
+                                ExpiredMarkerBarrierKeys.Remove(markerBarrierKey);
+                                Trace("marker-set:" + me.Guid,
+                                    "member={0} action=marker-set target={1}:{2} marker={3}",
+                                    me.Name, target.Name, target.Guid, local.Marker);
+                                return true;
+                            }
+                            if (!barrierExpired)
+                                return true;
+                        }
+                        else
                         {
                             Trace("marker-failed:" + me.Guid,
                                 "member={0} action=hold reason=marker-set-failed target={1}:{2} wantedMarker={3}",
                                 me.Name, target.Name, target.Guid, local.Marker);
                             if (!barrierExpired)
                                 return true;
-                        }
-                        else
-                        {
-                            OwnMarkers[target.Guid] = (local.Marker, now);
-                            MarkerWaitStartedUtcMs.Remove(focusGuid);
-                            ExpiredMarkerBarrierKeys.Remove(markerBarrierKey);
-                            Trace("marker-set:" + me.Guid,
-                                "member={0} action=marker-set target={1}:{2} marker={3}",
-                                me.Name, target.Name, target.Guid, local.Marker);
-                            return true;
                         }
                     }
 
@@ -510,6 +522,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
                     if (safePartialPoint == WoWPoint.Zero)
                     {
+                        if (me.IsMoving || Navigator.HasActivePath)
+                        {
+                            Navigator.Clear();
+                            WoWMovement.MoveStop();
+                        }
                         Trace("approach-unsafe:" + me.Guid,
                             "member={0} action=wait reason=cc-approach-path-unsafe spell={1} target={2}:{3} destination={4}",
                             me.Name, local.SpellName, target.Name, target.Guid, approachPoint);
@@ -703,6 +720,61 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
             !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit);
 
+        internal static int ResolveCcCandidateMarkerAffinity(
+            int desiredMarker,
+            int knownUnitMarker,
+            IReadOnlyCollection<int>? activePlanMarkers)
+        {
+            if (desiredMarker <= 0 || knownUnitMarker <= 0)
+                return 0;
+            if (knownUnitMarker == desiredMarker)
+                return 2;
+            if (activePlanMarkers != null && activePlanMarkers.Contains(knownUnitMarker))
+                return -1;
+            return 0;
+        }
+
+        internal static bool IsBetterCcCandidate(
+            int candidateMarkerAffinity,
+            float candidateScore,
+            ulong candidateGuid,
+            int currentMarkerAffinity,
+            float currentScore,
+            ulong currentGuid)
+        {
+            if (candidateMarkerAffinity != currentMarkerAffinity)
+                return candidateMarkerAffinity > currentMarkerAffinity;
+            if (MathF.Abs(candidateScore - currentScore) >= 0.01f)
+                return candidateScore < currentScore;
+            return candidateGuid < currentGuid;
+        }
+
+        private static int GetKnownUnitMarker(ulong unitGuid, long nowUtcMs)
+        {
+            if (MarkerCache.TryGetValue(unitGuid, out var cached) && cached.ExpiresUtcMs >= nowUtcMs)
+                return cached.Marker > 0 ? cached.Marker : 0;
+            if (ObservedMarkers.TryGetValue(unitGuid, out var observed) && observed.ExpiresUtcMs >= nowUtcMs && observed.Marker > 0)
+                return observed.Marker;
+            if (OwnMarkers.TryGetValue(unitGuid, out var owned) && owned.Marker > 0)
+                return owned.Marker;
+            return 0;
+        }
+
+        private static void RecordObservedMarker(ulong unitGuid, int marker, long nowUtcMs)
+        {
+            if (unitGuid == 0UL)
+                return;
+            if (marker > 0)
+            {
+                ObservedMarkers[unitGuid] = (marker, nowUtcMs + CcCombatGraceMs);
+            }
+            else
+            {
+                ObservedMarkers.Remove(unitGuid);
+                OwnMarkers.Remove(unitGuid);
+            }
+        }
+
         private static List<Assignment> BuildPlan(ulong focusGuid, SquadLeaderState? leader)
         {
             var me = StyxWoW.Me;
@@ -772,6 +844,56 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
             }
 
+            long planNowUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var plannedMarkerSet = new HashSet<int>(memberMarkers.Values);
+
+            foreach (var actor in actors)
+            {
+                if (planByMember.ContainsKey(actor.Member.Guid) || !memberMarkers.TryGetValue(actor.Member.Guid, out int marker))
+                    continue;
+
+                WoWPoint actorLocation = GetMemberLocation(actor.Member, me);
+                WoWUnit? existingMarkedCandidate = null;
+                float existingMarkedDistance = float.MaxValue;
+                foreach (WoWUnit? unit in ObjectManager.CachedUnits)
+                {
+                    if (unit == null || !IsAvailableCcTarget(unit, focusGuid, assignedTargets))
+                        continue;
+                    if (GetKnownUnitMarker(unit.Guid, planNowUtcMs) != marker)
+                        continue;
+                    float distance = actorLocation.Distance(unit.Location);
+                    if (!IsCompatibleTargetAtDistance(actor.Member.Class, actor.Spell, unit.CreatureType, distance))
+                        continue;
+                    if (!IsCcTargetInPullPack(unit.Location, pullFocus.Location))
+                        continue;
+                    if (!IsCcTargetApproachable(actorLocation, unit.Location))
+                        continue;
+                    if (existingMarkedCandidate == null || IsBetterCcCandidate(
+                            2,
+                            distance,
+                            unit.Guid,
+                            2,
+                            existingMarkedDistance,
+                            existingMarkedCandidate.Guid))
+                    {
+                        existingMarkedCandidate = unit;
+                        existingMarkedDistance = distance;
+                    }
+                }
+
+                if (existingMarkedCandidate != null)
+                {
+                    assignedTargets.Add(existingMarkedCandidate.Guid);
+                    planByMember[actor.Member.Guid] = new Assignment
+                    {
+                        MemberGuid = actor.Member.Guid,
+                        SpellName = actor.Spell,
+                        TargetGuid = existingMarkedCandidate.Guid,
+                        Marker = marker
+                    };
+                }
+            }
+
             foreach (var actor in actors)
             {
                 if (planByMember.ContainsKey(actor.Member.Guid) || !memberMarkers.TryGetValue(actor.Member.Guid, out int marker))
@@ -781,6 +903,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                 WoWUnit? candidate = null;
                 float candidateDistance = float.MaxValue;
+                int candidateMarkerAffinity = int.MinValue;
                 int availableCount = 0;
                 int compatibleCount = 0;
                 int packCount = 0;
@@ -809,11 +932,21 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         (candidateDistance <= GetCcAssignmentRange(actor.Spell)
                             ? candidateDistance
                             : candidateDistance + CcCandidateApproachRange);
-                    if (candidate == null || candidateScore < currentScore ||
-                        (MathF.Abs(candidateScore - currentScore) < 0.01f && unit.Guid < candidate.Guid))
+                    int unitMarkerAffinity = ResolveCcCandidateMarkerAffinity(
+                        marker,
+                        GetKnownUnitMarker(unit.Guid, planNowUtcMs),
+                        plannedMarkerSet);
+                    if (candidate == null || IsBetterCcCandidate(
+                            unitMarkerAffinity,
+                            candidateScore,
+                            unit.Guid,
+                            candidateMarkerAffinity,
+                            currentScore,
+                            candidate.Guid))
                     {
                         candidate = unit;
                         candidateDistance = distance;
+                        candidateMarkerAffinity = unitMarkerAffinity;
                     }
                 }
 
@@ -918,7 +1051,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
                 }
 
-                if (!SetMarker(target, assignment.Marker))
+                if (!SetMarker(target, assignment.Marker, out bool markerConfirmed))
                 {
                     Trace("coordinator-marker-failed:" + target.Guid,
                         "member={0} action=hold reason=marker-set-failed target={1}:{2} wantedMarker={3}",
@@ -927,9 +1060,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
 
                 OwnMarkers[target.Guid] = (assignment.Marker, now);
-                Trace("coordinator-marker-set:" + target.Guid,
-                    "member={0} action=marker-set target={1}:{2} marker={3}",
-                    StyxWoW.Me?.Name ?? "Coordinator", target.Name, target.Guid, assignment.Marker);
+                if (markerConfirmed)
+                {
+                    Trace("coordinator-marker-set:" + target.Guid,
+                        "member={0} action=marker-set target={1}:{2} marker={3}",
+                        StyxWoW.Me?.Name ?? "Coordinator", target.Name, target.Guid, assignment.Marker);
+                }
             }
         }
 
@@ -1126,6 +1262,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             ulong previousTargetGuid = me.CurrentTargetGuid;
             int marker = 0;
+            bool readConfirmed = false;
             try
             {
                 using (StyxWoW.Memory.AcquireFrame(true))
@@ -1133,14 +1270,22 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (previousTargetGuid != unit.Guid)
                         unit.Target();
                     string expectedGuid = "0X" + unit.Guid.ToString("X16");
-                    marker = Lua.GetReturnVal<int>(
-                        "if string.upper(UnitGUID('target') or '') ~= '" + expectedGuid + "' then return 0 end; " +
-                        "return GetRaidTargetIndex('target') or 0", 0);
+                    var values = Lua.GetReturnValues(
+                        "if string.upper(UnitGUID('target') or '') ~= '" + expectedGuid + "' then return -1 end; " +
+                        "return GetRaidTargetIndex('target') or 0");
+                    if (values != null && values.Count > 0 &&
+                        int.TryParse(values[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int raw) &&
+                        raw >= 0)
+                    {
+                        marker = raw;
+                        readConfirmed = true;
+                    }
                 }
             }
             catch
             {
                 marker = 0;
+                readConfirmed = false;
             }
             finally
             {
@@ -1148,12 +1293,46 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     RestoreTarget(previousTargetGuid);
             }
 
-            MarkerCache[unit.Guid] = (marker, now + MarkerCacheMs);
+            if (readConfirmed)
+            {
+                MarkerCache[unit.Guid] = (marker, now + MarkerCacheMs);
+                RecordObservedMarker(unit.Guid, marker, now);
+            }
             return marker;
         }
 
-        private static bool SetMarker(WoWUnit unit, int marker)
+        internal static bool EvaluateMarkerSetLuaResult(
+            int luaResult,
+            int wantedMarker,
+            out int observedMarker,
+            out bool markerConflict)
         {
+            observedMarker = 0;
+            markerConflict = false;
+            if (luaResult == -99)
+                return false;
+            if (luaResult < 0)
+            {
+                observedMarker = -luaResult;
+                markerConflict = true;
+                return false;
+            }
+            if (luaResult == 100)
+            {
+                observedMarker = wantedMarker;
+                return wantedMarker > 0;
+            }
+
+            observedMarker = luaResult;
+            return luaResult == wantedMarker;
+        }
+
+        private static bool SetMarker(WoWUnit unit, int marker) =>
+            SetMarker(unit, marker, out _);
+
+        private static bool SetMarker(WoWUnit unit, int marker, out bool confirmed)
+        {
+            confirmed = false;
             if (!IsMarkableHostile(unit))
                 return false;
 
@@ -1161,9 +1340,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (MarkerCache.TryGetValue(unit.Guid, out var cached) && cached.ExpiresUtcMs >= now)
             {
                 if (cached.Marker == marker)
+                {
+                    confirmed = true;
                     return true;
+                }
                 if (cached.Marker != 0 && marker != 0)
                     return false;
+            }
+            if (marker > 0 &&
+                MarkerSetAttempts.TryGetValue(unit.Guid, out var attempt) &&
+                attempt.Marker == marker &&
+                now >= attempt.SentUtcMs &&
+                now - attempt.SentUtcMs < MarkerSetRetryThrottleMs)
+            {
+                return true;
             }
 
             var me = StyxWoW.Me;
@@ -1184,18 +1374,37 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         "if cur == " + marker + " then return cur end; " +
                         "if cur ~= 0 and " + marker + " ~= 0 then return -cur end; " +
                         "SetRaidTarget('target', " + marker + "); " +
-                        "return GetRaidTargetIndex('target') or 0", 0);
-                    long cacheExpires = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + MarkerCacheMs;
+                        "local after = GetRaidTargetIndex('target') or 0; " +
+                        "if after == " + marker + " then return after end; " +
+                        "if " + marker + " ~= 0 and after == 0 then return 100 end; " +
+                        "return after", 0);
+                    long resultNow = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    long cacheExpires = resultNow + MarkerCacheMs;
+                    bool applied = EvaluateMarkerSetLuaResult(result, marker, out int observedMarker, out bool conflict);
                     if (result == -99)
                         return false;
-                    if (result < 0)
+                    if (conflict)
                     {
-                        MarkerCache[unit.Guid] = (-result, cacheExpires);
+                        MarkerCache[unit.Guid] = (observedMarker, cacheExpires);
+                        RecordObservedMarker(unit.Guid, observedMarker, resultNow);
                         return false;
                     }
 
-                    MarkerCache[unit.Guid] = (result, cacheExpires);
-                    return result == marker;
+                    if (applied)
+                    {
+                        MarkerSetAttempts[unit.Guid] = (marker, resultNow);
+                        if (result == marker)
+                        {
+                            confirmed = true;
+                            MarkerCache[unit.Guid] = (marker, cacheExpires);
+                        }
+                        RecordObservedMarker(unit.Guid, marker, resultNow);
+                        return true;
+                    }
+
+                    MarkerCache[unit.Guid] = (observedMarker, cacheExpires);
+                    RecordObservedMarker(unit.Guid, observedMarker, resultNow);
+                    return false;
                 }
             }
             catch
@@ -1272,6 +1481,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (ulong guid in MarkerCache.Where(entry => entry.Value.ExpiresUtcMs < now).Select(entry => entry.Key).ToArray())
                 MarkerCache.Remove(guid);
+            foreach (ulong guid in ObservedMarkers.Where(entry => entry.Value.ExpiresUtcMs < now).Select(entry => entry.Key).ToArray())
+                ObservedMarkers.Remove(guid);
+            foreach (ulong guid in MarkerSetAttempts.Where(entry => now >= entry.Value.SentUtcMs && now - entry.Value.SentUtcMs > WaitEntryRetentionMs)
+                .Select(entry => entry.Key).ToArray())
+                MarkerSetAttempts.Remove(guid);
             foreach (ulong guid in CastAttemptUtcMs.Where(entry => now >= entry.Value && now - entry.Value > WaitEntryRetentionMs)
                 .Select(entry => entry.Key).ToArray())
                 CastAttemptUtcMs.Remove(guid);

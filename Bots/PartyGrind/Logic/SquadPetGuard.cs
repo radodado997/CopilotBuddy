@@ -30,9 +30,23 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static bool Active => SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(StyxWoW.Me);
 
-        internal static bool IsSafeTarget(bool validTarget, bool engaged, bool tankKnown, float tankDistance, bool pathSafe)
+        internal const float PetAttackPathClearance = 15f;
+        internal const float MirrorImageSummonSafetyRadius = 15f;
+        internal const float DefaultPetMaxTankDistance = 12f;
+        internal const float RangedPetMaxTankDistance = 18f;
+        private const uint WaterElementalEntry = 510U;
+
+        internal static bool IsRangedPet(uint petEntry) => petEntry == WaterElementalEntry;
+
+        internal static float ResolvePetMaxTankDistance(bool isRangedPet, bool targetTargetingSquadAndRanged) =>
+            isRangedPet || targetTargetingSquadAndRanged ? RangedPetMaxTankDistance : DefaultPetMaxTankDistance;
+
+        internal static bool IsSafeTarget(bool validTarget, bool engaged, bool tankKnown, float tankDistance, bool pathSafe) =>
+            IsSafeTarget(validTarget, engaged, tankKnown, tankDistance, pathSafe, DefaultPetMaxTankDistance);
+
+        internal static bool IsSafeTarget(bool validTarget, bool engaged, bool tankKnown, float tankDistance, bool pathSafe, float maxTankDistance)
         {
-            return validTarget && engaged && tankKnown && tankDistance <= 12f && pathSafe;
+            return validTarget && engaged && tankKnown && tankDistance <= maxTankDistance && pathSafe;
         }
 
         internal static bool IsLeaderStateFresh(bool coordinator, long lastSyncMs, long nowMs) =>
@@ -71,8 +85,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
                 tankKnown = false;
             float tankDistance = valid && tankKnown ? tankPosition.Distance(target!.Location) : -1f;
+            bool isRangedPet = pet != null && pet.IsValid && IsRangedPet(pet.Entry);
+            bool targetTargetingSquadAndRanged = valid && engaged &&
+                (target!.IsTargetingMyPartyMember || target.IsTargetingMeOrPet) &&
+                (target.MaxMana > 0 || target.IsCasting);
+            float maxTankDistance = ResolvePetMaxTankDistance(isRangedPet, targetTargetingSquadAndRanged);
             bool pathSafe = false;
-            if (valid && engaged && tankKnown && tankDistance <= 12f && pet != null && pet.IsValid && !pet.Dead)
+            if (valid && engaged && tankKnown && tankDistance <= maxTankDistance && pet != null && pet.IsValid && !pet.Dead)
             {
                 bool partial = false;
                 WoWPoint[] path = pet.Location.Distance(target!.Location) <= 3f
@@ -85,10 +104,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         !u.IsCritter && !u.IsNonCombatPet && u.ControllingPlayer == null &&
                         !SquadTankBridge.IsExcludedNexusFrayerUnit(u) &&
                         !u.IsTargetingMeOrPet && !u.IsTargetingMyPartyMember).Select(u => u.Location).ToList();
-                    pathSafe = SquadTankBridge.IsTankChasePathSafe(pet.Location, path, idle);
+                    pathSafe = SquadTankBridge.IsTankChasePathSafe(pet.Location, path, idle, PetAttackPathClearance);
                 }
             }
-            bool allowed = IsSafeTarget(valid, engaged, tankKnown, tankDistance, pathSafe);
+            bool allowed = IsSafeTarget(valid, engaged, tankKnown, tankDistance, pathSafe, maxTankDistance);
             Log(allowed ? "attack-allowed" : "attack-hold", target, tankKnown, tankDistance, pathSafe);
             return allowed;
         }
@@ -109,7 +128,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal static float GetTemporarySummonSafetyRadius(string? spell) =>
             string.Equals(spell, "Shadowfiend", StringComparison.OrdinalIgnoreCase)
                 ? 12f
-                : SquadTankBridge.TankChaseClearance;
+                : (string.Equals(spell, "Mirror Image", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(spell, "Mirror", StringComparison.OrdinalIgnoreCase))
+                    ? MirrorImageSummonSafetyRadius
+                    : SquadTankBridge.TankChaseClearance;
 
         internal static bool IsSafeTemporarySummon(bool validTarget, bool engaged, bool tankKnown,
             float tankDistance, float spawnToTarget, bool idleNearby) =>

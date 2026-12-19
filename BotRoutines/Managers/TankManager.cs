@@ -37,8 +37,19 @@ namespace Singular.Managers
         private static long _lastNexusFrayerFilterLogMs;
 
         internal static bool ShouldExcludeNexusFrayerFromTankTargeting(
-            bool partyGrindDungeonActive, uint mapId, uint entry) =>
-            partyGrindDungeonActive && mapId == NexusMapId && entry == CrystallineFrayerEntry;
+            bool partyGrindDungeonActive,
+            uint mapId,
+            uint entry,
+            bool inCombat = false,
+            bool isSeedPod = false,
+            bool hasEngagedNonFrayerInCombat = false)
+        {
+            if (!partyGrindDungeonActive || mapId != NexusMapId || entry != CrystallineFrayerEntry)
+                return false;
+            if (isSeedPod || !inCombat)
+                return true;
+            return hasEngagedNonFrayerInCombat;
+        }
 
         private static void LogNexusFrayerTankTargetExcluded(WoWUnit unit)
         {
@@ -70,6 +81,29 @@ namespace Singular.Managers
             bool partyGrindDungeonActive = Styx.PartyGrind.SquadContext.IsActive &&
                 Styx.PartyGrind.SquadContext.IsDungeonModeActive;
             uint mapId = StyxWoW.Me.MapId;
+            bool hasEngagedNonFrayerInCombat = false;
+            if (partyGrindDungeonActive && mapId == NexusMapId)
+            {
+                for (int j = 0; j < units.Count; j++)
+                {
+                    if (!units[j].IsValid)
+                        continue;
+                    WoWUnit other = units[j].ToUnit();
+                    if (other.Entry != CrystallineFrayerEntry &&
+                        !other.IsFriendly && !other.IsPlayer && !other.Dead && !other.IsPet &&
+                        other.Attackable && other.CanSelect && !other.IsNonAttackable &&
+                        other.Combat &&
+                        (other.IsTargetingMyPartyMember || other.IsTargetingMeOrPet || other.TaggedByMe) &&
+                        other.DistanceSqr <= 40 * 40 &&
+                        !Unit.IgnoreMobs.Contains(other.Entry) &&
+                        !CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.IsCrowdControlDisqualifyingTarget(other) &&
+                        !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsUnitTemporarilyUnattackable(other))
+                    {
+                        hasEngagedNonFrayerInCombat = true;
+                        break;
+                    }
+                }
+            }
 
             for (int i = units.Count - 1; i >= 0; i--)
             {
@@ -81,7 +115,15 @@ namespace Singular.Managers
 
                 WoWUnit u = units[i].ToUnit();
 
-                if (ShouldExcludeNexusFrayerFromTankTargeting(partyGrindDungeonActive, mapId, u.Entry))
+                bool isSeedPod = u.Entry == CrystallineFrayerEntry &&
+                    (u.HasAura(48082) || u.HasAura("Seed Pod") || u.IsNonAttackable);
+                if (ShouldExcludeNexusFrayerFromTankTargeting(
+                    partyGrindDungeonActive,
+                    mapId,
+                    u.Entry,
+                    u.Combat,
+                    isSeedPod,
+                    hasEngagedNonFrayerInCombat))
                 {
                     units.RemoveAt(i);
                     LogNexusFrayerTankTargetExcluded(u);

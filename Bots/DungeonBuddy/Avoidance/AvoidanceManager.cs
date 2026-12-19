@@ -121,7 +121,7 @@ namespace Bots.DungeonBuddy.Avoidance
                 if (Navigator.NavigationProvider != null && Navigator.IsNavigatorLoaded &&
                     !Navigator.CanNavigateWithinDistance(from, candidate, from.Distance(candidate) * 1.8f + 4f))
                     return false;
-                return additionalValidator == null || additionalValidator(candidate);
+                return true;
             }
 
             return SelectSafeEscapePoint(
@@ -132,7 +132,8 @@ namespace Bots.DungeonBuddy.Avoidance
                 CheckNav,
                 StrictValidator,
                 Helpers.SnapToNavHeight,
-                preferredValidator);
+                preferredValidator,
+                additionalValidator);
         }
 
         internal static WoWPoint SelectSafeEscapePoint(
@@ -143,7 +144,8 @@ namespace Bots.DungeonBuddy.Avoidance
             Func<WoWPoint, WoWPoint, bool>? canNavigate = null,
             Func<WoWPoint, bool>? isPointSafeExtra = null,
             Func<WoWPoint, WoWPoint>? adjustHeight = null,
-            Func<WoWPoint, bool>? isPointPreferred = null)
+            Func<WoWPoint, bool>? isPointPreferred = null,
+            Func<WoWPoint, bool>? isPointMandatorySafe = null)
         {
             if (avoids == null || avoids.Count == 0)
                 return from;
@@ -203,6 +205,8 @@ namespace Bots.DungeonBuddy.Avoidance
                             if (insideAvoid(candidate))
                                 continue;
                             if (canNavigate != null && !canNavigate(from, candidate))
+                                continue;
+                            if (isPointMandatorySafe != null && !isPointMandatorySafe(candidate))
                                 continue;
                             if (enforceExtra && isPointSafeExtra != null && !isPointSafeExtra(candidate))
                                 continue;

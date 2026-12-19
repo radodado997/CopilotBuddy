@@ -296,6 +296,9 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.True(PartyGrindBot.ShouldHoldPullGatherRelease(true, ref readySinceMs, 5_001L));
             Assert.Equal(5_001L, readySinceMs);
             Assert.False(PartyGrindBot.ShouldHoldPullGatherRelease(true, ref readySinceMs, 8_001L));
+            Assert.Equal(5_001L, readySinceMs);
+            Assert.False(PartyGrindBot.ShouldHoldPullGatherRelease(true, ref readySinceMs, 8_500L));
+            Assert.True(PartyGrindBot.ShouldHoldPullGatherRelease(false, ref readySinceMs, 9_000L));
             Assert.Equal(0L, readySinceMs);
         }
 

@@ -36,6 +36,8 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.True(SquadPrePullCrowdControl.IsCompatibleTargetAtDistance(
                 WoWClass.Mage, "Polymorph", WoWCreatureType.Unknown, 31f));
             Assert.False(SquadPrePullCrowdControl.IsCompatibleTargetAtDistance(
+                WoWClass.Mage, "Polymorph", WoWCreatureType.Undead, 35f));
+            Assert.False(SquadPrePullCrowdControl.IsCompatibleTargetAtDistance(
                 WoWClass.Mage, "Polymorph", WoWCreatureType.Unknown, 30f));
             Assert.True(SquadPrePullCrowdControl.IsCompatibleTargetAtDistance(
                 WoWClass.Mage, "Polymorph", WoWCreatureType.Humanoid, 30f));

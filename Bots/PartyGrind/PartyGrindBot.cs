@@ -213,6 +213,15 @@ namespace CopilotBuddy.Bots.PartyGrind
         private WoWPoint _cachedDungeonAdvanceObjective = WoWPoint.Zero;
         private WoWPoint[] _cachedDungeonAdvancePath = Array.Empty<WoWPoint>();
         private ulong _failedDungeonMeleeTargetGuid;
+        private ulong _dungeonFollowHoldBlockerGuid;
+        private WoWPoint _dungeonFollowHoldDestination = WoWPoint.Zero;
+        private long _dungeonFollowHoldSinceUtcMs;
+        private long _dungeonFollowHoldLastEvalUtcMs;
+        internal const long DungeonFollowHoldEscalationMs = 10000L;
+        internal const long DungeonFollowHoldInactivityResetMs = 4000L;
+        internal const float DungeonFollowHoldObjectiveDriftYards = 12f;
+        internal const long ClearedCorridorBreadcrumbMaxAgeMs = 60000L;
+        internal const float ClearedCorridorBreadcrumbMaxOffsetYards = 5f;
         private long _failedDungeonMeleeUntilUtcMs;
         private WoWPoint _failedDungeonMeleeDest = WoWPoint.Zero;
         private bool _failedDungeonMeleeDirect;
@@ -428,6 +437,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             ClearDungeonForcedStep();
             ResetDungeonStepFailures();
             ClearDungeonAdvanceCache();
+            ResetDungeonFollowHold();
             _packPullHoldSinceUtcMs = 0;
             SquadPrePullCrowdControl.Reset();
             SquadCombatCrowdControl.Reset();
@@ -506,6 +516,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             Cleanup(() => { _dungeon.ShutdownRuntime(); });
             Cleanup(() => { ClearPullCommit(); });
             Cleanup(() => { ResetBacklineState(); });
+            Cleanup(() => { ResetDungeonFollowHold(); });
             Cleanup(() => { _provisioning.Stop(); });
             Cleanup(() => { _partySync.DetachEvents(); });
             Cleanup(() => { StopIpc(); });
@@ -2460,7 +2471,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool thirdPartyEngaged = resolvable && !deadOrFriendly && unit!.HealthPercent < 100f &&
                                      unit.IsTargetingMyPartyMember;
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
-            bool followerTooFar = _coordinator.IsHardBacktracking &&
+            bool followerTooFar = !_pullCommittedIsBacktrack &&
+                                  _coordinator.IsHardBacktracking &&
                                   _coordinator.MaxFollowerDistance > settings.HardBacktrackDistance + 10f;
 
             return EvaluatePullCommitRelease(resolvable, deadOrFriendly, tankToTarget,
@@ -2583,6 +2595,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                     ResetDungeonStepFailures();
                     ClearDungeonAdvanceCache();
                     ResetDungeonCorridorBlock();
+                    ResetDungeonFollowHold();
+                    _pullGatherReadySinceUtcMs = 0L;
                     Navigator.Clear();
                 }
             }
@@ -2693,7 +2707,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 }
             }
 
-            if (settings.SyncTownRuns && townNeeds.Any)
+            if (settings.SyncTownRuns && townNeeds.Any && (!insideDungeon || townNeeds.NeedsRepair))
             {
                 if (!_townRunRequestPending)
                 {
@@ -2837,6 +2851,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         AreLocalDescriptorsStable()),
                     new Action(ctx =>
                     {
+                        _pullGatherReadySinceUtcMs = 0L;
                         _diagnosticBranch = "world-transition";
                         SquadPartySyncService.LogAction("Waiting: world transition");
                         return RunStatus.Success;
@@ -2848,6 +2863,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     ctx => ShouldPauseMovement(),
                     new Action(ctx =>
                     {
+                        _pullGatherReadySinceUtcMs = 0L;
                         _diagnosticBranch = "paused-or-disconnected";
                         SquadPartySyncService.LogAction("Waiting: squad paused or disconnected");
                         if (StyxWoW.Me?.IsMoving == true)
@@ -2860,6 +2876,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     ctx => IsSpiritOfRedemption(StyxWoW.Me),
                     new Action(ctx =>
                     {
+                        _pullGatherReadySinceUtcMs = 0L;
                         _diagnosticBranch = "spirit-of-redemption";
                         if (Navigator.HasActivePath)
                             Navigator.Clear();
@@ -2873,7 +2890,11 @@ namespace CopilotBuddy.Bots.PartyGrind
                 // 2. Death / WaitingResurrection / CorpseRun
                 new Decorator(
                     ctx => StyxWoW.Me != null && (StyxWoW.Me.Dead || StyxWoW.Me.IsGhost),
-                    new Action(ctx => TraceDungeonBranch("death-or-corpse", RunDeathAndCorpseBehavior))
+                    new Action(ctx =>
+                    {
+                        _pullGatherReadySinceUtcMs = 0L;
+                        return TraceDungeonBranch("death-or-corpse", RunDeathAndCorpseBehavior);
+                    })
                 ),
 
                 // 3. Synchronized TownRun
@@ -2882,6 +2903,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                            SquadContext.GetLocalMemberStateSnapshot()?.IsInCombat != true,
                     new Action(ctx =>
                     {
+                        _pullGatherReadySinceUtcMs = 0L;
                         var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
                         var leader = SquadContext.GetLeaderStateSnapshot();
                         if (SquadContext.IsDungeonModeActive &&
@@ -2973,7 +2995,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                 // Let the encounter script keep driving the sphere approach and retries, but
                 // suppress later role/pull/navigation branches if that handler cannot claim this pulse.
                 new Decorator(
-                    ctx => global::Bots.DungeonBuddy.Helpers.ScriptHelpers.IsNexusSphereInteractionActive,
+                    ctx => global::Bots.DungeonBuddy.Helpers.ScriptHelpers.IsNexusSphereInteractionActive &&
+                           !((SquadContext.ActiveSettings ?? SquadSettings.Instance).Role == SquadRole.Healer &&
+                             SquadHealBridge.HasHealCandidate(SquadContext.GetLeaderStateSnapshot())),
                     new Action(ctx =>
                     {
                         _diagnosticBranch = "nexus-sphere-interaction";
@@ -2991,7 +3015,11 @@ namespace CopilotBuddy.Bots.PartyGrind
                 // 4. Combat & Role Bridges (Healing, Tank Peel/Combat, DPS Focus & Positioning)
                 new Decorator(
                     ctx => IsCombatOrHealNeeded(),
-                    new Action(ctx => TraceDungeonBranch("combat-or-role", RunCombatAndRoleBehavior))
+                    new Action(ctx =>
+                    {
+                        _pullGatherReadySinceUtcMs = 0L;
+                        return TraceDungeonBranch("combat-or-role", RunCombatAndRoleBehavior);
+                    })
                 ),
 
                 // 5. Post-combat Resurrection (Healer / Hybrid / Res classes)
@@ -3027,7 +3055,11 @@ namespace CopilotBuddy.Bots.PartyGrind
                 // 6. Synchronized Resting (Food / Drink / Routine Rest)
                 new Decorator(
                     ctx => IsRestingPhaseActive() && !IsProvisioningTickNeeded(),
-                    new Action(ctx => TraceDungeonBranch("rest", RunRestBehavior))
+                    new Action(ctx =>
+                    {
+                        _pullGatherReadySinceUtcMs = 0L;
+                        return TraceDungeonBranch("rest", RunRestBehavior);
+                    })
                 ),
 
                 // 7. Provisioning (Mage food/water/tables & Warlock stones)
@@ -3035,6 +3067,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     ctx => IsProvisioningTickNeeded(),
                     new Action(ctx =>
                     {
+                        _pullGatherReadySinceUtcMs = 0L;
                         var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
                         var provisionLeader = SquadContext.GetLeaderStateSnapshot();
                         var me = StyxWoW.Me;
@@ -3082,7 +3115,11 @@ namespace CopilotBuddy.Bots.PartyGrind
                 // 9. Looting
                 new Decorator(
                     ctx => IsLootNeeded(),
-                    new Action(ctx => TraceDungeonBranch("loot", RunLootBehavior))
+                    new Action(ctx =>
+                    {
+                        _pullGatherReadySinceUtcMs = 0L;
+                        return TraceDungeonBranch("loot", RunLootBehavior);
+                    })
                 ),
 
                 new Decorator(
@@ -4671,6 +4708,87 @@ namespace CopilotBuddy.Bots.PartyGrind
             return true;
         }
 
+        internal static bool IsSafeDungeonNavigatedPath(
+            WoWPoint origin,
+            WoWPoint destination,
+            WoWPoint referencePos,
+            IReadOnlyList<WoWPoint>? path,
+            bool partial,
+            Func<WoWPoint, float>? wallDistanceProvider = null,
+            float maxEndpointDrift2D = 1.75f,
+            float maxHeightDiff = 6.0f,
+            float maxStepDropZ = 2.5f,
+            float minWallDistance = 1.6f)
+        {
+            if (destination == WoWPoint.Zero || partial || path == null || path.Count == 0)
+                return false;
+
+            WoWPoint end = path[path.Count - 1];
+            if (end.Distance2D(destination) > maxEndpointDrift2D)
+                return false;
+            if (MathF.Abs(end.Z - referencePos.Z) > maxHeightDiff)
+                return false;
+            if (MathF.Abs(end.Z - destination.Z) > maxHeightDiff)
+                return false;
+
+            float minAllowedZ = MathF.Min(origin.Z, referencePos.Z) - 4.0f;
+            float maxAllowedZ = MathF.Max(origin.Z, referencePos.Z) + 4.0f;
+            WoWPoint prev = origin;
+            for (int i = 0; i < path.Count; i++)
+            {
+                WoWPoint step = path[i];
+                float dropZ = prev.Z - step.Z;
+                float horizontalDist = prev.Distance2D(step);
+                if (dropZ > 6.0f || (dropZ > maxStepDropZ && (horizontalDist < 0.5f || dropZ / horizontalDist > 0.85f)))
+                    return false;
+                if (step.Z < minAllowedZ || step.Z > maxAllowedZ)
+                    return false;
+
+                if (wallDistanceProvider != null)
+                {
+                    float segLen = prev.Distance(step);
+                    int samples = Math.Max(1, Math.Min(6, (int)MathF.Ceiling(segLen / 3.0f)));
+                    for (int s = 1; s <= samples; s++)
+                    {
+                        float t = (float)s / samples;
+                        var sample = new WoWPoint(
+                            prev.X + (step.X - prev.X) * t,
+                            prev.Y + (step.Y - prev.Y) * t,
+                            prev.Z + (step.Z - prev.Z) * t);
+                        if (wallDistanceProvider(sample) <= minWallDistance)
+                            return false;
+                    }
+                }
+
+                prev = step;
+            }
+
+            return true;
+        }
+
+        private static bool TryValidateDungeonNavigatedPath(
+            WoWPoint origin,
+            WoWPoint destination,
+            WoWPoint referencePos,
+            out WoWPoint[]? routeWaypoints,
+            float maxHeightDiff = 6.0f)
+        {
+            routeWaypoints = null;
+            if (!Navigator.IsNavigatorLoaded)
+                return true;
+
+            WoWPoint[]? computed = Navigator.ComputeRawPath(origin, destination, out bool partial);
+            routeWaypoints = computed;
+            return IsSafeDungeonNavigatedPath(
+                origin,
+                destination,
+                referencePos,
+                computed,
+                partial,
+                pt => Navigator.FindDistanceToWall(pt, 5f),
+                maxHeightDiff: maxHeightDiff);
+        }
+
         internal static bool ShouldRetreatRangedFromCloseTarget(
             SquadRole role,
             bool engaged,
@@ -4819,7 +4937,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                             new WoWPoint(to.X, to.Y, to.Z + 1.5f))
                         : null;
                     Func<WoWPoint, bool>? reachableCheck = ObjectManager.Executor != null && Navigator.NavigationProvider != null
-                        ? candidate => Navigator.NavigationProvider != null && Navigator.CanNavigateFully(me.Location, candidate)
+                        ? candidate => Navigator.NavigationProvider != null &&
+                                       Navigator.CanNavigateFully(me.Location, candidate) &&
+                                       TryValidateDungeonNavigatedPath(me.Location, candidate, tankPos, out _)
                         : null;
                     slotPos = SquadFormationService.ComputeDungeonStandoffPosition(
                         tankPos, leader.Facing, focusPos, leader.Breadcrumbs, leader.MapId, standoffDistance, slotIdx, slotCount, losCheck, reachableCheck, IsBacklineCandidateSafe);
@@ -4853,9 +4973,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 if (!indoorDungeon)
                     return true;
 
-                WoWPoint[]? routeWaypoints = Navigator.IsNavigatorLoaded
-                    ? Navigator.ComputeRawPath(me.Location, destination, out _)
-                    : null;
+                if (!TryValidateDungeonNavigatedPath(me.Location, destination, tankPos, out WoWPoint[]? routeWaypoints))
+                    return false;
                 IReadOnlyList<WoWPoint> pathCheckPoints = routeWaypoints is { Length: > 0 }
                     ? routeWaypoints
                     : new[] { destination };
@@ -5246,7 +5365,6 @@ namespace CopilotBuddy.Bots.PartyGrind
             if (nowMs - readySinceMs < PullGatherMinimumHoldMs)
                 return true;
 
-            readySinceMs = 0L;
             return false;
         }
 
@@ -5491,6 +5609,88 @@ namespace CopilotBuddy.Bots.PartyGrind
             return tankLocation;
         }
 
+        private void ResetDungeonFollowHold()
+        {
+            _dungeonFollowHoldBlockerGuid = 0UL;
+            _dungeonFollowHoldDestination = WoWPoint.Zero;
+            _dungeonFollowHoldSinceUtcMs = 0L;
+            _dungeonFollowHoldLastEvalUtcMs = 0L;
+        }
+
+        internal static bool IsPathWithinClearedTankCorridor(
+            WoWPoint origin,
+            IReadOnlyList<WoWPoint> path,
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            uint mapId,
+            long nowUtcMs,
+            float maxCorridorOffsetYards = ClearedCorridorBreadcrumbMaxOffsetYards,
+            long maxBreadcrumbAgeMs = ClearedCorridorBreadcrumbMaxAgeMs)
+        {
+            if (path == null || path.Count == 0 || breadcrumbs == null || breadcrumbs.Count < 2)
+                return false;
+
+            int latestGeneration = -1;
+            for (int i = breadcrumbs.Count - 1; i >= 0; i--)
+            {
+                if (breadcrumbs[i].MapId == mapId)
+                {
+                    latestGeneration = breadcrumbs[i].RouteGeneration;
+                    break;
+                }
+            }
+            if (latestGeneration < 0)
+                return false;
+
+            var corridor = new List<WoWPoint>();
+            foreach (var bc in breadcrumbs)
+            {
+                if (bc.MapId != mapId || bc.RouteGeneration != latestGeneration)
+                    continue;
+                if (bc.TimestampUtcMs > 0L && nowUtcMs > bc.TimestampUtcMs &&
+                    nowUtcMs - bc.TimestampUtcMs > maxBreadcrumbAgeMs)
+                    continue;
+                corridor.Add(new WoWPoint(bc.X, bc.Y, bc.Z));
+            }
+            if (corridor.Count < 2)
+                return false;
+
+            bool IsPointNearCorridor(WoWPoint pt)
+            {
+                for (int i = 0; i < corridor.Count - 1; i++)
+                {
+                    WoWPoint a = corridor[i];
+                    WoWPoint b = corridor[i + 1];
+                    float dist2D = SquadDungeonService.DistanceToCorridorSegment(pt, a, b, out _, out float projectedZ);
+                    if (dist2D <= maxCorridorOffsetYards &&
+                        MathF.Abs(pt.Z - projectedZ) <= SquadTankBridge.TankChaseHeight)
+                        return true;
+                }
+                return false;
+            }
+
+            if (!IsPointNearCorridor(origin))
+                return false;
+
+            WoWPoint cursor = origin;
+            foreach (WoWPoint step in path)
+            {
+                float segLen = cursor.Distance(step);
+                int samples = Math.Max(2, (int)MathF.Ceiling(segLen / 1.5f));
+                for (int s = 1; s <= samples; s++)
+                {
+                    float t = (float)s / samples;
+                    var sample = new WoWPoint(
+                        cursor.X + (step.X - cursor.X) * t,
+                        cursor.Y + (step.Y - cursor.Y) * t,
+                        cursor.Z + (step.Z - cursor.Z) * t);
+                    if (!IsPointNearCorridor(sample))
+                        return false;
+                }
+                cursor = step;
+            }
+            return true;
+        }
+
         private bool HoldUnsafeTankFollow(
             LocalPlayer me,
             string tankName,
@@ -5540,9 +5740,255 @@ namespace CopilotBuddy.Bots.PartyGrind
                 ? followCandidate => Navigator.NavigationProvider != null && Navigator.CanNavigateFully(origin, followCandidate)
                 : null;
 
-        private static bool IsSafeDungeonFollowPoint(WoWPoint candidate, WoWPoint origin, IReadOnlyList<WoWPoint> idleHostiles) =>
-            !global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(candidate) &&
-            SquadTankBridge.IsPointSafeFromIdleHostiles(candidate, idleHostiles, 22f, origin);
+        internal static bool IsDungeonFollowPathSafeWithClearedCorridor(
+            WoWPoint origin,
+            IReadOnlyList<WoWPoint> path,
+            IReadOnlyList<(WoWPoint Location, int Level)> idleHostiles,
+            int playerLevel,
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            uint mapId,
+            long nowUtcMs,
+            bool allowCorridorTrust = true)
+        {
+            if (idleHostiles == null || idleHostiles.Count == 0)
+                return true;
+
+            bool pathInClearedCorridor = allowCorridorTrust &&
+                IsPathWithinClearedTankCorridor(origin, path, breadcrumbs, mapId, nowUtcMs);
+
+            foreach (var hostile in idleHostiles)
+            {
+                float baseClearance = pathInClearedCorridor
+                    ? SquadDungeonService.DungeonAdvanceTrashClearance
+                    : SquadTankBridge.DungeonFollowPathClearance;
+                float effectiveClearance = SquadTankBridge.ResolveLevelAdjustedClearance(
+                    baseClearance, playerLevel, hostile.Level);
+                if (!SquadTankBridge.IsPathSafeFromSingleHostile(origin, path, hostile.Location, effectiveClearance))
+                    return false;
+            }
+            return true;
+        }
+
+        internal static bool IsDungeonFollowPointSafeForHostiles(
+            WoWPoint candidate,
+            WoWPoint origin,
+            IReadOnlyList<(WoWPoint Location, int Level)> idleHostiles,
+            int playerLevel,
+            bool inAvoidance = false)
+        {
+            if (inAvoidance || candidate == WoWPoint.Zero)
+                return false;
+            if (idleHostiles == null || idleHostiles.Count == 0)
+                return true;
+
+            foreach (var hostile in idleHostiles)
+            {
+                float clearance = SquadTankBridge.ResolveLevelAdjustedClearance(
+                    SquadTankBridge.DungeonFollowPointClearance, playerLevel, hostile.Level);
+                if (!SquadTankBridge.IsPointSafeFromSingleHostile(candidate, hostile.Location, clearance, origin))
+                    return false;
+            }
+            return true;
+        }
+
+        private bool ShouldHoldUnsafeDungeonFollowPath(
+            LocalPlayer me,
+            string targetLabel,
+            float distanceToTarget,
+            float gatherLimit,
+            WoWPoint destination,
+            bool destinationPointSafe,
+            IReadOnlyList<WoWPoint> followPathPoints,
+            IReadOnlyList<WoWUnit> idleUnitSnapshots,
+            IReadOnlyList<WoWPoint> idleHostiles,
+            long nowUtcMs)
+        {
+            if (followPathPoints.Count == 0 && destination != WoWPoint.Zero &&
+                !global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(destination))
+            {
+                TryComputeFollowCheckPath(me.Location, destination, out followPathPoints);
+            }
+
+            bool inAvoidance = destination != WoWPoint.Zero &&
+                global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(destination);
+            WoWUnit? pathBlocker = idleUnitSnapshots.FirstOrDefault(u =>
+                followPathPoints.Count > 0 &&
+                !SquadTankBridge.IsPathSafeFromSingleHostile(
+                    me.Location,
+                    followPathPoints,
+                    u.Location,
+                    SquadTankBridge.ResolveLevelAdjustedClearance(
+                        SquadTankBridge.DungeonFollowPathClearance, (int)me.Level, (int)u.Level)));
+            bool clearedAtAdvance = destinationPointSafe &&
+                !inAvoidance &&
+                followPathPoints.Count > 0 &&
+                SquadTankBridge.IsTankChasePathSafe(
+                    me.Location,
+                    followPathPoints,
+                    idleHostiles,
+                    SquadDungeonService.DungeonAdvanceTrashClearance);
+            bool escalateCorridor = ShouldEscalateDungeonFollowHold(
+                pathBlocker?.Guid ?? 0UL,
+                destination,
+                distanceToTarget,
+                gatherLimit,
+                clearedAtAdvance,
+                ref _dungeonFollowHoldBlockerGuid,
+                ref _dungeonFollowHoldDestination,
+                ref _dungeonFollowHoldSinceUtcMs,
+                ref _dungeonFollowHoldLastEvalUtcMs,
+                nowUtcMs);
+            if (escalateCorridor)
+            {
+                if (Navigator.HasActivePath && Navigator.Destination.Distance(destination) < 1f)
+                {
+                    WoWPoint[] remaining = Navigator.GetRemainingNavPath();
+                    if (remaining.Length > 0 &&
+                        !SquadTankBridge.IsTankChasePathSafe(
+                            me.Location,
+                            remaining,
+                            idleHostiles,
+                            SquadDungeonService.DungeonAdvanceTrashClearance))
+                    {
+                        Navigator.Clear();
+                    }
+                }
+                return false;
+            }
+
+            string fallbackBlocker = inAvoidance || idleHostiles.Count == 0
+                ? "avoidance"
+                : (followPathPoints.Count == 0 ? "partial-or-empty-path" : "unknown");
+            return HoldUnsafeTankFollow(
+                me,
+                targetLabel,
+                distanceToTarget,
+                "unsafe-follow-path",
+                destination,
+                idleUnitSnapshots,
+                u => pathBlocker != null && u.Guid == pathBlocker.Guid,
+                fallbackBlocker);
+        }
+
+        internal static bool ShouldEscalateDungeonFollowHold(
+            ulong blockerGuid,
+            float distanceToTank,
+            float gatherLimit,
+            bool pathClearedAtAdvanceClearance,
+            ref ulong trackedBlockerGuid,
+            ref long holdSinceUtcMs,
+            ref long lastEvalUtcMs,
+            long nowUtcMs)
+        {
+            WoWPoint ignoredDestination = WoWPoint.Zero;
+            return ShouldEscalateDungeonFollowHold(
+                blockerGuid,
+                WoWPoint.Zero,
+                distanceToTank,
+                gatherLimit,
+                pathClearedAtAdvanceClearance,
+                ref trackedBlockerGuid,
+                ref ignoredDestination,
+                ref holdSinceUtcMs,
+                ref lastEvalUtcMs,
+                nowUtcMs);
+        }
+
+        internal static bool ShouldEscalateDungeonFollowHold(
+            ulong blockerGuid,
+            WoWPoint destination,
+            float distanceToTank,
+            float gatherLimit,
+            bool pathClearedAtAdvanceClearance,
+            ref ulong trackedBlockerGuid,
+            ref WoWPoint trackedDestination,
+            ref long holdSinceUtcMs,
+            ref long lastEvalUtcMs,
+            long nowUtcMs)
+        {
+            if (distanceToTank <= gatherLimit || !pathClearedAtAdvanceClearance)
+            {
+                trackedBlockerGuid = 0UL;
+                trackedDestination = WoWPoint.Zero;
+                holdSinceUtcMs = 0L;
+                lastEvalUtcMs = 0L;
+                return false;
+            }
+
+            bool sameObjective = destination == WoWPoint.Zero ||
+                trackedDestination == WoWPoint.Zero ||
+                destination.Distance(trackedDestination) <= DungeonFollowHoldObjectiveDriftYards;
+            bool sameBlocker = blockerGuid == trackedBlockerGuid &&
+                sameObjective &&
+                lastEvalUtcMs > 0L &&
+                nowUtcMs >= lastEvalUtcMs &&
+                nowUtcMs - lastEvalUtcMs <= DungeonFollowHoldInactivityResetMs;
+            lastEvalUtcMs = nowUtcMs;
+            if (!sameBlocker || holdSinceUtcMs == 0L)
+            {
+                trackedBlockerGuid = blockerGuid;
+                trackedDestination = destination;
+                holdSinceUtcMs = nowUtcMs;
+                return false;
+            }
+
+            if (destination != WoWPoint.Zero)
+                trackedDestination = destination;
+            return nowUtcMs - holdSinceUtcMs >= DungeonFollowHoldEscalationMs;
+        }
+
+        private static bool IsSafeDungeonFollowPoint(
+            WoWPoint candidate,
+            WoWPoint origin,
+            IReadOnlyList<(WoWPoint Location, int Level)> idleHostiles,
+            int playerLevel) =>
+            IsDungeonFollowPointSafeForHostiles(
+                candidate,
+                origin,
+                idleHostiles,
+                playerLevel,
+                global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(candidate));
+
+        private static bool IsBreadcrumbOwnerEffectiveTank(SquadLeaderState? leader) =>
+            leader != null &&
+            leader.LeaderGuid != 0UL &&
+            (leader.EffectiveTankGuid == 0UL || leader.EffectiveTankGuid == leader.LeaderGuid);
+
+        private static bool HasSafeDungeonFollowPathToDestination(
+            WoWPoint origin,
+            WoWPoint destination,
+            IReadOnlyList<(WoWPoint Location, int Level)> idleHostiles,
+            int playerLevel,
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            uint mapId,
+            long nowUtcMs,
+            bool allowCorridorTrust,
+            out IReadOnlyList<WoWPoint> checkedPath)
+        {
+            if (idleHostiles.Count == 0)
+            {
+                checkedPath = Array.Empty<WoWPoint>();
+                return true;
+            }
+
+            if (!TryComputeFollowCheckPath(origin, destination, out checkedPath) ||
+                !IsDungeonFollowPathSafeWithClearedCorridor(
+                    origin, checkedPath, idleHostiles, playerLevel, breadcrumbs, mapId, nowUtcMs, allowCorridorTrust))
+            {
+                return false;
+            }
+
+            if (Navigator.HasActivePath && Navigator.Destination.Distance(destination) < 1f)
+            {
+                WoWPoint[] remaining = Navigator.GetRemainingNavPath();
+                if (remaining.Length > 0 &&
+                    !IsDungeonFollowPathSafeWithClearedCorridor(
+                        origin, remaining, idleHostiles, playerLevel, breadcrumbs, mapId, nowUtcMs, allowCorridorTrust))
+                    Navigator.Clear();
+            }
+
+            return true;
+        }
 
         private static bool HasSafeFollowPathToDestination(
             WoWPoint origin,
@@ -5683,11 +6129,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                         }
                     }
                 }
-                if (StyxWoW.Me?.IsMoving == true)
-                {
+                if (Navigator.HasActivePath)
                     Navigator.Clear();
+                if (StyxWoW.Me?.IsMoving == true)
                     WoWMovement.MoveStop();
-                }
                 return false;
             };
             ulong oldTarget = 0UL;
@@ -6417,6 +6862,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 // 1. Hard backtrack toward lagging squadmate if > HardBacktrackDistance.
                 if (_coordinator.IsHardBacktracking && leader?.Members != null)
                 {
+                    _pullGatherReadySinceUtcMs = 0L;
                     var trailing = leader.Members
                         .Where(m => m.IsConnected && !m.IsDead && !m.IsGhost && m.MapId == me.MapId)
                         .OrderByDescending(m => m.DistanceToLeader)
@@ -6509,6 +6955,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 // 2. Soft wait when follower > SoftWaitDistance.
                 if (_coordinator.IsWaitingForFollowerDebounced)
                 {
+                    _pullGatherReadySinceUtcMs = 0L;
                     SquadPartySyncService.LogAction("Waiting for squadmate");
                     if (me.IsMoving) WoWMovement.MoveStop();
                     return RunStatus.Success;
@@ -7061,11 +7508,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                             bool isRangedBacklineFollow = settings.Role is SquadRole.DpsRanged or SquadRole.Healer;
                             if (isDungeon)
                             {
+                                long followNowUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                                 var idleUnitSnapshots = SquadTankBridge.GetIdleHostileUnits(excludeIdleRegeneratingFrayers: true);
+                                var idleHostilesWithLevels = idleUnitSnapshots.Select(u => (u.Location, (int)u.Level)).ToArray();
                                 var idleHostiles = idleUnitSnapshots.Select(u => u.Location).ToArray();
                                 var (followSlotIdx, followSlotCount) = SquadFormationService.ResolveSubRoleSlot(me.Name ?? string.Empty, settings.Role, leader);
                                 Func<WoWPoint, bool>? followReachable = CreateFollowReachablePredicate(me.Location);
-                                bool isTankPointSafe(WoWPoint pt) => IsSafeDungeonFollowPoint(pt, me.Location, idleHostiles);
+                                bool isTankPointSafe(WoWPoint pt) => IsSafeDungeonFollowPoint(pt, me.Location, idleHostilesWithLevels, (int)me.Level);
                                 float? backlineFollowStandoff = isRangedBacklineFollow
                                     ? ResolveDungeonFollowStandoffDistance(standoff, effectiveGatherLimit)
                                     : null;
@@ -7084,18 +7533,22 @@ namespace CopilotBuddy.Bots.PartyGrind
                                         isTankPointSafe)
                                     : WoWPoint.Zero;
                                 if (computedBackGoal != WoWPoint.Zero &&
-                                    !IsSafeDungeonBacklinePoint(
+                                    (!IsSafeDungeonBacklinePoint(
                                         computedBackGoal,
                                         tank.Location,
                                         Navigator.IsNavigatorLoaded ? Navigator.FindDistanceToWall(computedBackGoal, 5f) : 5f,
                                         Navigator.IsNavigatorLoaded,
-                                        maxHeightDiff: 4.0f))
+                                        maxHeightDiff: 4.0f) ||
+                                     !TryValidateDungeonNavigatedPath(me.Location, computedBackGoal, tank.Location, out _, maxHeightDiff: 4.0f)))
                                 {
                                     computedBackGoal = WoWPoint.Zero;
                                 }
 
+                                bool allowCorridorTrust = IsBreadcrumbOwnerEffectiveTank(leader);
                                 bool IsFollowPathSafe(WoWPoint destination, out IReadOnlyList<WoWPoint> checkedPath) =>
-                                    HasSafeFollowPathToDestination(me.Location, destination, idleHostiles, 20f, out checkedPath);
+                                    HasSafeDungeonFollowPathToDestination(
+                                        me.Location, destination, idleHostilesWithLevels, (int)me.Level,
+                                        leader?.Breadcrumbs, me.MapId, followNowUtcMs, allowCorridorTrust, out checkedPath);
 
                                 bool tankPointSafe = isTankPointSafe(tank.Location);
                                 moveGoal = SelectDungeonTankFollowDestination(
@@ -7120,32 +7573,44 @@ namespace CopilotBuddy.Bots.PartyGrind
                                         idleUnitSnapshots,
                                         u => u.Location != WoWPoint.Zero &&
                                              MathF.Abs(u.Location.Z - tank.Location.Z) <= SquadTankBridge.TankChaseHeight &&
-                                             u.Location.Distance2D(tank.Location) < 22f,
+                                             u.Location.Distance2D(tank.Location) < SquadTankBridge.ResolveLevelAdjustedClearance(
+                                                 SquadTankBridge.DungeonFollowPointClearance, (int)me.Level, (int)u.Level),
                                         "avoidance-or-origin"))
                                 {
+                                    ResetDungeonFollowHold();
                                     return RunStatus.Success;
                                 }
 
-                                if (!IsFollowPathSafe(moveGoal, out IReadOnlyList<WoWPoint> followPathPoints) &&
-                                    HoldUnsafeTankFollow(
+                                if (!IsFollowPathSafe(moveGoal, out IReadOnlyList<WoWPoint> followPathPoints))
+                                {
+                                    if (ShouldHoldUnsafeDungeonFollowPath(
                                         me,
                                         tank.Name ?? string.Empty,
                                         dTank,
-                                        "unsafe-follow-path",
+                                        effectiveGatherLimit,
                                         moveGoal,
+                                        isTankPointSafe(moveGoal),
+                                        followPathPoints,
                                         idleUnitSnapshots,
-                                        u => !SquadTankBridge.IsTankChasePathSafe(me.Location, followPathPoints, new[] { u.Location }, 20f),
-                                        "unknown"))
+                                        idleHostiles,
+                                        followNowUtcMs))
+                                    {
+                                        return RunStatus.Success;
+                                    }
+                                }
+                                else
                                 {
-                                    return RunStatus.Success;
+                                    ResetDungeonFollowHold();
                                 }
                             }
                             SquadPartySyncService.LogAction("Dungeon: following tank " + tank.Name);
                             Navigator.MoveTo(moveGoal, "Following dungeon tank " + tank.Name);
                         }
-                        else if (me.IsMoving && followAction == DungeonTankFollowAction.Stop)
+                        else
                         {
-                            WoWMovement.MoveStop();
+                            ResetDungeonFollowHold();
+                            if (me.IsMoving && followAction == DungeonTankFollowAction.Stop)
+                                WoWMovement.MoveStop();
                         }
                         return RunStatus.Success;
                     }
@@ -7167,28 +7632,60 @@ namespace CopilotBuddy.Bots.PartyGrind
                 {
                     if (isDungeon)
                     {
+                        long followNowUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                         var idleUnitSnapshots = SquadTankBridge.GetIdleHostileUnits(excludeIdleRegeneratingFrayers: true);
+                        var idleHostilesWithLevels = idleUnitSnapshots.Select(u => (u.Location, (int)u.Level)).ToArray();
                         var idleHostiles = idleUnitSnapshots.Select(u => u.Location).ToArray();
                         IReadOnlyList<WoWPoint> followPathPoints = Array.Empty<WoWPoint>();
                         Func<WoWPoint, bool>? followReachable = CreateFollowReachablePredicate(me.Location);
-                        bool isLeaderPointSafe(WoWPoint pt) => IsSafeDungeonFollowPoint(pt, me.Location, idleHostiles);
+                        bool allowCorridorTrust = IsBreadcrumbOwnerEffectiveTank(leader);
+                        bool isLeaderPointSafe(WoWPoint pt) => IsSafeDungeonFollowPoint(pt, me.Location, idleHostilesWithLevels, (int)me.Level);
+                        var leaderPos = new WoWPoint(leader.X, leader.Y, leader.Z);
+                        bool isLeaderRouteGeometrySafe(WoWPoint candidate, ref IReadOnlyList<WoWPoint> checkedPath)
+                        {
+                            if (!Navigator.IsNavigatorLoaded)
+                                return true;
+                            if (checkedPath.Count == 0 && !TryComputeFollowCheckPath(me.Location, candidate, out checkedPath))
+                                return false;
+                            return IsSafeDungeonNavigatedPath(
+                                me.Location,
+                                candidate,
+                                leaderPos,
+                                checkedPath,
+                                partial: false,
+                                wallDistanceProvider: null,
+                                maxHeightDiff: 6.0f);
+                        }
                         bool isLeaderPathSafe(WoWPoint candidate, out IReadOnlyList<WoWPoint> checkedPath)
                         {
                             checkedPath = Array.Empty<WoWPoint>();
-                            return (followReachable == null || followReachable(candidate)) &&
-                                   HasSafeFollowPathToDestination(me.Location, candidate, idleHostiles, 20f, out checkedPath);
+                            if ((followReachable != null && !followReachable(candidate)) ||
+                                !HasSafeDungeonFollowPathToDestination(
+                                    me.Location, candidate, idleHostilesWithLevels, (int)me.Level,
+                                    leader.Breadcrumbs, me.MapId, followNowUtcMs, allowCorridorTrust, out checkedPath))
+                                return false;
+                            return isLeaderRouteGeometrySafe(candidate, ref checkedPath);
                         }
 
-                        if (!isLeaderPointSafe(followPos) || !isLeaderPathSafe(followPos, out followPathPoints))
+                        bool isOffsetFollowGeoSafe =
+                            IsSafeDungeonBacklinePoint(
+                                followPos,
+                                leaderPos,
+                                Navigator.IsNavigatorLoaded ? Navigator.FindDistanceToWall(followPos, 5f) : 5f,
+                                Navigator.IsNavigatorLoaded,
+                                maxHeightDiff: 6.0f,
+                                minWallDistance: 1.6f) &&
+                            TryValidateDungeonNavigatedPath(me.Location, followPos, leaderPos, out _, maxHeightDiff: 6.0f);
+
+                        if (!isOffsetFollowGeoSafe || !isLeaderPointSafe(followPos) || !isLeaderPathSafe(followPos, out followPathPoints))
                         {
-                            var leaderPos = new WoWPoint(leader.X, leader.Y, leader.Z);
                             bool leaderPointSafe = isLeaderPointSafe(leaderPos);
                             WoWPoint fallbackStep = SelectDungeonTankFollowDestination(
                                 me.Location,
                                 leaderPos,
                                 tankInLineOfSight: false,
                                 leaderPointSafe,
-                                followPos,
+                                isOffsetFollowGeoSafe ? followPos : WoWPoint.Zero,
                                 leader.Breadcrumbs,
                                 me.MapId,
                                 Navigator.PathPrecision,
@@ -7197,34 +7694,66 @@ namespace CopilotBuddy.Bots.PartyGrind
                             bool fallbackUsable = fallbackStep != WoWPoint.Zero &&
                                 (fallbackStep != leaderPos || leaderPointSafe) &&
                                 isLeaderPointSafe(fallbackStep) &&
-                                isLeaderPathSafe(fallbackStep, out followPathPoints);
+                                isLeaderPathSafe(fallbackStep, out _);
                             if (fallbackUsable)
                             {
                                 followPos = fallbackStep;
+                                ResetDungeonFollowHold();
                             }
                             else
                             {
+                                if (!isOffsetFollowGeoSafe)
+                                {
+                                    followPos = leaderPos;
+                                    isLeaderPathSafe(followPos, out followPathPoints);
+                                }
                                 float dLeader = me.Location.Distance(leaderPos);
-                                HoldUnsafeTankFollow(
+                                if (!isLeaderRouteGeometrySafe(followPos, ref followPathPoints))
+                                {
+                                    ResetDungeonFollowHold();
+                                    HoldUnsafeTankFollow(
+                                        me,
+                                        leader.LeaderName,
+                                        dLeader,
+                                        "unsafe-follow-geometry",
+                                        followPos,
+                                        idleUnitSnapshots,
+                                        _ => false,
+                                        "steep-drop-or-unnavigable");
+                                    return RunStatus.Success;
+                                }
+                                float gatherLimit = leader.MaxPullGatherDistance > 0f
+                                    ? MathF.Min(settings.MaxPullGatherDistance, leader.MaxPullGatherDistance)
+                                    : settings.MaxPullGatherDistance;
+                                if (ShouldHoldUnsafeDungeonFollowPath(
                                     me,
                                     leader.LeaderName,
                                     dLeader,
-                                    "unsafe-follow-path",
+                                    gatherLimit,
                                     followPos,
+                                    isLeaderPointSafe(followPos),
+                                    followPathPoints,
                                     idleUnitSnapshots,
-                                    u => followPathPoints.Count > 0 &&
-                                         !SquadTankBridge.IsTankChasePathSafe(me.Location, followPathPoints, new[] { u.Location }, 20f),
-                                    idleHostiles.Length == 0 ? "avoidance" : (followPathPoints.Count == 0 ? "partial-or-empty-path" : "unknown"));
-                                return RunStatus.Success;
+                                    idleHostiles,
+                                    followNowUtcMs))
+                                {
+                                    return RunStatus.Success;
+                                }
                             }
+                        }
+                        else
+                        {
+                            ResetDungeonFollowHold();
                         }
                     }
                     SquadPartySyncService.LogAction("Following " + leader.LeaderName);
                     Navigator.MoveTo(followPos, "Following " + leader.LeaderName);
                 }
-                else if (me.IsMoving)
+                else
                 {
-                    WoWMovement.MoveStop();
+                    ResetDungeonFollowHold();
+                    if (me.IsMoving)
+                        WoWMovement.MoveStop();
                 }
 
                 return RunStatus.Success;
