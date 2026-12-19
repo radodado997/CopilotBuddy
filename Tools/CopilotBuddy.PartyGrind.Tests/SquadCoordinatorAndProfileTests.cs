@@ -93,6 +93,10 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(coordinator.IsWaitingForFollower);
             Assert.False(state.Members.Single(m => m.CharacterName == "Pending").HasTelemetry);
             Assert.False(SquadTankBridge.CanInitiatePull(state, 30));
+            var readiness = SquadTankBridge.EvaluatePullReadiness(state, 30);
+            Assert.False(readiness.CanPull);
+            Assert.Equal(SquadTankBridge.PullReadinessBlock.NoTelemetry, readiness.Block);
+            Assert.Equal("Pending", readiness.MemberName);
             Assert.False(SquadFormationService.CanSquadMount(SquadMountPolicy.SyncWithSlowestMember, true, state));
             var real = MakeConnectedClient("Pending", 0, SquadRole.Healer, WoWClass.Priest, 2, 2000, healthPct: 10);
             real.LatestState!.CanMount = true;

@@ -7063,12 +7063,17 @@ namespace CopilotBuddy.Bots.PartyGrind
                         }
                     }
 
-                    bool canInitiateAfterGather = leader == null || SquadTankBridge.CanInitiatePull(
+                    var pullReadiness = SquadTankBridge.EvaluatePullReadiness(
                         leader, settings.MaxPullGatherDistance + PullGatherDistanceHysteresis);
+                    bool canInitiateAfterGather = pullReadiness.CanPull;
                     if (ShouldHoldPullGatherRelease(canInitiateAfterGather, ref _pullGatherReadySinceUtcMs, now))
                     {
                         _diagnosticBranch = "travel-wait-gather";
                         LogDungeonGatherDiagnostic("pull-gather", leader, settings);
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                            "[Dungeon Diagnostic] pull-gather blocker={0} member={1} distance={2:F1} memberMap={3} leaderMap={4}",
+                            pullReadiness.Block, pullReadiness.MemberName ?? "none", pullReadiness.Distance,
+                            pullReadiness.MemberMapId, leader?.MapId ?? 0U));
                         SquadPartySyncService.LogAction("Dungeon: waiting for squadmates to gather");
                         StopMovementUnlessDungeonForcedStep(leader?.LeaderGuid ?? 0UL, now);
                         return RunStatus.Success;

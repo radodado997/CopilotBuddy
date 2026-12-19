@@ -145,6 +145,19 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void ReconcileAliveBosses_DoesNotRestoreOrdinaryBossFromMatchingLiveAdd()
+        {
+            BossManager.RegisterBoss(26624U, "Wretched Belcher", isOptional: false, isFinal: false);
+            BossManager.MarkBossDead(26624U);
+            Assert.True(BossManager.Bosses.Last(b => b.EntryId == 26624U).IsDead);
+
+            int restored = BossManager.ReconcileAliveBosses(new[] { 26624U });
+
+            Assert.Equal(0, restored);
+            Assert.True(BossManager.Bosses.Last(b => b.EntryId == 26624U).IsDead);
+        }
+
+        [Fact]
         public void ShouldAllowDungeonTownRun_AllowsInsideLfgRepairAndBlocksWalkInOrPug()
         {
             Assert.True(SquadCoordinatorService.ShouldAllowDungeonTownRun(

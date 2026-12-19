@@ -290,9 +290,19 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         public static void AttackRequested(WoWUnit target) => Log("attack-requested", target, false, -1f, true);
 
-        public static void AttackBlocked(WoWUnit target, string reason) => Log("attack-command-hold:" + reason, target, false, -1f, false);
+        public static void AttackBlocked(WoWUnit target, string reason)
+        {
+            var ownerTarget = StyxWoW.Me?.CurrentTargetGuid ?? 0UL;
+            var leader = SquadContext.GetLeaderStateSnapshot();
+            long syncAge = SquadContext.LastSyncTimestampUtcMs <= 0
+                ? -1L
+                : Math.Max(0L, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - SquadContext.LastSyncTimestampUtcMs);
+            Log("attack-command-hold:" + reason, target, false, -1f, false,
+                ownerTarget, leader?.FocusTargetGuid ?? 0UL, syncAge);
+        }
 
-        private static void Log(string decision, WoWUnit? target, bool tankKnown, float tankDistance, bool pathSafe)
+        private static void Log(string decision, WoWUnit? target, bool tankKnown, float tankDistance, bool pathSafe,
+            ulong ownerTargetGuid = 0UL, ulong coordinatorFocusGuid = 0UL, long syncAgeMs = -1L)
         {
             long now = Environment.TickCount64;
             if (LastLogTimes.TryGetValue(decision, out long last) && now - last < 2000)
@@ -301,9 +311,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var me = StyxWoW.Me;
             var pet = me?.Pet;
             DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
-                "[Dungeon Pet Decision] decision={0} owner={1}:{2}@{3} pet={4}:{5}@{6} petTarget={7} requestedTarget={8}:{9}@{10} tankKnown={11} tankDistance={12:F1} pathSafe={13}",
+                "[Dungeon Pet Decision] decision={0} owner={1}:{2}@{3} pet={4}:{5}@{6} petTarget={7} requestedTarget={8}:{9}@{10} ownerTarget={11} coordinatorFocus={12} syncAgeMs={13} tankKnown={14} tankDistance={15:F1} pathSafe={16}",
                 decision, me?.Name, me?.Guid ?? 0UL, me?.Location, pet?.Name, pet?.Guid ?? 0UL, pet?.Location,
                 pet?.CurrentTargetGuid ?? 0UL, target?.Name, target?.Guid ?? 0UL, target?.Location,
+                ownerTargetGuid != 0UL ? ownerTargetGuid : me?.CurrentTargetGuid ?? 0UL,
+                coordinatorFocusGuid != 0UL ? coordinatorFocusGuid : SquadContext.GetLeaderStateSnapshot()?.FocusTargetGuid ?? 0UL,
+                syncAgeMs >= 0L ? syncAgeMs : SquadContext.LastSyncTimestampUtcMs <= 0 ? -1L : Math.Max(0L, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - SquadContext.LastSyncTimestampUtcMs),
                 tankKnown, tankDistance, pathSafe));
         }
     }

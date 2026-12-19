@@ -321,13 +321,19 @@ namespace Bots.DungeonBuddy
                 return 0;
 
             var aliveSet = new HashSet<uint>(liveAliveEntries);
+            // A matching entry alone cannot distinguish a boss from a nearby add (for
+            // example, Wretched Belchers around Trollgore). Only bosses explicitly
+            // registered as multi-phase may be reconciled from a live entry.
             foreach (uint entry in aliveSet)
-                _deadBossFirstSeenUtcMs.Remove(entry);
+            {
+                if (IsMultiPhaseBoss(entry))
+                    _deadBossFirstSeenUtcMs.Remove(entry);
+            }
 
             int restored = 0;
             foreach (var boss in _bosses)
             {
-                if (boss.IsDead && aliveSet.Contains(boss.EntryId))
+                if (boss.IsDead && IsMultiPhaseBoss(boss.EntryId) && aliveSet.Contains(boss.EntryId))
                 {
                     boss.IsDead = false;
                     _killedBossIds.Remove(boss.EntryId);

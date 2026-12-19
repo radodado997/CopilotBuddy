@@ -907,47 +907,60 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _filtersAttached = false;
         }
 
-        /// <summary>
-        /// Pure testable readiness gate verifying whether the TankLeader may initiate a new pull.
-        /// </summary>
-        public static bool CanInitiatePull(SquadLeaderState? leader, float maxPullGatherDistance)
+        internal enum PullReadinessBlock
+        {
+            None, InvalidPhase, Provisioner, LootWindow, NoTelemetry, DeadOrGhost,
+            Combat, Rest, TownTasks, DifferentMap, OutOfRange
+        }
+
+        internal sealed class PullReadinessResult
+        {
+            public bool CanPull { get; init; }
+            public PullReadinessBlock Block { get; init; }
+            public string? MemberName { get; init; }
+            public float Distance { get; init; } = -1f;
+            public uint MemberMapId { get; init; }
+        }
+
+        /// <summary>Returns the first authoritative blocker from one leader-state snapshot.</summary>
+        internal static PullReadinessResult EvaluatePullReadiness(SquadLeaderState? leader, float maxPullGatherDistance)
         {
             if (leader == null)
-                return true;
-
+                return new PullReadinessResult { CanPull = true };
             if (leader.Phase != SquadPhase.Grinding && leader.Phase != SquadPhase.DungeonClearing)
-                return false;
-
+                return new PullReadinessResult { Block = PullReadinessBlock.InvalidPhase };
             if (!string.IsNullOrEmpty(leader.ActiveProvisionerName))
-                return false;
-
-            // Use the coordinator's authoritative loot window instead of a possibly
-            // stale follower IsLooting flag; an expired window must not veto pulls.
+                return new PullReadinessResult { Block = PullReadinessBlock.Provisioner, MemberName = leader.ActiveProvisionerName };
             if (leader.IsLootWindowActive)
-                return false;
-
+                return new PullReadinessResult { Block = PullReadinessBlock.LootWindow };
             if (leader.Members == null || leader.Members.Count == 0)
-                return true;
+                return new PullReadinessResult { CanPull = true };
 
             var leaderPos = new WoWPoint(leader.X, leader.Y, leader.Z);
-            foreach (var m in leader.Members)
+            foreach (var member in leader.Members)
             {
-                if (!m.IsConnected)
+                if (!member.IsConnected)
                     continue;
-                if (!m.HasTelemetry || m.IsDead || m.IsGhost ||
-                    SquadPrePullCrowdControl.CountsAsActiveCombat(m.IsInCombat, m.PrePullCcTargetGuid) ||
-                    m.NeedsRest ||
-                    (m.NeedsTown && !m.TownTasksComplete && leader.BotMode != SquadBotMode.Dungeon))
-                    return false;
-                if (m.MapId != leader.MapId)
-                    return false;
-                float dist = leaderPos.Distance(new WoWPoint(m.X, m.Y, m.Z));
-                if (dist > maxPullGatherDistance)
-                    return false;
+                float distance = member.HasTelemetry
+                    ? leaderPos.Distance(new WoWPoint(member.X, member.Y, member.Z))
+                    : -1f;
+                PullReadinessBlock block = !member.HasTelemetry ? PullReadinessBlock.NoTelemetry
+                    : member.IsDead || member.IsGhost ? PullReadinessBlock.DeadOrGhost
+                    : SquadPrePullCrowdControl.CountsAsActiveCombat(member.IsInCombat, member.PrePullCcTargetGuid) ? PullReadinessBlock.Combat
+                    : member.NeedsRest ? PullReadinessBlock.Rest
+                    : member.NeedsTown && !member.TownTasksComplete && leader.BotMode != SquadBotMode.Dungeon ? PullReadinessBlock.TownTasks
+                    : member.MapId != leader.MapId ? PullReadinessBlock.DifferentMap
+                    : distance > maxPullGatherDistance ? PullReadinessBlock.OutOfRange
+                    : PullReadinessBlock.None;
+                if (block != PullReadinessBlock.None)
+                    return new PullReadinessResult { Block = block, MemberName = member.CharacterName, Distance = distance, MemberMapId = member.MapId };
             }
-
-            return true;
+            return new PullReadinessResult { CanPull = true };
         }
+
+        /// <summary>Compatibility wrapper for existing readiness-gate callers.</summary>
+        public static bool CanInitiatePull(SquadLeaderState? leader, float maxPullGatherDistance) =>
+            EvaluatePullReadiness(leader, maxPullGatherDistance).CanPull;
 
         /// <summary>
         /// Pure testable target whitelist for non-tank squadmates to forbid wild pulls.
