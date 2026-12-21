@@ -22,6 +22,7 @@ namespace Styx.Logic.Pathing
         private const float UnstickResetDistanceSqr = 100f;
         private const float DismountRaycastDistance = 3f;
         private const float JumpRaycastDistance = 2f;
+        private const long LowTpsGraceMs = 3000L;
 
         private readonly WaitTimer _mountUpBlockTimer = new WaitTimer(TimeSpan.FromSeconds(10.0));
         // HB 6.2.3 Class469: Stopwatch replaces the 2-second WaitTimer.
@@ -30,6 +31,7 @@ namespace Styx.Logic.Pathing
         private WoWPoint _lastCheckLocation = WoWPoint.Empty;
         private WoWPoint _lastUnstickLocation = WoWPoint.Empty;
         private long _unstickAttemptCount = 1;
+        private long _lowTpsSinceTickMs;
 
         private bool _triedDismount;
         private bool _triedJump;
@@ -102,6 +104,24 @@ namespace Styx.Logic.Pathing
             if (_stopwatch.ElapsedMilliseconds < 500L)
                 return false;
 
+            double tps = GameStats.TicksPerSecond;
+            if (tps < 3.0)
+            {
+                long nowTickMs = Environment.TickCount64;
+                if (_lowTpsSinceTickMs == 0)
+                    _lowTpsSinceTickMs = nowTickMs;
+                if (nowTickMs - _lowTpsSinceTickMs < LowTpsGraceMs)
+                {
+                    _stopwatch.Restart();
+                    _lastCheckLocation = activeMover.Location;
+                    return false;
+                }
+            }
+            else
+            {
+                _lowTpsSinceTickMs = 0;
+            }
+
             WoWPoint currentLocation = activeMover.Location;
             if (_lastCheckLocation != WoWPoint.Empty)
             {
@@ -132,7 +152,8 @@ namespace Styx.Logic.Pathing
         {
             var mi = unit.MovementInfo;
             float speed = mi.IsSwimming ? mi.SwimSpeed : mi.RunSpeed;
-            return speed * (float)elapsed.TotalSeconds * 0.6f;
+            double cappedSeconds = Math.Min(elapsed.TotalSeconds, 1.0);
+            return speed * (float)cappedSeconds * 0.6f;
         }
 
         public override void Unstick()
@@ -274,6 +295,7 @@ namespace Styx.Logic.Pathing
         {
             _stopwatch.Restart();
             _lastCheckLocation = WoWPoint.Empty;
+            _lowTpsSinceTickMs = 0;
             ResetUnstickAttempts();
         }
 

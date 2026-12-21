@@ -372,7 +372,7 @@ namespace Bots.DungeonBuddy
                 new ContextChangeHandler(ctx =>
                 {
                     var units = ObjectManager.GetObjectsOfType<WoWUnit>();
-                    var aliveBossEntries = new List<uint>();
+                    var aliveBossEntries = new HashSet<uint>();
                     foreach (var u in units)
                     {
                         if (u != null && u.IsValid && u.IsAlive)
@@ -385,7 +385,7 @@ namespace Bots.DungeonBuddy
                     }
 
                     return _bosses
-                        .Where(b => !b.IsDead)
+                        .Where(b => !b.IsDead && !aliveBossEntries.Contains(b.EntryId))
                         .Select(b => b.ToWoWUnit())
                         .FirstOrDefault(u => u != null && u.IsDead);
                 }),

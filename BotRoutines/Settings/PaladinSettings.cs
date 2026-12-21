@@ -54,7 +54,7 @@ namespace Singular.Settings
         public bool UseGreaterBlessings { get; set; }
 
         [Setting]
-        [DefaultValue(30)]
+        [DefaultValue(40)]
         [Category("Common")]
         [DisplayName("Lay on Hand Health")]
         [Description("Lay on Hands will be used at this value")]

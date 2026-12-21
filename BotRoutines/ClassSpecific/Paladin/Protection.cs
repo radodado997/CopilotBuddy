@@ -261,7 +261,7 @@ namespace Singular.ClassSpecific.Paladin
                     new Throttle(2, Spell.Cast(
                         "Lay on Hands",
                         ret => StyxWoW.Me,
-                        ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.LayOnHandsHealth &&
+                        ret => StyxWoW.Me.HealthPercent <= System.Math.Min(SingularSettings.Instance.Paladin.LayOnHandsHealth, 40) &&
                                !Common.HasForbearanceLockout(StyxWoW.Me))),
                     // WotLK: Ardent Defender is a passive talent, not an active cooldown (became active in Cata)
                     new Throttle(2, Spell.BuffSelf(

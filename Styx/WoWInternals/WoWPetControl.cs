@@ -123,7 +123,9 @@ namespace Styx.WoWInternals
                     return;
                 using (StyxWoW.Memory.AcquireFrame(true))
                 {
-                    ulong currentTarget = StyxWoW.Me.CurrentTargetGuid;
+                    ulong currentTarget;
+                    using (StyxWoW.Memory.TemporaryCacheState(false))
+                        currentTarget = StyxWoW.Me.CurrentTargetGuid;
                     if (currentTarget != wowUnit.Guid)
                     {
                         CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AttackBlocked(wowUnit, "owner-target-mismatch");
@@ -132,6 +134,9 @@ namespace Styx.WoWInternals
                     ulong luaTarget = Lua.GetReturnVal<ulong>("return UnitGUID('target') or '0x0'", 0);
                     if (!IsVerifiedPetTarget(wowUnit.Guid, currentTarget, luaTarget))
                     {
+                        if (currentTarget == wowUnit.Guid)
+                            Styx.Helpers.Logging.WriteDebug("[Dungeon Pet Decision] lua-target-mismatch expected=0X{0:X16} lua=0X{1:X16} mem=0X{2:X16}",
+                                wowUnit.Guid, luaTarget, currentTarget);
                         CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AttackBlocked(wowUnit,
                             currentTarget != wowUnit.Guid ? "owner-target-mismatch" : "lua-target-mismatch");
                         return;

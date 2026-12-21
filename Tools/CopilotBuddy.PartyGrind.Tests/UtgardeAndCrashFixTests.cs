@@ -1124,6 +1124,19 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void GhostPortalTransitionGuard_BlocksActionWhenNotInWorldOrUnstable()
+        {
+            bool executed = false;
+            Assert.False(PartyGrindBot.ExecutePortalTransitionAction(inGameAndValid: false, () => executed = true));
+            Assert.False(executed);
+
+            Assert.True(PartyGrindBot.IsPortalTransitionMemoryException(new GreenMagic.InjectionSEHException(0xC0000005u)));
+            Assert.True(PartyGrindBot.IsPortalTransitionMemoryException(new AccessViolationException("av")));
+            Assert.True(PartyGrindBot.IsPortalTransitionMemoryException(new Styx.InvalidObjectPointerException("ptr")));
+            Assert.False(PartyGrindBot.IsPortalTransitionMemoryException(new InvalidOperationException("other")));
+        }
+
+        [Fact]
         public void CurvedDungeonBreadcrumbs_AndCorridorFollow_PreserveClearedRouteWithoutShortcuts()
         {
             var route = new List<SquadBreadcrumb>();

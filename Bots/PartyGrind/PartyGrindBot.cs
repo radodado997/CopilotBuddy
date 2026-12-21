@@ -88,6 +88,8 @@ namespace CopilotBuddy.Bots.PartyGrind
         private long _reachedBacklineAtMs;
         private bool _wasMovingToBackline;
         private bool _wasRetreatingFromCloseTarget;
+        private bool _wasClosingRangeToTank;
+        private long _lastPeelArrivedUtcMs;
 
         private const float BacklineEnterDistance = 8.0f;
         private const float BacklineExitDistance = 3.0f;
@@ -3331,7 +3333,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         if (hasActivePortalStep)
                         {
                             if (me.Location.Distance(_ghostPortalStepTarget) <= 1.5f ||
-                                !MoveAlongGhostPortalStep(_ghostPortalStepTarget))
+                                !MoveAlongGhostPortalStep(_ghostPortalStepTarget, portalPoint: dungeonEntrance))
                             {
                                 _ghostPortalStepActiveUntilUtcMs = 0;
                             }
@@ -3374,6 +3376,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                                     _ghostPortalSweepAttempts++,
                                     triggerCandidates);
                                 WoWPoint stepThrough = global::Bots.DungeonBuddy.Avoidance.Helpers.SnapToNavHeight(rawStep);
+                                if (dungeonEntrance != WoWPoint.Zero && MathF.Abs(stepThrough.Z - dungeonEntrance.Z) > 6f)
+                                    stepThrough = new WoWPoint(stepThrough.X, stepThrough.Y, dungeonEntrance.Z);
                                 _ghostPortalStepTarget = stepThrough;
                                 _ghostPortalStepActiveUntilUtcMs = ghostNowUtcMs + GhostPortalStepCommitMs;
                                 SquadPartySyncService.LogAction("Dungeon CorpseRun: stepping through entrance portal");
@@ -3579,9 +3583,12 @@ namespace CopilotBuddy.Bots.PartyGrind
 
         private static bool TryInteractWithGhostPortal(WoWGameObject portalObject, int attempt) =>
             ExecutePortalTransitionAction(
-                () => StyxWoW.IsInGame && StyxWoW.Me is { IsValid: true } && portalObject is { IsValid: true },
+                () => StyxWoW.IsInGame && StyxWoW.IsInWorld && StyxWoW.Me is { IsValid: true } &&
+                      AreLocalDescriptorsStable() && portalObject is { IsValid: true },
                 () =>
                 {
+                    if (!StyxWoW.IsInGame || !StyxWoW.IsInWorld || StyxWoW.Me is not { IsValid: true } || !portalObject.IsValid)
+                        return false;
                     var me = StyxWoW.Me!;
                     string playerName = me.Name;
                     uint entry = portalObject.Entry;
@@ -3599,15 +3606,20 @@ namespace CopilotBuddy.Bots.PartyGrind
             string? source = null,
             WoWPoint portalPoint = default) =>
             ExecutePortalTransitionAction(
-                () => StyxWoW.IsInGame && StyxWoW.Me is { IsValid: true },
+                () => StyxWoW.IsInGame && StyxWoW.IsInWorld && StyxWoW.Me is { IsValid: true } && AreLocalDescriptorsStable(),
                 () =>
                 {
                     var me = StyxWoW.Me!;
                     string playerName = me.Name;
                     uint mapId = me.MapId;
                     WoWPoint currentLocation = me.Location;
+                    if (portalPoint != default && portalPoint != WoWPoint.Zero && MathF.Abs(stepTarget.Z - portalPoint.Z) > 6f)
+                        stepTarget = new WoWPoint(stepTarget.X, stepTarget.Y, portalPoint.Z);
+                    bool canNavigate = Navigator.NavigationProvider != null && Navigator.CanNavigateFully(currentLocation, stepTarget);
+                    if (!StyxWoW.IsInGame || !StyxWoW.IsInWorld || StyxWoW.Me is not { IsValid: true })
+                        return false;
                     bool ok;
-                    if (Navigator.NavigationProvider != null && Navigator.CanNavigateFully(currentLocation, stepTarget))
+                    if (canNavigate)
                     {
                         MoveResult moveResult = Navigator.MoveTo(stepTarget, "Dungeon CorpseRun: entering portal");
                         ok = moveResult != MoveResult.Failed && moveResult != MoveResult.PathGenerationFailed;
@@ -4321,18 +4333,31 @@ namespace CopilotBuddy.Bots.PartyGrind
                 if (TryResolveDungeonPeelTargetPosition(inDungeon, leader, me.MapId, me.Guid, effectiveTankLocation, out WoWPoint tankPos))
                 {
                     float distToTank = me.Location.Distance(tankPos);
+                    long peelNowUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     if (distToTank > 12f)
                     {
-                        bool peelPathSafe = !inDungeon || IsDungeonPathSafeFromIdleHostiles(me.Location, tankPos, 20f);
-                        if (ShouldFollowerRunToTankWithAggro(inDungeon, distToTank, peelPathSafe))
+                        if (peelNowUtcMs - _lastPeelArrivedUtcMs >= 3000L)
                         {
-                            SquadPartySyncService.LogAction("Moving to tank with aggro");
-                            Navigator.MoveTo(tankPos, "Bringing aggro to Tank");
-                            return RunStatus.Success;
+                            float dx = me.Location.X - tankPos.X;
+                            float dy = me.Location.Y - tankPos.Y;
+                            float len = MathF.Sqrt(dx * dx + dy * dy);
+                            WoWPoint peelDest = len > 0.1f
+                                ? new WoWPoint(tankPos.X + dx / len * 8f, tankPos.Y + dy / len * 8f, tankPos.Z)
+                                : tankPos;
+                            bool peelDestSafe = !inDungeon ||
+                                !global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(peelDest);
+                            bool peelPathSafe = !inDungeon || IsDungeonPathSafeFromIdleHostiles(me.Location, peelDest, 20f);
+                            if (ShouldFollowerRunToTankWithAggro(inDungeon, distToTank, peelPathSafe && peelDestSafe))
+                            {
+                                SquadPartySyncService.LogAction("Moving to tank with aggro");
+                                Navigator.MoveTo(peelDest, "Bringing aggro to Tank");
+                                return RunStatus.Success;
+                            }
                         }
                     }
                     else
                     {
+                        _lastPeelArrivedUtcMs = peelNowUtcMs;
                         needsPeelNearTank = true;
                     }
                 }
@@ -4660,6 +4685,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         focus.Target();
 
                     bool unsafeRangedPath = inDungeon && !me.Combat &&
+                        !(leader?.InCombat == true && focus.Combat) &&
                         !IsDungeonPathSafeFromIdleHostiles(me.Location, focus.Location, 20f, focus.Guid);
                     if (unsafeRangedPath && (!focus.InLineOfSpellSight || focus.Distance > 36f))
                     {
@@ -4676,7 +4702,43 @@ namespace CopilotBuddy.Bots.PartyGrind
                     }
 
                     if (PositionBackline(settings.RangedStandoffDistance, leader, me, focus, suppressCloseRetreat: needsPeelNearTank))
+                    {
+                        _wasClosingRangeToTank = false;
                         return RunStatus.Success;
+                    }
+
+                    bool shouldCloseRange = inDungeon && global::Bots.DungeonBuddy.Helpers.ScriptHelpers.MovementEnabled &&
+                        !me.IsCasting && me.ChanneledCastingSpellId == 0 &&
+                        tankKnown && focus.Combat && leader?.InCombat == true &&
+                        focus.Distance > 30f && focus.Location.Distance(tankPosForEngage) <= 30f &&
+                        me.Location.Distance(tankPosForEngage) > 4f;
+                    if (shouldCloseRange)
+                    {
+                        bool closeRouteSafe = !global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(tankPosForEngage) &&
+                            IsDungeonPathSafeFromIdleHostiles(me.Location, tankPosForEngage, 20f) &&
+                            Navigator.CanNavigateFully(me.Location, tankPosForEngage);
+                        if (closeRouteSafe)
+                        {
+                            _wasClosingRangeToTank = true;
+                            SquadPartySyncService.LogAction("Closing range to tank for " + focus.Name);
+                            MoveResult rangeMoveResult = Navigator.MoveTo(tankPosForEngage, "Closing range for " + focus.Name);
+                            if (rangeMoveResult != MoveResult.PathGenerationFailed && rangeMoveResult != MoveResult.Failed)
+                                return RunStatus.Success;
+                            _wasClosingRangeToTank = false;
+                        }
+                        else if (_wasClosingRangeToTank)
+                        {
+                            Navigator.Clear();
+                            WoWMovement.MoveStop();
+                            _wasClosingRangeToTank = false;
+                        }
+                    }
+                    else if (_wasClosingRangeToTank)
+                    {
+                        Navigator.Clear();
+                        WoWMovement.MoveStop();
+                        _wasClosingRangeToTank = false;
+                    }
                 }
 
                 return RunRoutineCombat(combatGuid);

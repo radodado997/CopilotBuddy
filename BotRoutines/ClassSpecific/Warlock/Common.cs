@@ -59,7 +59,7 @@ namespace Singular.ClassSpecific.Warlock
                 Spell.WaitForCastOrChannel(),
                 Spell.BuffSelf("Create Healthstone", ret => NeedToCreateHealthStone),
                 Spell.BuffSelf("Create Soulstone", ret => NeedToCreateSoulStone),
-                new Decorator(
+                new Throttle(30, new Decorator(
                     ret => !StyxWoW.Me.HasAura("Soulstone Resurrection"),
                     new PrioritySelector(
                         ctx => Item.FindFirstUsableItemBySpell("Soulstone Resurrection"),
@@ -68,9 +68,8 @@ namespace Singular.ClassSpecific.Warlock
                             new Sequence(
                                 new Action(ret => Logger.Write("Using soulstone on myself")),
                                 new Action(ret => WoWMovement.MoveStop()),
-                                new Action(ret => StyxWoW.Me.ClearTarget()),
-                                new Action(ret => ((WoWItem)ret).Use()),
-                                new WaitContinue(System.TimeSpan.FromMilliseconds(500), ret => false, new ActionAlwaysSucceed()))))),
+                                new Action(ret => ((WoWItem)ret).Use(StyxWoW.Me.Guid)),
+                                new WaitContinue(System.TimeSpan.FromMilliseconds(500), ret => false, new ActionAlwaysSucceed())))))),
                 Spell.BuffSelf("Demon Armor", ret => !StyxWoW.Me.HasAura("Demon Armor") && !SpellManager.HasSpell("Fel Armor")),
                 // WotLK Level 60: Fel Armor requires level 62 — Demon Armor/Skin cover level 60.
                 Spell.BuffSelf("Fel Armor", ret => SpellManager.HasSpell("Fel Armor") && !StyxWoW.Me.HasAura("Fel Armor")),

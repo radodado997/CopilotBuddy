@@ -552,7 +552,24 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 // Stage 2: Explicit class-aware party heal fallback (Level 1-80, open world & instances).
                 if (targetUnit.Distance > 35f || !targetUnit.InLineOfSpellSight)
                 {
-                    if (HealApproach.TryMove(targetUnit, "Moving to heal " + targetUnit.Name)) return true;
+                    WoWPoint? requestedDest = null;
+                    if (targetUnit.Distance > 35f && targetUnit.InLineOfSpellSight)
+                    {
+                        float dx = me.Location.X - targetUnit.Location.X;
+                        float dy = me.Location.Y - targetUnit.Location.Y;
+                        float len = MathF.Sqrt(dx * dx + dy * dy);
+                        if (len > 0.1f)
+                        {
+                            var standoff = new WoWPoint(
+                                targetUnit.Location.X + dx / len * 22f,
+                                targetUnit.Location.Y + dy / len * 22f,
+                                targetUnit.Location.Z);
+                            if (!global::Bots.DungeonBuddy.Avoidance.AvoidanceManager.IsInAvoidance(standoff) &&
+                                Navigator.CanNavigateFully(me.Location, standoff))
+                                requestedDest = standoff;
+                        }
+                    }
+                    if (HealApproach.TryMove(targetUnit, "Moving to heal " + targetUnit.Name, out _, requestedDest)) return true;
                     continue;
                 }
 
@@ -567,8 +584,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     if (blockedSpell != null)
                     {
-                        if (targetUnit.HealthPercent < 50)
-                            LogHealDiagnostic(targetUnit.Guid + "|blocked", "Heal blocked: " + blockedSpell + " for " + targetUnit.Name);
+                        if (targetUnit.HealthPercent < 50 && !SpellManager.GlobalCooldown)
+                            LogHealDiagnostic(targetUnit.Guid + "|blocked",
+                                "Heal blocked: " + blockedSpell + " for " + targetUnit.Name +
+                                " hp=" + (int)targetUnit.HealthPercent +
+                                " dist=" + targetUnit.Distance.ToString("F1") +
+                                " los=" + targetUnit.InLineOfSpellSight +
+                                " mana=" + (int)me.ManaPercent +
+                                " gcd=" + SpellManager.GlobalCooldown);
                     }
                     else if (targetUnit.HealthPercent < 60)
                         LogHealDiagnostic(targetUnit.Guid + "|no-spell", "Heal: no spell for " + targetUnit.Name + " (" + targetUnit.Class + ")");
@@ -589,9 +612,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         return true;
                     }
                 }
-                else if (targetUnit.HealthPercent < 50)
+                else if (targetUnit.HealthPercent < 50 && !SpellManager.GlobalCooldown)
                 {
-                    LogHealDiagnostic(targetUnit.Guid + "|blocked", "Heal blocked: " + spellName + " for " + targetUnit.Name);
+                    LogHealDiagnostic(targetUnit.Guid + "|blocked",
+                        "Heal blocked: " + spellName + " for " + targetUnit.Name +
+                        " hp=" + (int)targetUnit.HealthPercent +
+                        " dist=" + targetUnit.Distance.ToString("F1") +
+                        " los=" + targetUnit.InLineOfSpellSight +
+                        " mana=" + (int)me.ManaPercent +
+                        " gcd=" + SpellManager.GlobalCooldown);
                 }
 
             }

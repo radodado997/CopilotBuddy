@@ -251,5 +251,25 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(fromInner, SquadPrePullCrowdControl.GetPrePullCcApproachDestination(
                 fromInner, targetInner, "Fear", inLineOfSpellSight: false));
         }
+
+        [Fact]
+        public void EvaluateMarkerSetLuaResult_DistinguishesMismatchConflictAndSuccess()
+        {
+            Assert.False(SquadPrePullCrowdControl.EvaluateMarkerSetLuaResult(-99, 7, out int mismatchObserved, out bool mismatchConflict));
+            Assert.Equal(0, mismatchObserved);
+            Assert.False(mismatchConflict);
+
+            Assert.False(SquadPrePullCrowdControl.EvaluateMarkerSetLuaResult(-8, 7, out int conflictObserved, out bool conflictFlag));
+            Assert.Equal(8, conflictObserved);
+            Assert.True(conflictFlag);
+
+            Assert.True(SquadPrePullCrowdControl.EvaluateMarkerSetLuaResult(100, 4, out int pendingObserved, out bool pendingConflict));
+            Assert.Equal(4, pendingObserved);
+            Assert.False(pendingConflict);
+
+            Assert.True(SquadPrePullCrowdControl.EvaluateMarkerSetLuaResult(4, 4, out int confirmedObserved, out bool confirmedConflict));
+            Assert.Equal(4, confirmedObserved);
+            Assert.False(confirmedConflict);
+        }
     }
 }

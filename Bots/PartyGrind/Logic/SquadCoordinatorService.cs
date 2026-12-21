@@ -906,6 +906,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 Logging.WriteDebug("[PartyGrind Phase] {0} -> {1} (provisioner='{2}', target='{3}', pause='{4}')",
                     _lastLoggedPhase?.ToString() ?? "init", phase, _activeProvisioner, _activeTradeTarget, pauseReason);
+                if (phase is SquadPhase.CorpseRun or SquadPhase.WaitingResurrection)
+                    Styx.Logic.Pathing.Navigator.StuckHandler?.Reset();
                 SquadPartySyncService.MarkActivity();
                 _lastLoggedPhase = phase;
             }

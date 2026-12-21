@@ -1348,7 +1348,12 @@ namespace Styx.WoWInternals.WoWObjects
 
         public void Target()
         {
-            if (CanSelect && StyxWoW.Me!.CurrentTarget != this)
+            if (!CanSelect || StyxWoW.Me == null)
+                return;
+            ulong currentTargetGuid;
+            using (StyxWoW.Memory.TemporaryCacheState(false))
+                currentTargetGuid = StyxWoW.Me.CurrentTargetGuid;
+            if (currentTargetGuid != Guid)
             {
                 StyxWoW.ResetAfk();
                 SetTarget(Guid);

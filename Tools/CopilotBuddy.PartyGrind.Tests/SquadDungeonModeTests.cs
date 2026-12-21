@@ -2964,5 +2964,18 @@ namespace CopilotBuddy.PartyGrind.Tests
             }
             Assert.True(hitDetourCap);
         }
+
+        [Fact]
+        public void IsIgnoredTechnicalIdleHostile_IgnoresIdleDarkwebVictimOnlyInDrakTharonKeep()
+        {
+            Assert.True(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 600U, 27909U, false, false));
+            Assert.False(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 600U, 27909U, true, false));
+            Assert.False(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 600U, 27909U, false, true));
+            Assert.False(SquadTankBridge.IsIgnoredTechnicalIdleHostile(false, 600U, 27909U, false, false));
+            Assert.False(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 574U, 27909U, false, false));
+            Assert.False(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 600U, 26624U, false, false));
+            Assert.True(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 574U, 23997U, false, false));
+            Assert.True(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 574U, 24849U, false, false));
+        }
     }
 }

@@ -321,6 +321,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private const uint UtgardeKeepMapId = 574U;
         private const uint IngvarThrowDummyEntry = 23997U;
         private const uint UtgardeProtoDrakeRiderEntry = 24849U;
+        private const uint DrakTharonKeepMapId = 600U;
+        private const uint DarkwebVictimEntry = 27909U;
 
         internal static bool IsIgnoredTechnicalIdleHostile(
             bool dungeonMode,
@@ -329,7 +331,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool inCombat,
             bool targetingSquad)
         {
-            if (!dungeonMode || mapId != UtgardeKeepMapId)
+            if (!dungeonMode)
+                return false;
+
+            if (mapId == DrakTharonKeepMapId)
+                return entry == DarkwebVictimEntry && !inCombat && !targetingSquad;
+
+            if (mapId != UtgardeKeepMapId)
                 return false;
 
             if (entry == IngvarThrowDummyEntry)
@@ -863,7 +871,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var firstBounces = ObjectManager.CachedUnits
                 .Where(u => u != null && u.IsValid && !u.Dead &&
                     u.Attackable && u.CanSelect && !u.IsNonAttackable && !u.IsFlying &&
-                    !IsIgnoredTechnicalIdleHostile(dungeonMode, mapId, u.Entry, u.Combat, u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember) &&
+                    ((dungeonMode && mapId == DrakTharonKeepMapId && u.Entry == DarkwebVictimEntry) ||
+                     !IsIgnoredTechnicalIdleHostile(dungeonMode, mapId, u.Entry, u.Combat, u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember)) &&
                     !u.IsFriendly && !u.IsPlayer && !u.IsPet && !u.IsCritter && !u.IsNonCombatPet &&
                     u.ControllingPlayer == null && u.Guid != target.Guid && !IsExcludedNexusFrayerUnit(u) &&
                     u.Location.Distance(target.Location) <= PullPackNeighbourRadius)
