@@ -41,6 +41,7 @@ namespace Styx.Logic.Pathing
 		private readonly List<WoWPoint> _currentPath = new List<WoWPoint>();
 
 		private int _currentPathIndex;
+		internal static WoWPoint CurrentActiveWaypoint { get; private set; } = WoWPoint.Zero;
 		private TripperNav.StraightPathFlags[]? _currentFlags;
 		private TripperNav.AreaType[]? _currentPolyTypes;
 		private TripperNav.AbilityFlags[]? _currentAbilityFlags;
@@ -243,6 +244,7 @@ namespace Styx.Logic.Pathing
 			{
 				_destination = WoWPoint.Zero;
 				_currentPath.Clear();
+				CurrentActiveWaypoint = WoWPoint.Zero;
 				return MoveResult.ReachedDestination;
 			}
 
@@ -393,6 +395,7 @@ namespace Styx.Logic.Pathing
 					_ridingElevator = false;
 					if (_currentPathIndex >= _currentPath.Count)
 					{
+						CurrentActiveWaypoint = WoWPoint.Zero;
 						if (_isPartialPath)
 						{
 							_currentPath.Clear();
@@ -404,9 +407,15 @@ namespace Styx.Logic.Pathing
 					return MoveResult.Moved;
 				}
 
+				CurrentActiveWaypoint = offMeshEndPt;
 				return DispatchOffMesh(me, offMeshEndPt, offMeshStartPt, offMeshAreaType);
 			}
 
+				CurrentActiveWaypoint = (_currentAvoidPath != null && _currentAvoidPathIndex < _currentAvoidPath.Length)
+					? WoWPoint.Zero
+					: ((_currentPathIndex >= 0 && _currentPathIndex < _currentPath.Count)
+						? _currentPath[_currentPathIndex]
+						: WoWPoint.Zero);
 				// Stuck detection — exact HB 6.2.3 method_24: IsStuck() → Unstick() per tick.
 				// IsStuck() manages its own 500ms throttle internally (stopwatch in StuckHandler).
 				if (!_ridingElevator)
@@ -441,6 +450,7 @@ namespace Styx.Logic.Pathing
 
 						if (_currentAvoidPathIndex < _currentAvoidPath.Length)
 						{
+							CurrentActiveWaypoint = WoWPoint.Zero;
 							var avoidWp = _currentAvoidPath[_currentAvoidPathIndex];
 							Navigator.PlayerMover.MoveTowards(avoidWp);
 							return MoveResult.Moved;
@@ -490,6 +500,7 @@ namespace Styx.Logic.Pathing
 					_currentPathIndex++;
 					if (_currentPathIndex >= _currentPath.Count)
 					{
+						CurrentActiveWaypoint = WoWPoint.Zero;
 						if (_isPartialPath)
 						{
 							_currentPath.Clear();
@@ -507,6 +518,7 @@ namespace Styx.Logic.Pathing
 				}
 
 				nextPoint = _currentPath[_currentPathIndex];
+				CurrentActiveWaypoint = nextPoint;
 
 				// Water/lava Z+2f lift (HB 6.2.3 step 15)
 				if (_currentPolyTypes != null && _currentPathIndex < _currentPolyTypes.Length)
@@ -545,6 +557,7 @@ namespace Styx.Logic.Pathing
 			_currentAvoidPath = null;
 			_currentAvoidPathIndex = 0;
 			_cachedPushAheadIndex = -1;
+			CurrentActiveWaypoint = WoWPoint.Zero;
 			_pathRegenThrottle = new WaitTimer(TimeSpan.FromMilliseconds(500));
 			return true;
 		}
@@ -686,6 +699,7 @@ namespace Styx.Logic.Pathing
 
 		public void OverrideCurrentPath(WoWPoint[] points, bool isPartialPath)
 		{
+			CurrentActiveWaypoint = WoWPoint.Zero;
 			_currentPath.Clear();
 			if (points != null)
 				foreach (var p in points)
@@ -930,6 +944,7 @@ namespace Styx.Logic.Pathing
 
 			// HB 6.2.3 method_19 hands off to method_24, whose first statement is the stuck
 			// check — the gap crossing is driven by Unstick's jump, not by the connection.
+			CurrentActiveWaypoint = targetPoint;
 			if (StuckHandler.IsStuck())
 			{
 				StuckHandler.Unstick();
@@ -937,7 +952,8 @@ namespace Styx.Logic.Pathing
 			}
 
 			WoWPoint moveTarget = targetPoint;
-			if (!me.IsSwimming && me.Location.Z - targetPoint.Z > 2.0f)
+			if (!me.IsSwimming && me.Location.Z - targetPoint.Z > 2.0f &&
+			    !DefaultStuckHandler.IsPathDirectedDropSafe(me.Location, me.Rotation, targetPoint))
 				moveTarget = new WoWPoint(targetPoint.X, targetPoint.Y, me.Location.Z);
 
 			WoWMovement.ClickToMove(moveTarget);
@@ -971,7 +987,10 @@ namespace Styx.Logic.Pathing
 				_ridingElevator = false;
 				_currentPathIndex++;
 				if (_currentPathIndex >= _currentPath.Count)
+				{
+					CurrentActiveWaypoint = WoWPoint.Zero;
 					return _isPartialPath ? MoveResult.Failed : MoveResult.ReachedDestination;
+				}
 				return MoveResult.Moved;
 			}
 

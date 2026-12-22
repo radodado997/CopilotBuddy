@@ -588,11 +588,37 @@ namespace Styx.WoWInternals.WoWObjects
 
         #region Additional Properties
 
+        internal static float ComputeItemCooldownSeconds(double startTime, double duration, double isEnabled, double now)
+        {
+            if (startTime <= 0)
+                return 0f;
+            if (isEnabled == 0)
+                return 1f;
+            if (duration <= 0)
+                return 0f;
+            double remaining = duration - (now - startTime);
+            return remaining > 0 ? (float)remaining : 0f;
+        }
+
         public float Cooldown
         {
             get
             {
-                return Lua.GetReturnVal<float>("return GetItemCooldown(" + Entry + ")", 0);
+                try
+                {
+                    List<string> values = Lua.GetReturnValues(
+                        $"local s,d,e = GetItemCooldown({Entry}); return s or 0, d or 0, e or 1, GetTime()");
+                    if (values != null && values.Count >= 4 &&
+                        double.TryParse(values[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double s) &&
+                        double.TryParse(values[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d) &&
+                        double.TryParse(values[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double e) &&
+                        double.TryParse(values[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double now))
+                    {
+                        return ComputeItemCooldownSeconds(s, d, e, now);
+                    }
+                }
+                catch { }
+                return 0f;
             }
         }
 
@@ -604,19 +630,8 @@ namespace Styx.WoWInternals.WoWObjects
         {
             get
             {
-                try
-                {
-                    var results = Lua.GetReturnValues(
-                        $"local s,d,e = GetItemCooldown({Entry}); if s > 0 then return d - (GetTime() - s) else return 0 end");
-                    if (results != null && results.Count > 0)
-                    {
-                        float seconds = Lua.ParseLuaValue<float>(results[0]);
-                        if (seconds > 0)
-                            return TimeSpan.FromSeconds(seconds);
-                    }
-                }
-                catch { }
-                return TimeSpan.Zero;
+                float seconds = Cooldown;
+                return seconds > 0f ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
             }
         }
 

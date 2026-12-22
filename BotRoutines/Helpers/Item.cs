@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 
 using CommonBehaviors.Actions;
@@ -98,6 +98,89 @@ namespace Singular.Helpers
         /// </summary>
         /// <param name="spellNames"> Array of spell names to be check.</param>
         /// <returns></returns>
+        private static readonly uint[] HealthstoneEntryIds =
+        {
+            5512, 5511, 5509, 5510, 9421,
+            22103, 22104, 22105,
+            36889, 36890, 36891,
+            36892, 36893, 36894
+        };
+        private const uint EndlessHealingPotionEntry = 43569;
+        private const uint EndlessManaPotionEntry = 43570;
+        private static long _lastEmptyHealthSearchUtcMs;
+        private static long _lastEmptyManaSearchUtcMs;
+        private static uint _lastUsedConsumableEntry;
+        private static long _lastUsedConsumableUtcMs;
+        private static readonly Dictionary<uint, long> LastEntryUseUtcMs = new();
+        private const long PerEntryUseBackoffMs = 5000L;
+
+        private static bool IsEntryOnLocalBackoff(uint entry)
+        {
+            return LastEntryUseUtcMs.TryGetValue(entry, out long lastMs) &&
+                   Environment.TickCount64 - lastMs < PerEntryUseBackoffMs;
+        }
+
+        private static string ReadRawCooldownSummary(uint entry)
+        {
+            try
+            {
+                List<string> vals = Lua.GetReturnValues(
+                    $"local s,d,e = GetItemCooldown({entry}); return s or 0, d or 0, e or 1, GetTime()");
+                if (vals != null && vals.Count >= 4)
+                    return $"s={vals[0]} d={vals[1]} e={vals[2]} t={vals[3]}";
+            }
+            catch { }
+            return "s=? d=? e=?";
+        }
+
+        private static void LogAndUseContainerItem(WoWItem item)
+        {
+            long now = Environment.TickCount64;
+            if (_lastUsedConsumableEntry == item.Entry && now - _lastUsedConsumableUtcMs < 10000L)
+                Logger.Write(String.Format("Using {0} (repeat entry={1} elapsedMs={2} cd={3:F1} usable={4} {5})",
+                    item.Name, item.Entry, now - _lastUsedConsumableUtcMs, item.Cooldown, item.Usable, ReadRawCooldownSummary(item.Entry)));
+            else
+                Logger.Write(String.Format("Using {0}", item.Name));
+            _lastUsedConsumableEntry = item.Entry;
+            _lastUsedConsumableUtcMs = now;
+            LastEntryUseUtcMs[item.Entry] = now;
+            item.UseContainerItem();
+        }
+
+        public static WoWItem FindFirstUsableHealthstone()
+        {
+            var me = StyxWoW.Me;
+            if (me == null)
+                return null;
+
+            return me.CarriedItems
+                .Where(i => i != null && i.IsValid &&
+                            !IsEntryOnLocalBackoff(i.Entry) &&
+                            (HealthstoneEntryIds.Contains(i.Entry) ||
+                             (!string.IsNullOrEmpty(i.Name) && i.Name.IndexOf("Healthstone", StringComparison.OrdinalIgnoreCase) >= 0)) &&
+                            (i.ItemInfo == null || i.ItemInfo.RequiredLevel <= me.Level) &&
+                            i.Usable && i.Cooldown <= 0)
+                .OrderByDescending(i => i.ItemInfo != null ? i.ItemInfo.Level : 0)
+                .FirstOrDefault();
+        }
+
+        public static WoWItem FindFirstUsableItemByEntry(params uint[] entries)
+        {
+            var me = StyxWoW.Me;
+            if (me == null || entries == null || entries.Length == 0)
+                return null;
+
+            var entrySet = new HashSet<uint>(entries);
+            return me.CarriedItems
+                .Where(i => i != null && i.IsValid &&
+                            !IsEntryOnLocalBackoff(i.Entry) &&
+                            entrySet.Contains(i.Entry) &&
+                            (i.ItemInfo == null || i.ItemInfo.RequiredLevel <= me.Level) &&
+                            i.Usable && i.Cooldown <= 0)
+                .OrderByDescending(i => i.ItemInfo != null ? i.ItemInfo.Level : 0)
+                .FirstOrDefault();
+        }
+
         public static WoWItem FindFirstUsableItemBySpell(params string[] spellNames)
         {
             List<WoWItem> carried = StyxWoW.Me.CarriedItems;
@@ -108,10 +191,11 @@ namespace Singular.Helpers
             return (from i in carried
                     let spells = i.ItemSpells
                     where i.ItemInfo != null && spells != null && spells.Count != 0 &&
-                          i.Usable &&
-                          i.Cooldown == 0 &&
+                          !IsEntryOnLocalBackoff(i.Entry) &&
                           i.ItemInfo.RequiredLevel <= StyxWoW.Me.Level &&
-                          spells.Any(s => s.IsValid && s.ActualSpell != null && spellNameHashes.Contains(s.ActualSpell.Name))
+                          spells.Any(s => s.IsValid && s.ActualSpell != null && spellNameHashes.Contains(s.ActualSpell.Name)) &&
+                          i.Usable &&
+                          i.Cooldown == 0
                     orderby i.ItemInfo.Level descending
                     select i).FirstOrDefault();
         }
@@ -136,29 +220,46 @@ namespace Singular.Helpers
         /// <returns></returns>
         public static Composite CreateUsePotionAndHealthstone(double healthPercent, double manaPercent)
         {
-            return new PrioritySelector(
-                new Decorator(
-                    ret => StyxWoW.Me.HealthPercent < healthPercent,
-                    new PrioritySelector(
-                        ctx => FindFirstUsableItemBySpell("Healthstone", "Healing Potion"),
+            return new Decorator(
+                ret => !StyxWoW.Me.IsCasting && StyxWoW.Me.ChanneledCastingSpellId == 0,
+                new PrioritySelector(
+                    new Throttle(2,
                         new Decorator(
-                            ret => ret != null,
-                            new Sequence(
-                                new Action(ret => Logger.Write(String.Format("Using {0}", ((WoWItem)ret).Name))),
-                                new Action(ret => ((WoWItem)ret).UseContainerItem()),
-                                Helpers.Common.CreateWaitForLagDuration()))
-                        )),
-                new Decorator(
-                    ret => StyxWoW.Me.ManaPercent < manaPercent,
-                    new PrioritySelector(
-                        ctx => FindFirstUsableItemBySpell("Restore Mana"),
+                            ret => StyxWoW.Me.HealthPercent < healthPercent &&
+                                   Environment.TickCount64 - _lastEmptyHealthSearchUtcMs >= 2000L,
+                            new PrioritySelector(
+                                ctx =>
+                                {
+                                    WoWItem found = FindFirstUsableHealthstone() ??
+                                                    FindFirstUsableItemByEntry(EndlessHealingPotionEntry) ??
+                                                    FindFirstUsableItemBySpell("Healthstone", "Healing Potion", "Restore Health");
+                                    if (found == null)
+                                        _lastEmptyHealthSearchUtcMs = Environment.TickCount64;
+                                    return found;
+                                },
+                                new Decorator(
+                                    ret => ret != null,
+                                    new Sequence(
+                                        new Action(ret => LogAndUseContainerItem((WoWItem)ret)),
+                                        Helpers.Common.CreateWaitForLagDuration()))))),
+                    new Throttle(2,
                         new Decorator(
-                            ret => ret != null,
-                            new Sequence(
-                                new Action(ret => Logger.Write(String.Format("Using {0}", ((WoWItem)ret).Name))),
-                                new Action(ret => ((WoWItem)ret).UseContainerItem()),
-                                Helpers.Common.CreateWaitForLagDuration()))))
-                );
+                            ret => StyxWoW.Me.ManaPercent < manaPercent && StyxWoW.Me.PowerType == WoWPowerType.Mana &&
+                                   Environment.TickCount64 - _lastEmptyManaSearchUtcMs >= 2000L,
+                            new PrioritySelector(
+                                ctx =>
+                                {
+                                    WoWItem found = FindFirstUsableItemByEntry(EndlessManaPotionEntry) ??
+                                                    FindFirstUsableItemBySpell("Restore Mana", "Mana Potion");
+                                    if (found == null)
+                                        _lastEmptyManaSearchUtcMs = Environment.TickCount64;
+                                    return found;
+                                },
+                                new Decorator(
+                                    ret => ret != null,
+                                    new Sequence(
+                                        new Action(ret => LogAndUseContainerItem((WoWItem)ret)),
+                                        Helpers.Common.CreateWaitForLagDuration())))))));
         }
 
 
@@ -221,22 +322,23 @@ namespace Singular.Helpers
         }
         public static Composite CreateUseAlchemyBuffsBehavior()
         {
-            return new PrioritySelector(
+            return new Throttle(10,
                 new Decorator(
                     ret =>
-                    SingularSettings.Instance.UseAlchemyFlasks && StyxWoW.Me.GetSkill(SkillLine.Alchemy).CurrentValue >= 400 &&
-                    !StyxWoW.Me.Auras.Any(aura => aura.Key.StartsWith("Enhanced ") || aura.Key.StartsWith("Flask of ")), // don't try to use the flask if we already have or if we're using a better one
+                    SingularSettings.Instance.UseAlchemyFlasks &&
+                    !StyxWoW.Me.IsCasting &&
+                    StyxWoW.Me.ChanneledCastingSpellId == 0 &&
+                    (StyxWoW.Me.GetSkill(SkillLine.Alchemy)?.CurrentValue ?? 0) >= 400 &&
+                    !StyxWoW.Me.Auras.Any(aura => aura.Key.StartsWith("Enhanced ") || aura.Key.Contains("Flask of ")),
                     new PrioritySelector(
-                        ctx => StyxWoW.Me.CarriedItems.FirstOrDefault(i => i.Entry == 47499),
-                // Flask of the North (WotLK alchemy) — Flask of Enhancement (58149) is Cata-only, removed
+                        ctx => StyxWoW.Me.CarriedItems.FirstOrDefault(i =>
+                            i != null && i.IsValid && i.Entry == 47499 && i.Usable && i.Cooldown <= 0),
                         new Decorator(
                             ret => ret != null,
                             new Sequence(
                                 new Action(ret => Logger.Write(String.Format("Using {0}", ((WoWItem)ret).Name))),
                                 new Action(ret => ((WoWItem)ret).UseContainerItem()),
-                                Helpers.Common.CreateWaitForLagDuration()))
-                        ))
-                );
+                                Helpers.Common.CreateWaitForLagDuration())))));
         }
 
 

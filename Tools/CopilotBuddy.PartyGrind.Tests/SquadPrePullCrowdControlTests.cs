@@ -271,5 +271,24 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(4, confirmedObserved);
             Assert.False(confirmedConflict);
         }
+
+        [Fact]
+        public void UpdatePendingMarkerWindow_DoesNotExtendAndClearsAfterTimeout()
+        {
+            ulong pendingGuid = 0UL;
+            long pendingUntil = 0L;
+
+            Assert.True(SquadPrePullCrowdControl.UpdatePendingMarkerWindow(100UL, 1000L, ref pendingGuid, ref pendingUntil, 600L));
+            Assert.Equal(100UL, pendingGuid);
+            Assert.Equal(1600L, pendingUntil);
+
+            Assert.True(SquadPrePullCrowdControl.UpdatePendingMarkerWindow(100UL, 1400L, ref pendingGuid, ref pendingUntil, 600L));
+            Assert.Equal(100UL, pendingGuid);
+            Assert.Equal(1600L, pendingUntil);
+
+            Assert.False(SquadPrePullCrowdControl.UpdatePendingMarkerWindow(100UL, 1600L, ref pendingGuid, ref pendingUntil, 600L));
+            Assert.Equal(0UL, pendingGuid);
+            Assert.Equal(0L, pendingUntil);
+        }
     }
 }

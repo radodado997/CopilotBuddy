@@ -448,6 +448,35 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void IsSafeDungeonNavigatedPath_AllowsGradualStairSegment_StillRejectsSteepDrop()
+        {
+            var stairTop = new WoWPoint(1850.96f, 641.05f, 172.61f);
+            var stairBottom = new WoWPoint(1838.56f, 640.07f, 164.94f);
+            Assert.True(PartyGrindBot.IsSafeDungeonNavigatedPath(
+                stairTop, stairBottom, stairBottom, new[] { stairBottom }, partial: false));
+
+            var steepBottom = new WoWPoint(1848.96f, 641.05f, 164.94f);
+            Assert.False(PartyGrindBot.IsSafeDungeonNavigatedPath(
+                stairTop, steepBottom, steepBottom, new[] { steepBottom }, partial: false));
+
+            var tooDeepBottom = new WoWPoint(1830.96f, 641.05f, 159.61f);
+            Assert.False(PartyGrindBot.IsSafeDungeonNavigatedPath(
+                stairTop, tooDeepBottom, tooDeepBottom, new[] { tooDeepBottom }, partial: false));
+        }
+
+        [Fact]
+        public void ResolveFollowRouteReferencePos_UsesCandidateForBreadcrumbsAndLeaderForOffset()
+        {
+            var leaderPos = new WoWPoint(1626.84f, 815.02f, 122.10f);
+            var offsetFollowPos = new WoWPoint(1630.00f, 812.00f, 122.10f);
+            var corridorBreadcrumb = new WoWPoint(1838.56f, 640.07f, 164.94f);
+
+            Assert.Equal(leaderPos, PartyGrindBot.ResolveFollowRouteReferencePos(offsetFollowPos, leaderPos, offsetFollowPos));
+            Assert.Equal(corridorBreadcrumb, PartyGrindBot.ResolveFollowRouteReferencePos(corridorBreadcrumb, leaderPos, offsetFollowPos));
+            Assert.Equal(leaderPos, PartyGrindBot.ResolveFollowRouteReferencePos(leaderPos, leaderPos, offsetFollowPos));
+        }
+
+        [Fact]
         public void ComputeDungeonStandoffPosition_FallsBackToZeroLateralOnNarrowBridgeBreadcrumb()
         {
             var tank = new WoWPoint(633.82f, 11.66f, -8.48f);

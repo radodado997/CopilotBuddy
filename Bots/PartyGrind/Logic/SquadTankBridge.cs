@@ -323,6 +323,47 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private const uint UtgardeProtoDrakeRiderEntry = 24849U;
         private const uint DrakTharonKeepMapId = 600U;
         private const uint DarkwebVictimEntry = 27909U;
+        internal const uint GundrakMapId = 604U;
+        internal const uint FangedPitViperEntry = 29630U;
+
+        internal static bool IsTrivialDungeonSwarm(
+            bool dungeonMode,
+            uint mapId,
+            uint entry,
+            int unitLevel,
+            int playerLevel,
+            WoWUnitClassificationType rank,
+            bool isBoss,
+            bool isPriorityTrap)
+        {
+            if (!dungeonMode || isBoss || isPriorityTrap)
+                return false;
+
+            if (mapId == GundrakMapId && entry == FangedPitViperEntry)
+                return true;
+
+            return unitLevel == 1 && playerLevel >= 20 && rank == WoWUnitClassificationType.Normal;
+        }
+
+        public static bool IsTrivialDungeonSwarmUnit(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid || unit.Dead)
+                return false;
+
+            var me = StyxWoW.Me;
+            if (me == null)
+                return false;
+
+            return IsTrivialDungeonSwarm(
+                SquadContext.IsDungeonModeActive,
+                me.MapId,
+                unit.Entry,
+                unit.Level,
+                me.Level,
+                unit.CreatureRank,
+                SquadDungeonService.IsKnownBossUnit(unit),
+                IsPriorityEncounterTrapUnit(unit));
+        }
 
         internal static bool IsIgnoredTechnicalIdleHostile(
             bool dungeonMode,
@@ -434,6 +475,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return ObjectManager.CachedUnits
                 .Where(u => u != null && u.IsValid &&
                     !IsUnitTemporarilyUnattackable(u) &&
+                    !IsTrivialDungeonSwarmUnit(u) &&
                     (!excludeIdleRegeneratingFrayers || !IsRegeneratingNexusFrayerUnit(u)) &&
                     IsIdleHostileUnit(
                         isValid: true,
@@ -1485,7 +1527,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static void SquadRemoveTargetsFilter(List<WoWObject> units)
         {
             if (StyxWoW.Me != null)
-                units.RemoveAll(obj => obj is WoWUnit unit && IsExcludedNexusFrayerUnit(unit));
+                units.RemoveAll(obj => obj is WoWUnit unit &&
+                    (IsExcludedNexusFrayerUnit(unit) ||
+                     (IsTrivialDungeonSwarmUnit(unit) && !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)));
 
             if (!SquadContext.IsActive || StyxWoW.Me == null)
                 return;
@@ -1548,7 +1592,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         {
             var me = StyxWoW.Me;
             if (me != null)
-                units.RemoveAll(priority => priority.Object is WoWUnit unit && IsExcludedNexusFrayerUnit(unit));
+                units.RemoveAll(priority => priority.Object is WoWUnit unit &&
+                    (IsExcludedNexusFrayerUnit(unit) ||
+                     (IsTrivialDungeonSwarmUnit(unit) && !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)));
 
             if (!SquadContext.IsActive || me == null)
                 return;
@@ -2414,7 +2460,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (unit.ControllingPlayer != null)
                     continue;
                 if (IsIgnoredTechnicalIdleHostile(dungeonMode, mapId, unit.Entry, unit.Combat,
-                    unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember))
+                    unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember) ||
+                    IsTrivialDungeonSwarmUnit(unit))
                     continue;
                 if (unit.Location.Distance(target.Location) > PullPackNeighbourRadius * (MaxBlockedPackSize + 1))
                     continue;

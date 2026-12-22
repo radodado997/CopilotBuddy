@@ -1028,6 +1028,50 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void DungeonResetStateMachine_DisbandingIgnoresTransientInvalidMap_StillRevertsIfMemberInside()
+        {
+            var coord = new SquadCoordinatorService();
+            var settings = CreateDungeonSettings(SquadDungeonEntryMode.LfgSpecificByBracket);
+            var leader = MakeMemberState("TankA", 1UL, SquadRole.TankLeader, WoWClass.Paladin, 39, insideDungeon: true);
+            var healer = MakeMemberState("HealB", 2UL, SquadRole.Healer, WoWClass.Priest, 39, insideDungeon: true);
+            var snapInside = new SquadDungeonSnapshot
+            {
+                IsInsideDungeon = true,
+                ActiveDungeonId = 214U,
+                ActiveDungeonMapId = 600U,
+                IsDungeonComplete = true,
+                IsInPartyOrRaid = true
+            };
+
+            var exiting = coord.EvaluateTick(settings, leader, [WrapClient(healer, 10_000L)], new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 10_000L, dungeon: snapInside);
+            Assert.Equal(SquadDungeonResetPhase.Exiting, exiting.DungeonResetPhase);
+
+            leader.IsInsideDungeon = false;
+            leader.MapId = 571U;
+            leader.HasValidMap = true;
+            healer.IsInsideDungeon = false;
+            healer.MapId = 571U;
+            healer.HasValidMap = true;
+            var snapOutside = new SquadDungeonSnapshot { IsInsideDungeon = false, IsInPartyOrRaid = true };
+
+            var disbanding = coord.EvaluateTick(settings, leader, [WrapClient(healer, 11_000L)], new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 11_000L, dungeon: snapOutside, instanceResetGeneration: 1);
+            Assert.Equal(SquadDungeonResetPhase.Disbanding, disbanding.DungeonResetPhase);
+
+            leader.HasValidMap = false;
+            var transient = coord.EvaluateTick(settings, leader, [WrapClient(healer, 11_100L)], new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 11_100L, dungeon: snapOutside, instanceResetGeneration: 1);
+            Assert.Equal(SquadDungeonResetPhase.Disbanding, transient.DungeonResetPhase);
+
+            leader.HasValidMap = true;
+            healer.IsInsideDungeon = true;
+            var reverted = coord.EvaluateTick(settings, leader, [WrapClient(healer, 11_200L)], new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 11_200L, dungeon: snapOutside, instanceResetGeneration: 1);
+            Assert.Equal(SquadDungeonResetPhase.Exiting, reverted.DungeonResetPhase);
+        }
+
+        [Fact]
         public void BossManager_FiltersFactionRestrictedBosses()
         {
             global::Bots.DungeonBuddy.BossManager.Reset();
@@ -2976,6 +3020,360 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 600U, 26624U, false, false));
             Assert.True(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 574U, 23997U, false, false));
             Assert.True(SquadTankBridge.IsIgnoredTechnicalIdleHostile(true, 574U, 24849U, false, false));
+        }
+
+        [Fact]
+        public void IsTrivialDungeonSwarm_FiltersGundrakVipersAndNormalLevelOneMobsOnly()
+        {
+            Assert.True(SquadTankBridge.IsTrivialDungeonSwarm(true, 604U, 29630U, 1, 78, WoWUnitClassificationType.Normal, false, false));
+            Assert.True(SquadTankBridge.IsTrivialDungeonSwarm(true, 604U, 29630U, 77, 78, WoWUnitClassificationType.Normal, false, false));
+            Assert.True(SquadTankBridge.IsTrivialDungeonSwarm(true, 600U, 12345U, 1, 78, WoWUnitClassificationType.Normal, false, false));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 600U, 12345U, 0, 78, WoWUnitClassificationType.Normal, false, false));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 600U, 12345U, 77, 78, WoWUnitClassificationType.Normal, false, false));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 600U, 12345U, 1, 10, WoWUnitClassificationType.Normal, false, false));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 600U, 12345U, 1, 78, WoWUnitClassificationType.Elite, false, false));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 604U, 29630U, 1, 78, WoWUnitClassificationType.Normal, true, false));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 604U, 29630U, 1, 78, WoWUnitClassificationType.Normal, false, true));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(false, 604U, 29630U, 1, 78, WoWUnitClassificationType.Normal, false, false));
+        }
+
+        [Fact]
+        public void IsHealthstoneItem_MatchesAllWotlkRanksAndImprovedVariants()
+        {
+            Assert.True(SquadHealBridge.IsHealthstoneItem(36894U, string.Empty));
+            Assert.True(SquadHealBridge.IsHealthstoneItem(22105U, string.Empty));
+            Assert.True(SquadHealBridge.IsHealthstoneItem(36889U, string.Empty));
+            Assert.True(SquadHealBridge.IsHealthstoneItem(99999U, "Master Healthstone"));
+            Assert.False(SquadHealBridge.IsHealthstoneItem(43569U, "Endless Healing Potion"));
+        }
+
+        [Fact]
+        public void SquadJson_SanitizesNonFiniteFloatsAndDoubles()
+        {
+            var state = new Styx.PartyGrind.IPC.SquadMemberState
+            {
+                CharacterName = "Bedoes",
+                HealthPercent = float.PositiveInfinity,
+                ManaPercent = float.NaN,
+                PowerPercent = float.NegativeInfinity,
+                XpPerHour = float.PositiveInfinity,
+                X = 123.5f
+            };
+
+            string json = Styx.PartyGrind.IPC.SquadJson.SerializeEnvelope("member", "team", 1, state);
+            var envelope = Styx.PartyGrind.IPC.SquadJson.DeserializeEnvelope(json);
+            var decoded = Styx.PartyGrind.IPC.SquadJson.DeserializePayload<Styx.PartyGrind.IPC.SquadMemberState>(envelope!);
+
+            Assert.NotNull(decoded);
+            Assert.Equal(0f, decoded!.HealthPercent);
+            Assert.Equal(0f, decoded.ManaPercent);
+            Assert.Equal(0f, decoded.PowerPercent);
+            Assert.Equal(0f, decoded.XpPerHour);
+            Assert.Equal(123.5f, decoded.X);
+        }
+
+        [Fact]
+        public void TrySelectUnreachableRecoveryPoint_PicksFarthestOutsidePocketAndRespectsCooldown()
+        {
+            var origins = new List<WoWPoint>();
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(0f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(10f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(15f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(25f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(40f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(55f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(70f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(85f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(100f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(115f, 0f, 0f));
+            PartyGrindBot.RecordRecentAdvanceOrigin(origins, new WoWPoint(130f, 0f, 0f));
+
+            Assert.Equal(8, origins.Count);
+            Assert.Equal(new WoWPoint(25f, 0f, 0f), origins[0]);
+
+            var me = new WoWPoint(132f, 0f, 0f);
+            Assert.Equal(WoWPoint.Zero,
+                PartyGrindBot.TrySelectUnreachableRecoveryPoint(me, origins, 5000L, 10000L, _ => true, 8000L, failedLocation: me));
+            Assert.Equal(new WoWPoint(25f, 0f, 0f),
+                PartyGrindBot.TrySelectUnreachableRecoveryPoint(me, origins, 5000L, 14000L, _ => true, 8000L, failedLocation: me));
+            Assert.Equal(WoWPoint.Zero,
+                PartyGrindBot.TrySelectUnreachableRecoveryPoint(me, origins, 0L, 14000L, pt => pt.X >= 125f, 8000L, minDistanceYards: 10f, failedLocation: me));
+            Assert.Equal(WoWPoint.Zero,
+                PartyGrindBot.TrySelectUnreachableRecoveryPoint(me, origins, 0L, 14000L, _ => false, 8000L, failedLocation: me));
+        }
+
+        [Fact]
+        public void ComputeItemCooldownSeconds_HandlesReadyActiveExpiredAndPausedCombatCooldown()
+        {
+            Assert.Equal(0f, Styx.WoWInternals.WoWObjects.WoWItem.ComputeItemCooldownSeconds(0, 0, 1, 100));
+            Assert.Equal(0f, Styx.WoWInternals.WoWObjects.WoWItem.ComputeItemCooldownSeconds(0, 0, 0, 100));
+            Assert.Equal(1f, Styx.WoWInternals.WoWObjects.WoWItem.ComputeItemCooldownSeconds(95, 0, 0, 100));
+            Assert.Equal(1f, Styx.WoWInternals.WoWObjects.WoWItem.ComputeItemCooldownSeconds(95, 120, 0, 100));
+            Assert.Equal(45f, Styx.WoWInternals.WoWObjects.WoWItem.ComputeItemCooldownSeconds(80, 65, 1, 100));
+            Assert.Equal(0f, Styx.WoWInternals.WoWObjects.WoWItem.ComputeItemCooldownSeconds(10, 20, 1, 100));
+        }
+
+        [Fact]
+        public void IsPathDirectedDropSafe_AllowsSafeAlignedWaypointDropOnly()
+        {
+            var origin = new WoWPoint(1628.5f, 793.7f, 142.9f);
+            var gundrakDrop = new WoWPoint(1640.4f, 795.2f, 132.2f);
+            float facingDrop = Styx.Helpers.WoWMathHelper.CalculateNeededFacing(origin, gundrakDrop);
+
+            Assert.True(Styx.Logic.Pathing.DefaultStuckHandler.IsPathDirectedDropSafe(origin, facingDrop, gundrakDrop));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsPathDirectedDropSafe(origin, facingDrop + Styx.Helpers.WoWMathHelper.DegreesToRadians(30f), gundrakDrop));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsPathDirectedDropSafe(origin, facingDrop + (float)Math.PI, gundrakDrop));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsPathDirectedDropSafe(origin, facingDrop, new WoWPoint(1640.4f, 795.2f, 120.0f)));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsPathDirectedDropSafe(origin, facingDrop, new WoWPoint(1640.4f, 795.2f, 141.0f)));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsPathDirectedDropSafe(origin, facingDrop, WoWPoint.Zero));
+            Assert.True(Styx.Logic.Pathing.DefaultStuckHandler.IsDropStepGeometrySafe(origin, gundrakDrop));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsDropStepGeometrySafe(origin, new WoWPoint(1640.4f, 795.2f, 120.0f)));
+            Assert.True(PartyGrindBot.ShouldRetryDropJump(gundrakDrop, WoWPoint.Zero, 0L, 1000L));
+            Assert.False(PartyGrindBot.ShouldRetryDropJump(gundrakDrop, gundrakDrop, 1000L, 4000L));
+            Assert.True(PartyGrindBot.ShouldRetryDropJump(gundrakDrop, gundrakDrop, 1000L, 7000L));
+            Assert.True(PartyGrindBot.ShouldRetryDropJump(new WoWPoint(1650f, 795f, 132f), gundrakDrop, 1000L, 4000L));
+            Assert.True(PartyGrindBot.IsDropJumpLandingNearTarget(origin, new WoWPoint(1640f, 795f, 132.5f), gundrakDrop));
+            Assert.False(PartyGrindBot.IsDropJumpLandingNearTarget(origin, new WoWPoint(1640f, 795f, 127.0f), gundrakDrop));
+            Assert.False(PartyGrindBot.IsDropJumpLandingNearTarget(origin, new WoWPoint(1655f, 795f, 132.5f), gundrakDrop));
+        }
+
+        [Fact]
+        public void IsPointWithinColumn2D_IgnoresZAndEnforcesHorizontalRadius()
+        {
+            var queryCenter = new System.Numerics.Vector3(1640.5f, 795.3f, 0f);
+            var gundrakPolyPoint = new System.Numerics.Vector3(1640.5f, 795.3f, 132.1f);
+            var highNorthrendPolyPoint = new System.Numerics.Vector3(1640.5f, 795.3f, 650.0f);
+            var outsidePoint = new System.Numerics.Vector3(1640.6f, 795.3f, 132.1f);
+
+            Assert.True(Styx.Logic.Pathing.NavigatorTerrainHeightProvider.IsPointWithinColumn2D(gundrakPolyPoint, queryCenter));
+            Assert.True(Styx.Logic.Pathing.NavigatorTerrainHeightProvider.IsPointWithinColumn2D(highNorthrendPolyPoint, queryCenter));
+            Assert.False(Styx.Logic.Pathing.NavigatorTerrainHeightProvider.IsPointWithinColumn2D(outsidePoint, queryCenter));
+        }
+
+        [Fact]
+        public void TryVerifyDropLanding_ReportsReasonForGeometryAndUnloadedNavigator()
+        {
+            var origin = new WoWPoint(1627.8f, 792.5f, 143.1f);
+            var unsafeTarget = new WoWPoint(1640.5f, 795.3f, 120.0f);
+            var safeTarget = new WoWPoint(1640.5f, 795.3f, 132.1f);
+
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.TryVerifyDropLanding(origin, unsafeTarget, out string unsafeReason));
+            Assert.StartsWith("geometry-unsafe(", unsafeReason);
+
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.TryVerifyDropLanding(origin, safeTarget, out string unloadedReason));
+            Assert.Equal("navigator-not-loaded", unloadedReason);
+        }
+
+        [Fact]
+        public void GundrakScripts_CompileDynamicallyWithoutErrors()
+        {
+            string scriptDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "Wrath of the Lich King");
+            var bindingFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            foreach (string fileName in new[] { "Gundrak.cs", "Gundrak Heroic.cs" })
+            {
+                string path = System.IO.Path.Combine(scriptDir, fileName);
+                Assert.True(System.IO.File.Exists(path), $"Missing script file: {path}");
+                var loader = new global::Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(path, true);
+                var errors = loader.CompilerResults?.Errors
+                    .Cast<System.CodeDom.Compiler.CompilerError>()
+                    .Where(e => !e.IsWarning)
+                    .Select(e => $"{fileName}({e.Line},{e.Column}): {e.ErrorNumber} {e.ErrorText}")
+                    .ToList() ?? new List<string>();
+                Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
+                Assert.NotEmpty(loader);
+
+                Type scriptType = loader.First().GetType();
+                var isAtWestBridgehead = scriptType.GetMethod("IsAtWestBridgehead", bindingFlags);
+                var isOnBridgeSpan = scriptType.GetMethod("IsOnGundrakBridgeSpan", bindingFlags);
+                var isTankAtOrPastBridge = scriptType.GetMethod("IsTankAtOrPastBridge", bindingFlags);
+                Assert.NotNull(isAtWestBridgehead);
+                Assert.NotNull(isOnBridgeSpan);
+                Assert.NotNull(isTankAtOrPastBridge);
+
+                Assert.False((bool)isTankAtOrPastBridge!.Invoke(null, new object[] { new WoWPoint(1768.72f, 821.81f, 129.13f) })!);
+                Assert.False((bool)isTankAtOrPastBridge.Invoke(null, new object[] { new WoWPoint(1768.46f, 771.87f, 108.48f) })!);
+                Assert.True((bool)isTankAtOrPastBridge.Invoke(null, new object[] { new WoWPoint(1742.85f, 743.96f, 118.76f) })!);
+                Assert.True((bool)isTankAtOrPastBridge.Invoke(null, new object[] { new WoWPoint(1745.38f, 743.98f, 118.78f) })!);
+                Assert.True((bool)isTankAtOrPastBridge.Invoke(null, new object[] { new WoWPoint(1758.42f, 747.17f, 119.05f) })!);
+                Assert.True((bool)isTankAtOrPastBridge.Invoke(null, new object[] { new WoWPoint(1784.83f, 744.94f, 119.07f) })!);
+                Assert.True((bool)isTankAtOrPastBridge.Invoke(null, new object[] { new WoWPoint(1800.74f, 743.60f, 119.19f) })!);
+
+                Assert.False((bool)isOnBridgeSpan!.Invoke(null, new object[] { new WoWPoint(1747.77f, 749.51f, 117.69f) })!);
+                Assert.False((bool)isOnBridgeSpan.Invoke(null, new object[] { new WoWPoint(1747.65f, 749.63f, 117.70f) })!);
+                Assert.False((bool)isOnBridgeSpan.Invoke(null, new object[] { new WoWPoint(1749.87f, 748.90f, 119.22f) })!);
+                Assert.True((bool)isAtWestBridgehead!.Invoke(null, new object[] { new WoWPoint(1742.85f, 743.96f, 118.76f) })!);
+                Assert.True((bool)isAtWestBridgehead.Invoke(null, new object[] { new WoWPoint(1745.38f, 743.98f, 118.78f) })!);
+                Assert.True((bool)isOnBridgeSpan.Invoke(null, new object[] { new WoWPoint(1758.42f, 747.17f, 119.05f) })!);
+                Assert.True((bool)isOnBridgeSpan.Invoke(null, new object[] { new WoWPoint(1784.83f, 744.94f, 119.07f) })!);
+
+                var syncObserved = scriptType.GetMethod("SyncObservedActiveAltars", bindingFlags);
+                var recordObserved = scriptType.GetMethod("RecordObservedActiveAltar", bindingFlags);
+                var allObserved = scriptType.GetMethod("AreAllGundrakAltarsObserved", bindingFlags);
+                Assert.NotNull(syncObserved);
+                Assert.NotNull(recordObserved);
+                Assert.NotNull(allObserved);
+
+                var observedAltars = new HashSet<uint>();
+                recordObserved!.Invoke(null, new object[] { observedAltars, 192518U, false });
+                recordObserved.Invoke(null, new object[] { observedAltars, 999999U, true });
+                Assert.Empty(observedAltars);
+
+                recordObserved.Invoke(null, new object[] { observedAltars, 192518U, true });
+                syncObserved!.Invoke(null, new object[] { observedAltars, 604U, false, true, true, true });
+                Assert.Contains(192518U, observedAltars);
+                Assert.False((bool)allObserved!.Invoke(null, new object[] { observedAltars })!);
+
+                recordObserved.Invoke(null, new object[] { observedAltars, 192520U, true });
+                recordObserved.Invoke(null, new object[] { observedAltars, 192519U, true });
+                syncObserved.Invoke(null, new object[] { observedAltars, 604U, false, false, false, true });
+                Assert.True((bool)allObserved.Invoke(null, new object[] { observedAltars })!);
+
+                syncObserved.Invoke(null, new object[] { observedAltars, 604U, true, false, false, true });
+                Assert.False((bool)allObserved.Invoke(null, new object[] { observedAltars })!);
+                Assert.DoesNotContain(192518U, observedAltars);
+                Assert.Contains(192520U, observedAltars);
+                Assert.Contains(192519U, observedAltars);
+
+                syncObserved.Invoke(null, new object[] { observedAltars, 571U, false, false, false, true });
+                Assert.Empty(observedAltars);
+
+                recordObserved.Invoke(null, new object[] { observedAltars, 192518U, true });
+                recordObserved.Invoke(null, new object[] { observedAltars, 192520U, true });
+                recordObserved.Invoke(null, new object[] { observedAltars, 192519U, true });
+                syncObserved.Invoke(null, new object[] { observedAltars, 604U, false, false, false, false });
+                Assert.Empty(observedAltars);
+            }
+        }
+
+        [Fact]
+        public void ShouldKeepUnreachableRecovery_KeepsActiveProgressAndStopsOnStallOrArrival()
+        {
+            float bestDist = 128f;
+            long lastProgress = 1000L;
+
+            Assert.True(PartyGrindBot.ShouldKeepUnreachableRecovery(100f, ref bestDist, ref lastProgress, 1000L, 12000L));
+            Assert.Equal(100f, bestDist);
+            Assert.Equal(12000L, lastProgress);
+
+            Assert.True(PartyGrindBot.ShouldKeepUnreachableRecovery(99.5f, ref bestDist, ref lastProgress, 1000L, 18000L));
+            Assert.False(PartyGrindBot.ShouldKeepUnreachableRecovery(99.5f, ref bestDist, ref lastProgress, 1000L, 20000L));
+            Assert.False(PartyGrindBot.ShouldKeepUnreachableRecovery(2.5f, ref bestDist, ref lastProgress, 1000L, 13000L));
+            Assert.False(PartyGrindBot.ShouldKeepUnreachableRecovery(50f, ref bestDist, ref lastProgress, 1000L, 31000L));
+        }
+
+        [Fact]
+        public void ShouldIgnoreUnitForRestGate_IgnoresIdleTrivialSwarmButKeepsActive()
+        {
+            Assert.True(PartyGrindBot.ShouldIgnoreUnitForRestGate(true, false, true, true));
+            Assert.True(PartyGrindBot.ShouldIgnoreUnitForRestGate(false, true, false, false));
+            Assert.False(PartyGrindBot.ShouldIgnoreUnitForRestGate(false, true, true, false));
+            Assert.False(PartyGrindBot.ShouldIgnoreUnitForRestGate(false, true, false, true));
+            Assert.False(PartyGrindBot.ShouldIgnoreUnitForRestGate(false, false, false, false));
+        }
+
+        [Fact]
+        public void SupportsLiveWorldMatrix_IncludesTrapdoorAndTransportsOnly()
+        {
+            Assert.True(Styx.WoWInternals.WoWObjects.WoWGameObject.SupportsLiveWorldMatrix(WoWGameObjectType.Transport));
+            Assert.True(Styx.WoWInternals.WoWObjects.WoWGameObject.SupportsLiveWorldMatrix(WoWGameObjectType.MapObjectTransport));
+            Assert.True(Styx.WoWInternals.WoWObjects.WoWGameObject.SupportsLiveWorldMatrix(WoWGameObjectType.Trapdoor));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWGameObject.SupportsLiveWorldMatrix(WoWGameObjectType.Door));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWGameObject.SupportsLiveWorldMatrix(WoWGameObjectType.Goober));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWGameObject.SupportsLiveWorldMatrix(WoWGameObjectType.Chest));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWGameObject.SupportsLiveWorldMatrix(WoWGameObjectType.Trap));
+        }
+
+        [Fact]
+        public void SelectWorldMatrix_UsesValidLiveMatrixForTrapdoor_AndFallsBackWhenInvalid()
+        {
+            var bridgeCenter = new WoWPoint(1775.16f, 743.45f, 119.08f);
+            var rotatedLive = System.Numerics.Matrix4x4.CreateRotationZ(-MathF.PI / 2f);
+            rotatedLive.Translation = new System.Numerics.Vector3(bridgeCenter.X, bridgeCenter.Y, bridgeCenter.Z);
+
+            System.Numerics.Matrix4x4 selected = Styx.WoWInternals.WoWObjects.WoWGameObject.SelectWorldMatrix(
+                WoWGameObjectType.Trapdoor,
+                true,
+                rotatedLive,
+                bridgeCenter,
+                0f);
+            Assert.Equal(rotatedLive, selected);
+
+            System.Numerics.Matrix4x4 fallbackDoor = Styx.WoWInternals.WoWObjects.WoWGameObject.SelectWorldMatrix(
+                WoWGameObjectType.Door,
+                true,
+                rotatedLive,
+                bridgeCenter,
+                0f);
+            Assert.Equal(1f, fallbackDoor.M11, 4);
+            Assert.Equal(0f, fallbackDoor.M12, 4);
+
+            var zeroMatrix = new System.Numerics.Matrix4x4();
+            var nanMatrix = rotatedLive;
+            nanMatrix.M22 = float.NaN;
+            var badWMatrix = rotatedLive;
+            badWMatrix.M44 = 0f;
+            var badProjMatrix = rotatedLive;
+            badProjMatrix.M14 = 1f;
+            var singularMatrix = System.Numerics.Matrix4x4.Identity;
+            singularMatrix.M11 = 0f;
+
+            foreach (var invalid in new[] { zeroMatrix, nanMatrix, badWMatrix, badProjMatrix, singularMatrix })
+            {
+                System.Numerics.Matrix4x4 fallback = Styx.WoWInternals.WoWObjects.WoWGameObject.SelectWorldMatrix(
+                    WoWGameObjectType.Trapdoor,
+                    true,
+                    invalid,
+                    bridgeCenter,
+                    0f);
+                Assert.Equal(1f, fallback.M11, 4);
+                Assert.Equal(0f, fallback.M12, 4);
+                Assert.Equal(bridgeCenter.X, fallback.M41, 2);
+                Assert.Equal(bridgeCenter.Y, fallback.M42, 2);
+                Assert.Equal(bridgeCenter.Z, fallback.M43, 2);
+            }
+        }
+
+        [Fact]
+        public void TryTransformWorldToLocal_MatchesGundrakBridge193188ClientCoords()
+        {
+            var bridgeCenter = new System.Numerics.Vector3(1775.16f, 743.45f, 119.08f);
+            var bridgeEast = new WoWPoint(1800.74f, 743.60f, 119.19f);
+
+            var liveBridgeMatrix = System.Numerics.Matrix4x4.CreateRotationZ(-MathF.PI / 2f);
+            liveBridgeMatrix.Translation = bridgeCenter;
+
+            Assert.True(Styx.WoWInternals.WoWMovement.TryTransformWorldToLocal(bridgeEast, liveBridgeMatrix, out WoWPoint clientLocalEast));
+            Assert.Equal(-0.15f, clientLocalEast.X, 2);
+            Assert.Equal(25.58f, clientLocalEast.Y, 2);
+            Assert.Equal(0.11f, clientLocalEast.Z, 2);
+
+            var brokenZeroRotMatrix = System.Numerics.Matrix4x4.CreateTranslation(bridgeCenter);
+            Assert.True(Styx.WoWInternals.WoWMovement.TryTransformWorldToLocal(bridgeEast, brokenZeroRotMatrix, out WoWPoint brokenLocalEast));
+            Assert.Equal(25.58f, brokenLocalEast.X, 2);
+            Assert.Equal(0.15f, brokenLocalEast.Y, 2);
+            Assert.Equal(0.11f, brokenLocalEast.Z, 2);
+
+            var bedogieWorld = System.Numerics.Vector3.Transform(new System.Numerics.Vector3(-3.76f, -19.79f, -0.03f), liveBridgeMatrix);
+            Assert.Equal(1755.37f, bedogieWorld.X, 2);
+            Assert.Equal(747.21f, bedogieWorld.Y, 2);
+            Assert.Equal(119.05f, bedogieWorld.Z, 2);
+
+            var singular = System.Numerics.Matrix4x4.Identity;
+            singular.M33 = 0f;
+            Assert.False(Styx.WoWInternals.WoWMovement.TryTransformWorldToLocal(bridgeEast, singular, out WoWPoint untouched));
+            Assert.Equal(bridgeEast, untouched);
+        }
+
+        [Fact]
+        public void HasMinimumDropDelta_FiltersFlatGroundAndAllowsRealDrops()
+        {
+            var origin = new WoWPoint(1889.28f, 628.49f, 176.70f);
+            Assert.False(PartyGrindBot.HasMinimumDropDelta(origin, new WoWPoint(1872.00f, 633.51f, 176.79f)));
+            Assert.False(PartyGrindBot.HasMinimumDropDelta(origin, new WoWPoint(1872.00f, 633.51f, 176.50f)));
+            Assert.False(PartyGrindBot.HasMinimumDropDelta(origin, new WoWPoint(1872.00f, 633.51f, 176.20f)));
+            Assert.False(PartyGrindBot.HasMinimumDropDelta(origin, new WoWPoint(1872.00f, 633.51f, 173.21f)));
+            Assert.True(PartyGrindBot.HasMinimumDropDelta(origin, new WoWPoint(1872.00f, 633.51f, 173.20f)));
+            Assert.True(PartyGrindBot.HasMinimumDropDelta(origin, new WoWPoint(1872.00f, 633.51f, 165.70f)));
         }
     }
 }

@@ -89,7 +89,7 @@ namespace Singular.Settings
         #region Protection
 
         [Setting]
-        [DefaultValue(45)]
+        [DefaultValue(35)]
         [Category("Protection")]
         [DisplayName("Divine Protection Health")]
         [Description("Divine Protection will be used at this value")]

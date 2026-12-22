@@ -866,7 +866,10 @@ namespace Bots.DungeonBuddy.Helpers
         {
             [188526] = 3.0f,
             [188527] = 3.0f,
-            [188528] = 3.0f
+            [188528] = 3.0f,
+            [192518] = 2.8f,
+            [192519] = 2.8f,
+            [192520] = 2.8f
         };
         private static readonly DiagnosticThrottle ClearAreaInteractDiagnostic = new(5000L);
 
@@ -1158,11 +1161,18 @@ namespace Bots.DungeonBuddy.Helpers
                     ctx => gameObject != null && gameObject.DistanceSqr > 16.0,
                     new Action(ctx =>
                     {
+                        if (gameObject == null || !gameObject.IsValid || gameObject.DistanceSqr <= 16.0)
+                            return RunStatus.Failure;
+
+                        float approachPrecision = GetGameObjectCollisionRadius(gameObject.Entry) > 0f
+                            ? Math.Min(Navigator.PathPrecision, 0.8f)
+                            : Math.Min(Navigator.PathPrecision, 3.0f);
                         MoveResult moveResult = Navigator.MoveTo(
                             ComputeGameObjectApproachDestination(gameObject, StyxWoW.Me.Location),
-                            Math.Min(Navigator.PathPrecision, 3.0f),
+                            approachPrecision,
                             "Moving to " + gameObject.Name);
-                        if (moveResult == MoveResult.Failed ||
+                        if (gameObject.DistanceSqr <= 16.0 ||
+                            moveResult == MoveResult.Failed ||
                             moveResult == MoveResult.PathGenerationFailed ||
                             moveResult == MoveResult.ReachedDestination)
                             return RunStatus.Failure;

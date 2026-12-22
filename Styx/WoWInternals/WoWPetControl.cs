@@ -125,7 +125,7 @@ namespace Styx.WoWInternals
                 {
                     ulong currentTarget;
                     using (StyxWoW.Memory.TemporaryCacheState(false))
-                        currentTarget = StyxWoW.Me.CurrentTargetGuid;
+                        currentTarget = StyxWoW.Me.LocalTargetGuid;
                     if (currentTarget != wowUnit.Guid)
                     {
                         CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AttackBlocked(wowUnit, "owner-target-mismatch");

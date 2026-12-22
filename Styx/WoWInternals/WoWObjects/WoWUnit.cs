@@ -1352,7 +1352,7 @@ namespace Styx.WoWInternals.WoWObjects
                 return;
             ulong currentTargetGuid;
             using (StyxWoW.Memory.TemporaryCacheState(false))
-                currentTargetGuid = StyxWoW.Me.CurrentTargetGuid;
+                currentTargetGuid = StyxWoW.Me.LocalTargetGuid;
             if (currentTargetGuid != Guid)
             {
                 StyxWoW.ResetAfk();

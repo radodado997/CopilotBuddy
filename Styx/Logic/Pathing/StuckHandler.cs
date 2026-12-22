@@ -309,6 +309,86 @@ namespace Styx.Logic.Pathing
             _triedStrafeRight = false;
         }
 
+        internal static bool IsDropStepGeometrySafe(
+            WoWPoint origin,
+            WoWPoint pathTarget,
+            float maxDropDelta = 15f,
+            float minDropDelta = 3.5f,
+            float maxHorizontalDistance = 20f)
+        {
+            if (pathTarget == WoWPoint.Zero)
+                return false;
+            float drop = origin.Z - pathTarget.Z;
+            if (drop <= minDropDelta || drop > maxDropDelta)
+                return false;
+            float dist2D = origin.Distance2D(pathTarget);
+            return dist2D > 0.1f && dist2D <= maxHorizontalDistance;
+        }
+
+        internal static bool TryVerifyDropLanding(
+            WoWPoint origin,
+            WoWPoint pathTarget,
+            float maxDropDelta = 15f,
+            float minDropDelta = 3.5f,
+            float maxHorizontalDistance = 20f,
+            float maxHeightMismatch = 1.5f)
+        {
+            return TryVerifyDropLanding(origin, pathTarget, out _, maxDropDelta, minDropDelta, maxHorizontalDistance, maxHeightMismatch);
+        }
+
+        internal static bool TryVerifyDropLanding(
+            WoWPoint origin,
+            WoWPoint pathTarget,
+            out string reason,
+            float maxDropDelta = 15f,
+            float minDropDelta = 3.5f,
+            float maxHorizontalDistance = 20f,
+            float maxHeightMismatch = 1.5f)
+        {
+            if (!IsDropStepGeometrySafe(origin, pathTarget, maxDropDelta, minDropDelta, maxHorizontalDistance))
+            {
+                reason = $"geometry-unsafe(drop={origin.Z - pathTarget.Z:F1},dist2D={origin.Distance2D(pathTarget):F1},targetZ={pathTarget.Z:F1})";
+                return false;
+            }
+            if (!Navigator.IsNavigatorLoaded)
+            {
+                reason = "navigator-not-loaded";
+                return false;
+            }
+            if (!TryResolvePointElevation(pathTarget, pathTarget.Z, maxNearestSnapDistance2D: 0.5f, out float wpZ, out string elevationDiag))
+            {
+                reason = $"elevation-unresolved({elevationDiag})";
+                return false;
+            }
+            if (wpZ < origin.Z - maxDropDelta ||
+                wpZ > origin.Z - minDropDelta ||
+                Math.Abs(wpZ - pathTarget.Z) > maxHeightMismatch)
+            {
+                reason = $"resolved-z-out-of-range(wpZ={wpZ:F1},targetZ={pathTarget.Z:F1},originZ={origin.Z:F1},drop={origin.Z - wpZ:F1})";
+                return false;
+            }
+            reason = "ok";
+            return true;
+        }
+
+        internal static bool IsPathDirectedDropSafe(
+            WoWPoint origin,
+            float rotation,
+            WoWPoint pathTarget,
+            float maxDropDelta = 15f,
+            float minDropDelta = 3.5f,
+            float maxHorizontalDistance = 20f,
+            float maxAngleDegrees = 20f)
+        {
+            if (!IsDropStepGeometrySafe(origin, pathTarget, maxDropDelta, minDropDelta, maxHorizontalDistance))
+                return false;
+            float needed = WoWMathHelper.CalculateNeededFacing(origin, pathTarget);
+            float delta = Math.Abs(WoWMathHelper.NormalizeRadian(needed - rotation));
+            if (delta > Math.PI)
+                delta = (float)(2.0 * Math.PI) - delta;
+            return delta <= WoWMathHelper.DegreesToRadians(maxAngleDegrees);
+        }
+
         internal static bool IsJumpLandingElevationSafe(
             float originZ,
             IReadOnlyList<float>? heights,
@@ -336,43 +416,55 @@ namespace Styx.Logic.Pathing
             WoWPoint target,
             float referenceZ,
             float? maxNearestSnapDistance2D,
-            out float resolvedZ)
+            out float resolvedZ,
+            out string diagnostic)
         {
             resolvedZ = referenceZ;
+            int heightsCount = 0;
+            bool heightsError = false;
             try
             {
                 var heights = Navigator.FindHeights(target.X, target.Y);
+                heightsCount = heights?.Count ?? 0;
                 if (heights != null && heights.Count > 0)
                 {
                     resolvedZ = heights.OrderBy(h => Math.Abs(h - referenceZ)).First();
+                    diagnostic = $"heights(count={heightsCount},z={resolvedZ:F1})";
                     return true;
                 }
             }
-            catch { }
+            catch
+            {
+                heightsError = true;
+            }
 
+            uint mapId = ObjectManager.Me?.MapId ?? 0;
+            bool nearestFound = false;
+            float nearestSnap2D = -1f;
+            float nearestZ = 0f;
             try
             {
-                if (Navigator.FindHeight(target.X, target.Y, out float h))
+                var probeVec = new System.Numerics.Vector3(target.X, target.Y, referenceZ);
+                if (Navigator.TripperNavigator.FindNearestPoint(mapId, probeVec, out System.Numerics.Vector3 nearestVec))
                 {
-                    resolvedZ = h;
-                    return true;
+                    var nearest = new WoWPoint(nearestVec.X, nearestVec.Y, nearestVec.Z);
+                    nearestFound = true;
+                    nearestSnap2D = target.Distance2D(nearest);
+                    nearestZ = nearest.Z;
+                    if (nearest != WoWPoint.Zero && nearest.IsValid &&
+                        (!maxNearestSnapDistance2D.HasValue || nearestSnap2D <= maxNearestSnapDistance2D.Value))
+                    {
+                        resolvedZ = nearest.Z;
+                        diagnostic = $"nearest(map={mapId},snap2D={nearestSnap2D:F2},z={nearest.Z:F1})";
+                        return true;
+                    }
                 }
             }
             catch { }
 
-            try
-            {
-                var probe = new WoWPoint(target.X, target.Y, referenceZ);
-                var nearest = Navigator.FindNearestPoint(probe);
-                if (nearest != probe && nearest != WoWPoint.Zero && nearest.IsValid &&
-                    (!maxNearestSnapDistance2D.HasValue || probe.Distance2D(nearest) <= maxNearestSnapDistance2D.Value))
-                {
-                    resolvedZ = nearest.Z;
-                    return true;
-                }
-            }
-            catch { }
-
+            diagnostic = nearestFound
+                ? $"map={mapId},heights={heightsCount},heightsErr={heightsError},nearest=True,snap2D={nearestSnap2D:F2},nearestZ={nearestZ:F1}"
+                : $"map={mapId},heights={heightsCount},heightsErr={heightsError},nearest=False";
             return false;
         }
 
@@ -393,12 +485,32 @@ namespace Styx.Logic.Pathing
 
                 float? fallback = null;
                 if ((heights == null || heights.Count == 0) &&
-                    TryResolvePointElevation(target, location.Z, maxNearestSnapDistance2D: 0.35f, out float resolvedZ))
+                    TryResolvePointElevation(target, location.Z, maxNearestSnapDistance2D: 0.35f, out float resolvedZ, out _))
                 {
                     fallback = resolvedZ;
                 }
 
-                return IsJumpLandingElevationSafe(location.Z, heights, fallback);
+                if (IsJumpLandingElevationSafe(location.Z, heights, fallback))
+                    return true;
+
+                WoWPoint activeWaypoint = MeshNavigator.CurrentActiveWaypoint;
+                if (IsPathDirectedDropSafe(location, rotation, activeWaypoint))
+                {
+                    bool hasProbeElevation = (heights != null && heights.Count > 0) || fallback.HasValue;
+                    bool landingSafe = hasProbeElevation
+                        ? IsJumpLandingElevationSafe(location.Z, heights, fallback, maxElevationDelta: 15f)
+                        : (TryResolvePointElevation(activeWaypoint, activeWaypoint.Z, maxNearestSnapDistance2D: 0.5f, out float wpZ, out _) &&
+                           wpZ >= location.Z - 15f &&
+                           wpZ <= location.Z - 3.5f &&
+                           Math.Abs(wpZ - activeWaypoint.Z) <= 1.5f);
+                    if (landingSafe)
+                    {
+                        Logging.WriteDiagnostic("[STUCK] Allowing path-directed drop jump (dz={0:F1}, hasProbe={1})", activeWaypoint.Z - location.Z, hasProbeElevation);
+                        return true;
+                    }
+                }
+
+                return false;
             }
             catch
             {
@@ -419,7 +531,7 @@ namespace Styx.Logic.Pathing
                 if (!Navigator.CanNavigateFully(location, target))
                     return false;
 
-                if (!TryResolvePointElevation(target, location.Z, maxNearestSnapDistance2D: null, out float targetZ) ||
+                if (!TryResolvePointElevation(target, location.Z, maxNearestSnapDistance2D: null, out float targetZ, out _) ||
                     Math.Abs(targetZ - location.Z) > 3.0f)
                     return false;
 

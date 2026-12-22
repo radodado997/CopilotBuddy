@@ -42,7 +42,109 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static readonly Dictionary<ulong, long> _resCastRetry = new();
         private static readonly Dictionary<string, long> _healDiagRetry = new();
         private static long _lastIdleDispelUtcMs;
+        private static long _lastEmergencyHealthUseUtcMs;
+        private static long _lastEmergencyManaUseUtcMs;
+        private static long _lastEmptyHealthSearchUtcMs;
+        private static long _lastEmptyManaSearchUtcMs;
+        private static uint _lastEmergencyUsedEntry;
+        private static long _lastEmergencyUsedUtcMs;
         private static Composite? _activeHealBehavior;
+
+        private static readonly HashSet<uint> HealthstoneEntryIds = new()
+        {
+            5512, 5511, 5509, 5510, 9421,
+            22103, 22104, 22105,
+            36889, 36890, 36891,
+            36892, 36893, 36894
+        };
+        private const uint EndlessHealingPotionEntry = 43569U;
+        private const uint EndlessManaPotionEntry = 43570U;
+
+        internal static bool IsHealthstoneItem(uint entry, string? name) =>
+            HealthstoneEntryIds.Contains(entry) || SquadProvisioningService.IsHealthstoneName(name);
+
+        internal static bool TryUseEmergencyConsumable(LocalPlayer me, double healthPercent = 30.0, double manaPercent = 30.0)
+        {
+            if (me == null || PartyGrindBot.IsSpiritOfRedemption(me))
+                return false;
+
+            long now = Environment.TickCount64;
+
+            if (me.HealthPercent < healthPercent &&
+                now - _lastEmergencyHealthUseUtcMs >= 2000L &&
+                now - _lastEmptyHealthSearchUtcMs >= 2000L)
+            {
+                WoWItem? item = me.CarriedItems
+                    .Where(i => i != null && i.IsValid &&
+                                IsHealthstoneItem(i.Entry, i.Name) &&
+                                (i.ItemInfo == null || i.ItemInfo.RequiredLevel <= me.Level) &&
+                                i.Usable && i.Cooldown <= 0)
+                    .OrderByDescending(i => i.ItemInfo?.Level ?? 0)
+                    .FirstOrDefault()
+                    ?? me.CarriedItems.FirstOrDefault(i => i != null && i.IsValid &&
+                        i.Entry == EndlessHealingPotionEntry &&
+                        (i.ItemInfo == null || i.ItemInfo.RequiredLevel <= me.Level) &&
+                        i.Usable && i.Cooldown <= 0)
+                    ?? me.CarriedItems
+                        .Where(i => i != null && i.IsValid &&
+                                    (i.ItemInfo == null || i.ItemInfo.RequiredLevel <= me.Level) &&
+                                    i.ItemSpells != null &&
+                                    i.ItemSpells.Any(s => s.IsValid && s.ActualSpell != null &&
+                                        (s.ActualSpell.Name == "Healing Potion" || s.ActualSpell.Name == "Restore Health")) &&
+                                    i.Usable && i.Cooldown <= 0)
+                        .OrderByDescending(i => i.ItemInfo?.Level ?? 0)
+                        .FirstOrDefault();
+
+                if (item != null)
+                {
+                    if (_lastEmergencyUsedEntry == item.Entry && now - _lastEmergencyUsedUtcMs < 10000L)
+                        Logging.WriteDebug($"[PartyGrind Heal {me.Name}] Using {item.Name} (repeat entry={item.Entry} elapsedMs={now - _lastEmergencyUsedUtcMs} cd={item.Cooldown:F1} usable={item.Usable})");
+                    else
+                        Logging.WriteDebug($"[PartyGrind Heal {me.Name}] Using {item.Name}");
+                    _lastEmergencyUsedEntry = item.Entry;
+                    _lastEmergencyUsedUtcMs = now;
+                    _lastEmergencyHealthUseUtcMs = now;
+                    item.UseContainerItem();
+                    return true;
+                }
+                _lastEmptyHealthSearchUtcMs = now;
+            }
+
+            if (me.PowerType == WoWPowerType.Mana && me.ManaPercent < manaPercent &&
+                now - _lastEmergencyManaUseUtcMs >= 2000L &&
+                now - _lastEmptyManaSearchUtcMs >= 2000L)
+            {
+                WoWItem? manaItem = me.CarriedItems.FirstOrDefault(i => i != null && i.IsValid &&
+                        i.Entry == EndlessManaPotionEntry &&
+                        (i.ItemInfo == null || i.ItemInfo.RequiredLevel <= me.Level) &&
+                        i.Usable && i.Cooldown <= 0)
+                    ?? me.CarriedItems
+                        .Where(i => i != null && i.IsValid &&
+                                    (i.ItemInfo == null || i.ItemInfo.RequiredLevel <= me.Level) &&
+                                    i.ItemSpells != null &&
+                                    i.ItemSpells.Any(s => s.IsValid && s.ActualSpell != null &&
+                                        (s.ActualSpell.Name == "Restore Mana" || s.ActualSpell.Name == "Mana Potion")) &&
+                                    i.Usable && i.Cooldown <= 0)
+                        .OrderByDescending(i => i.ItemInfo?.Level ?? 0)
+                        .FirstOrDefault();
+
+                if (manaItem != null)
+                {
+                    if (_lastEmergencyUsedEntry == manaItem.Entry && now - _lastEmergencyUsedUtcMs < 10000L)
+                        Logging.WriteDebug($"[PartyGrind Heal {me.Name}] Using {manaItem.Name} (repeat entry={manaItem.Entry} elapsedMs={now - _lastEmergencyUsedUtcMs} cd={manaItem.Cooldown:F1} usable={manaItem.Usable})");
+                    else
+                        Logging.WriteDebug($"[PartyGrind Heal {me.Name}] Using {manaItem.Name}");
+                    _lastEmergencyUsedEntry = manaItem.Entry;
+                    _lastEmergencyUsedUtcMs = now;
+                    _lastEmergencyManaUseUtcMs = now;
+                    manaItem.UseContainerItem();
+                    return true;
+                }
+                _lastEmptyManaSearchUtcMs = now;
+            }
+
+            return false;
+        }
 
         /// <summary>Stops a retained routine when healing is no longer being ticked.</summary>
         public static void StopActiveHealBehavior()

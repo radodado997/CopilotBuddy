@@ -1218,6 +1218,40 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void ResolveFallbackBacktrackTarget_SkipsUnreachableCliffBreadcrumbAndPrefersReachableTrailingOrCorridor()
+        {
+            var bedoes = new WoWPoint(1637.00f, 782.00f, 143.00f);
+            var upperCorridor = new WoWPoint(1625.00f, 795.00f, 142.80f);
+            var cliffMidAir = new WoWPoint(1618.10f, 815.74f, 131.68f);
+            var bedogie = new WoWPoint(1626.84f, 815.02f, 122.10f);
+            var route = new List<SquadBreadcrumb>
+            {
+                new() { MapId = 604U, RouteGeneration = 1, Sequence = 1, X = bedoes.X, Y = bedoes.Y, Z = bedoes.Z },
+                new() { MapId = 604U, RouteGeneration = 1, Sequence = 2, X = upperCorridor.X, Y = upperCorridor.Y, Z = upperCorridor.Z },
+                new() { MapId = 604U, RouteGeneration = 1, Sequence = 3, X = cliffMidAir.X, Y = cliffMidAir.Y, Z = cliffMidAir.Z },
+                new() { MapId = 604U, RouteGeneration = 1, Sequence = 4, X = bedogie.X, Y = bedogie.Y, Z = bedogie.Z }
+            };
+
+            WoWPoint? toTrailing = SquadCoordinatorService.ResolveFallbackBacktrackTarget(
+                route, bedogie, bedoes, cliffMidAir, pt => pt == bedoes);
+            Assert.Equal(bedoes, toTrailing);
+
+            WoWPoint? toCorridor = SquadCoordinatorService.ResolveFallbackBacktrackTarget(
+                route, bedogie, bedoes, cliffMidAir, pt => pt == upperCorridor);
+            Assert.Equal(upperCorridor, toCorridor);
+
+            WoWPoint? noneReachable = SquadCoordinatorService.ResolveFallbackBacktrackTarget(
+                route, bedogie, bedoes, cliffMidAir, _ => false);
+            Assert.Null(noneReachable);
+
+            int calls = 0;
+            WoWPoint? bounded = SquadCoordinatorService.ResolveFallbackBacktrackTarget(
+                route, bedogie, bedoes, cliffMidAir, _ => { calls++; return false; }, maxCandidates: 2);
+            Assert.Null(bounded);
+            Assert.Equal(2, calls);
+        }
+
+        [Fact]
         public void FollowerCombatDeferral_RoutineMovePathGuard_AndPeelSafety_PreventUnsafeFollowBypass()
         {
             Assert.True(PartyGrindBot.ShouldFollowerDeferCombatForFollow(

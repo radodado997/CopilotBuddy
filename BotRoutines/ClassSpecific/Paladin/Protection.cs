@@ -266,7 +266,7 @@ namespace Singular.ClassSpecific.Paladin
                     // WotLK: Ardent Defender is a passive talent, not an active cooldown (became active in Cata)
                     new Throttle(2, Spell.BuffSelf(
                         "Divine Protection",
-                        ret => StyxWoW.Me.HealthPercent <= SingularSettings.Instance.Paladin.DivineProtectionHealthProt &&
+                        ret => StyxWoW.Me.HealthPercent <= System.Math.Min(SingularSettings.Instance.Paladin.DivineProtectionHealthProt, 35) &&
                                !Common.HasDefensiveCooldownLockout(StyxWoW.Me)))
                     );
         }
