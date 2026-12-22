@@ -76,7 +76,7 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                 ctx => _krystallus = ctx as WoWUnit,
                 ScriptHelpers.CreateRunAwayFromBad(
                 // run from party members that have Petrifying Grip
-                    ctx => StyxWoW.Me.HasAura("Petrifying Grip"), () => _krystallus.Location, 40, 15, u => u != StyxWoW.Me && u is WoWPlayer && ((WoWPlayer)u).HasAura("Petrifying Grip"))
+                    ctx => _krystallus != null && StyxWoW.Me.HasAura("Petrifying Grip"), () => _krystallus.Location, 40, 15, u => u != StyxWoW.Me && u is WoWPlayer && ((WoWPlayer)u).HasAura("Petrifying Grip"))
                 );
         }
 
@@ -171,7 +171,7 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                     return _sjonnirTheIronshaper = ctx as WoWUnit;
                 },
                 new Decorator(
-                    ctx => Targeting.Instance.FirstUnit == null && brann != null && brann.Location.DistanceSqr(brannStartingLoc) < 2 * 2,
+                    ctx => Targeting.Instance.FirstUnit == null && brann != null && brann.CanGossip && brann.Location.DistanceSqr(brannStartingLoc) < 2 * 2,
                     ScriptHelpers.CreateTalkToNpc(28070)),
                 new Decorator(
                     ctx => _sjonnirTheIronshaper != null,

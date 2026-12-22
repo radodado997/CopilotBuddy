@@ -2254,6 +2254,19 @@ namespace CopilotBuddy.Bots.PartyGrind
             previousStageTarget != WoWPoint.Zero &&
             nextStageTarget.Distance(previousStageTarget) > 2f;
 
+        internal static bool ShouldUseFlyingGhostApproach(
+            bool isFlyingCorpseRun,
+            bool isGhost,
+            bool canFly,
+            bool isAirborne,
+            uint mapId)
+        {
+            return isFlyingCorpseRun &&
+                   isGhost &&
+                   (isAirborne || canFly) &&
+                   (mapId == 530U || mapId == 571U);
+        }
+
         internal static bool EvaluateGhostPortalProgress(
             float progressDistance,
             bool hasRoutePath,
@@ -3617,6 +3630,49 @@ namespace CopilotBuddy.Bots.PartyGrind
                                                    entranceDistance <= 25f;
                         if (entranceDistance > 6f && !hasActivePortalStep)
                         {
+                            var currentDungeon = global::Bots.DungeonBuddy.DungeonManager.CurrentDungeon;
+                            if (ShouldUseFlyingGhostApproach(
+                                    currentDungeon?.IsFlyingCorpseRun == true,
+                                    me.IsGhost,
+                                    Flightor.CanFly,
+                                    me.MovementInfo.IsFlying,
+                                    me.MapId))
+                            {
+                                WoWPoint flyTarget = dungeonEntrance;
+                                var crumbs = currentDungeon?.CorpseRunBreadCrumb;
+                                if (crumbs != null && crumbs.Count > 0)
+                                {
+                                    flyTarget = crumbs.Peek();
+                                    if (flyTarget != WoWPoint.Zero && me.Location.Distance2DSqr(flyTarget) < 225f && crumbs.Count > 1)
+                                    {
+                                        crumbs.Dequeue();
+                                        flyTarget = crumbs.Peek();
+                                    }
+                                }
+                                if (flyTarget == WoWPoint.Zero)
+                                    flyTarget = dungeonEntrance;
+
+                                _ghostPortalApproach = ghostPosition;
+                                _lastGhostPosition = ghostPosition;
+                                _ghostApproachStageTarget = flyTarget;
+                                Flightor.MoveTo(flyTarget);
+                                bool flyStalled = EvaluateGhostPortalProgress(
+                                    entranceDistance,
+                                    ref _ghostBestEntranceDistance,
+                                    ref _lastGhostProgressUtcMs,
+                                    ghostNowUtcMs);
+                                if (flyStalled)
+                                    RejectCurrentGhostEntranceSource(ghostNowUtcMs);
+                                if (flyStalled || ghostNowUtcMs >= _nextGhostApproachLogUtcMs)
+                                {
+                                    _nextGhostApproachLogUtcMs = ghostNowUtcMs + 5000L;
+                                    Logging.WriteDebug("[PartyGrind CorpseRun {0}] Flying portal approach distance={1:F1} stalled={2} pos=({3:F1},{4:F1},{5:F1}) target=({6:F1},{7:F1},{8:F1})",
+                                        me.Name, entranceDistance, flyStalled, me.Location.X, me.Location.Y, me.Location.Z,
+                                        flyTarget.X, flyTarget.Y, flyTarget.Z);
+                                }
+                                return RunStatus.Success;
+                            }
+
                             _ghostPortalApproach = ghostPosition;
                             _lastGhostPosition = ghostPosition;
                             uint entranceDungeonId = _ghostEntranceDungeonId != 0

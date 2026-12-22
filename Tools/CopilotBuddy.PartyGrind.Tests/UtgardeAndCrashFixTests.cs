@@ -1831,5 +1831,17 @@ namespace CopilotBuddy.PartyGrind.Tests
                 spellName: "Banish",
                 isDeprioritizedFrayer: true));
         }
+
+        [Fact]
+        public void ShouldUseFlyingGhostApproach_OnlyAllowsFlyingDungeonGhostsOnOutlandOrNorthrend()
+        {
+            Assert.False(PartyGrindBot.ShouldUseFlyingGhostApproach(false, true, true, true, 571U));
+            Assert.False(PartyGrindBot.ShouldUseFlyingGhostApproach(true, false, true, true, 571U));
+            Assert.False(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, false, false, 571U));
+            Assert.False(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, true, true, 0U));
+            Assert.True(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, false, true, 571U));
+            Assert.True(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, true, false, 571U));
+            Assert.True(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, true, false, 530U));
+        }
     }
 }

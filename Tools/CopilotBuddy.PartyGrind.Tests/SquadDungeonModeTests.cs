@@ -3246,6 +3246,40 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void TierBDungeonScripts_CompileDynamicallyWithoutErrors()
+        {
+            string scriptDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "Wrath of the Lich King");
+            var cases = new[]
+            {
+                ("Halls of Lightning.cs", 207U, true),
+                ("Halls of Lightning Heroic.cs", 212U, true),
+                ("Halls of Stone.cs", 208U, true),
+                ("Halls of Stone Heroic.cs", 213U, true),
+                ("Utgarde Pinnacle.cs", 203U, false),
+                ("Utgarde Pinnacle Heroic.cs", 205U, false),
+                ("The Culling of Stratholme.cs", 209U, false),
+                ("The Culling of Stratholme Heroic.cs", 210U, false)
+            };
+
+            foreach (var (fileName, expectedDungeonId, expectedFlyingCorpseRun) in cases)
+            {
+                string path = System.IO.Path.Combine(scriptDir, fileName);
+                Assert.True(System.IO.File.Exists(path), $"Missing script file: {path}");
+                var loader = new global::Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(path, true);
+                var errors = loader.CompilerResults?.Errors
+                    .Cast<System.CodeDom.Compiler.CompilerError>()
+                    .Where(e => !e.IsWarning)
+                    .Select(e => $"{fileName}({e.Line},{e.Column}): {e.ErrorNumber} {e.ErrorText}")
+                    .ToList() ?? new List<string>();
+                Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
+                Assert.NotEmpty(loader);
+                var dungeon = loader.First();
+                Assert.Equal(expectedDungeonId, dungeon.DungeonId);
+                Assert.Equal(expectedFlyingCorpseRun, dungeon.IsFlyingCorpseRun);
+            }
+        }
+
+        [Fact]
         public void ShouldKeepUnreachableRecovery_KeepsActiveProgressAndStopsOnStallOrArrival()
         {
             float bestDist = 128f;
