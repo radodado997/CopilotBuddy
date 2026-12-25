@@ -105,6 +105,68 @@ namespace Singular.Utilities
             _combatLogAttached = false;
         }
 
+        private static readonly HashSet<int> ControlImmunityIgnoredSpellIds = new HashSet<int>
+        {
+            44572,
+            122, 865, 6131, 10230, 27088, 42917,
+            33395,
+            853, 5588, 5589, 10308,
+            6789, 17925, 17926, 27223, 47859, 47860,
+            8122, 8124, 10888, 10890,
+            5782, 6213, 6215,
+            118, 12824, 12825, 12826, 28271, 28272, 61305, 61721, 61780,
+            339, 1062, 5195, 5196, 9852, 9853, 26989, 53308,
+            33786,
+            9484, 9485, 10955,
+            710, 18647,
+            2637, 18657, 18658,
+            20066,
+            6770, 2070, 11297, 51724,
+            408, 8643,
+            1833,
+            5246,
+            45524,
+            51514,
+            19503,
+            15487,
+            2139
+        };
+
+        private static readonly HashSet<string> ControlImmunityIgnoredSpellNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Deep Freeze",
+            "Frost Nova",
+            "Freeze",
+            "Hammer of Justice",
+            "Psychic Scream",
+            "Fear",
+            "Polymorph",
+            "Entangling Roots",
+            "Cyclone",
+            "Shackle Undead",
+            "Banish",
+            "Hibernate",
+            "Repentance",
+            "Sap",
+            "Kidney Shot",
+            "Cheap Shot",
+            "Intimidating Shout",
+            "Chains of Ice",
+            "Hex",
+            "Scatter Shot",
+            "Silence",
+            "Counterspell"
+        };
+
+        internal static bool ShouldRecordSpellSchoolImmunity(int spellId, string spellName)
+        {
+            if (spellId > 0 && ControlImmunityIgnoredSpellIds.Contains(spellId))
+                return false;
+            if (!string.IsNullOrEmpty(spellName) && ControlImmunityIgnoredSpellNames.Contains(spellName))
+                return false;
+            return true;
+        }
+
         private static void HandleCombatLog(object sender, LuaEventArgs args)
         {
             var e = new CombatLogEventArgs(args.EventName, args.FireTimeStamp, args.Args);
@@ -146,6 +208,9 @@ namespace Singular.Utilities
                 case "SPELL_MISSED":
                 case "RANGE_MISSED":
                 case "SWING_MISSED":
+                    if (e.Event == "SWING_MISSED" || e.Args.Length <= 11 || e.Args[11] == null)
+                        return;
+
                     if (e.Args[11].ToString() == "EVADE")
                     {
                         Logger.Write("Mob is evading. Blacklisting it!");
@@ -161,10 +226,11 @@ namespace Singular.Utilities
                     else if (e.Args[11].ToString() == "IMMUNE")
                     {
                         WoWUnit unit = e.DestUnit;
-                        if (unit != null && !unit.IsPlayer &&
+                        if (unit != null && !unit.IsPlayer && !unit.PlayerControlled && unit.ControllingPlayer == null && !unit.IsFriendly &&
                             unit.Entry != 26793 &&
                             unit.Entry != 26763 &&
-                            !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.HasTemporarySpellImmunityAura(unit))
+                            !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.HasTemporarySpellImmunityAura(unit) &&
+                            ShouldRecordSpellSchoolImmunity(e.SpellId, e.SpellName))
                         {
                             Logger.WriteDebug("{0} is immune to {1} spell school", unit.Name,e.SpellSchool);
                             SpellImmunityManager.Add(unit.Entry, e.SpellSchool);

@@ -15,6 +15,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 {
     public static class SquadCcSafety
     {
+        private static readonly Dictionary<(int SpellId, ulong CcGuid), long> LastSuppressedAoeLogTimes = new();
+
+        private static bool ShouldLogSuppressedAoe(int spellId, ulong ccGuid)
+        {
+            long now = Environment.TickCount64;
+            var key = (spellId, ccGuid);
+            if (LastSuppressedAoeLogTimes.TryGetValue(key, out long last) && now - last < 2000L)
+                return false;
+            if (LastSuppressedAoeLogTimes.Count > 256)
+                LastSuppressedAoeLogTimes.Clear();
+            LastSuppressedAoeLogTimes[key] = now;
+            return true;
+        }
+
         internal static bool IsProtectedAoeHit(bool partyGrindActive, bool currentPullActive,
             bool offensiveAoe, float aoeRadius, float distanceToCc, float ccBoundingRadius,
             bool crowdControlled, bool ccIsInCurrentPull)
@@ -78,8 +92,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (IsCenteredAoeBlocked(true, true, true, radius, centerOverlapsPull,
                     distanceToCenter, unit.BoundingRadius, true, IsActivePullUnit(unit)))
                 {
-                    Logging.WriteDebug("[PartyGrind] Suppressed offensive AoE spell {0} ({1}) near active CC target {2}.",
-                        spell.Name, spell.Id, unit.Name);
+                    if (ShouldLogSuppressedAoe(spell.Id, unit.Guid))
+                        Logging.WriteDebug("[PartyGrind] Suppressed offensive AoE spell {0} ({1}) near active CC target {2}.",
+                            spell.Name, spell.Id, unit.Name);
                     return true;
                 }
             }
@@ -112,8 +127,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (IsProtectedAoeHit(true, true, true, radius, distance, unit.BoundingRadius, true,
                     distance <= radius + Math.Max(0f, unit.BoundingRadius)))
                 {
-                    Logging.WriteDebug("[PartyGrind] Suppressed ground AoE spell {0} near active CC target {1}.",
-                        spell.Name, unit.Name);
+                    if (ShouldLogSuppressedAoe(spell.Id, unit.Guid))
+                        Logging.WriteDebug("[PartyGrind] Suppressed ground AoE spell {0} near active CC target {1}.",
+                            spell.Name, unit.Name);
                     return true;
                 }
             }

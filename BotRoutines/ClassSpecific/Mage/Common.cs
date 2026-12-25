@@ -20,6 +20,35 @@ namespace Singular.ClassSpecific.Mage
     {
         private static WoWItem _manaGem;
 
+        private static WoWPlayer GetFocusMagicTarget()
+        {
+            if (!SpellManager.HasSpell("Focus Magic"))
+                return null;
+
+            if (Unit.NearbyFriendlyPlayers.Any(p => p.IsInMyPartyOrRaid && p.HasMyAura("Focus Magic")))
+                return null;
+
+            return Unit.NearbyFriendlyPlayers
+                .Where(p => !p.IsMe &&
+                            p.IsInMyPartyOrRaid &&
+                            p.IsAlive &&
+                            !p.Dead &&
+                            !p.IsGhost &&
+                            !Group.Tanks.Contains(p) &&
+                            !Group.Healers.Contains(p) &&
+                            p.DistanceSqr <= 30 * 30 &&
+                            p.InLineOfSpellSight &&
+                            !p.HasAura("Focus Magic") &&
+                            !p.HasAnyAura("Cat Form", "Bear Form", "Dire Bear Form") &&
+                            (p.Class == WoWClass.Druid ||
+                             p.Class == WoWClass.Warlock ||
+                             p.Class == WoWClass.Mage ||
+                             p.Class == WoWClass.Priest ||
+                             p.Class == WoWClass.Shaman))
+                .OrderByDescending(p => p.Class == WoWClass.Druid || p.Class == WoWClass.Warlock)
+                .FirstOrDefault();
+        }
+
         [Class(WoWClass.Mage)]
         [Spec(TalentSpec.FireMage)]
         [Spec(TalentSpec.FrostMage)]
@@ -115,6 +144,7 @@ namespace Singular.ClassSpecific.Mage
                                 new WaitContinue(2, ret => Gotwater, new ActionAlwaysSucceed()))))),
 
                 Spell.BuffSelf("Conjure Mana Gem", ret => !HaveManaGem), //for dealing with managems
+                new Throttle(2, Spell.Cast("Focus Magic", ret => GetFocusMagicTarget(), ret => SpellManager.HasSpell("Focus Magic"))),
                 new Decorator(
                     ret =>
                     TalentManager.CurrentSpec == TalentSpec.FrostMage && !StyxWoW.Me.GotAlivePet && PetManager.PetTimer.IsFinished && SpellManager.CanCast("Summon Water Elemental"),

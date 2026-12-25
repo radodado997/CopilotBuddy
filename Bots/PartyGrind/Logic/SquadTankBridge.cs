@@ -325,6 +325,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private const uint DarkwebVictimEntry = 27909U;
         internal const uint GundrakMapId = 604U;
         internal const uint FangedPitViperEntry = 29630U;
+        private const uint HallsOfStoneMapId = 599U;
 
         internal static bool IsTrivialDungeonSwarm(
             bool dungeonMode,
@@ -1100,10 +1101,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             unit.Entry == CrystallineFrayerEntry &&
             (unit.HasAura(SeedPodSpellId) || unit.HasAura(SeedPodAuraName) || unit.IsNonAttackable);
 
+        private static bool IsHallsOfStoneTribunalStatue(WoWUnit unit) =>
+            StyxWoW.Me?.MapId == HallsOfStoneMapId &&
+            (string.Equals(unit.Name, "Kaddrak", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(unit.Name, "Marnak", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(unit.Name, "Abedneum", StringComparison.OrdinalIgnoreCase));
+
         public static bool IsUnitTemporarilyUnattackable(WoWUnit? unit) =>
             unit != null &&
             unit.IsValid &&
             (IsNexusSeedPodUnit(unit) ||
+             IsHallsOfStoneTribunalStatue(unit) ||
              (unit.Entry == AnomalusBossEntry && unit.HasAura("Rift Shield")) ||
              unit.HasAuraWithMechanic(WoWSpellMechanic.Banished) ||
              unit.HasAura("Banish") ||
@@ -2841,13 +2849,31 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         }
                         return true;
                     }
-                    ClearPullApproachBlock(targetGuid);
                     if (PullApproach.TryMove(target, "Approaching dungeon pull " + target.Name, out bool retryDeferred, pullPoint))
+                    {
+                        ClearPullApproachBlock(targetGuid);
                         return true;
+                    }
                     if (retryDeferred)
+                    {
+                        if (failureCount == 0 && SquadDungeonService.IsKnownBossUnit(target) &&
+                            target.InLineOfSpellSight && !losError && targetDistance <= maxRange + 5f &&
+                            ShouldAbandonBlockedPullApproach(targetGuid, now))
+                        {
+                            BlacklistPullTarget(targetGuid, now);
+                            PullApproach.ResetTarget(targetGuid);
+                            SquadPartySyncService.LogAction("Skipping unreachable pull target " + target.Name);
+                            return false;
+                        }
                         return true;
+                    }
                     if (failureCount == 0 && targetDistance <= maxRange && target.InLineOfSpellSight && !losError)
                         break;
+                    if (failureCount == 0 && SquadDungeonService.IsKnownBossUnit(target) && target.InLineOfSpellSight && !losError &&
+                        targetDistance <= maxRange + 5f && !ShouldAbandonBlockedPullApproach(targetGuid, now))
+                    {
+                        return true;
+                    }
                     BlacklistPullTarget(targetGuid, now);
                     PullApproach.ResetTarget(targetGuid);
                     SquadPartySyncService.LogAction("Skipping unreachable pull target " + target.Name);

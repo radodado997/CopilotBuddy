@@ -241,6 +241,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private int _selectedBreadcrumbIndex = -1;
         private readonly Dictionary<uint, int> _altBossBreadcrumbIndex = new();
         internal const long EmptyBossArrivalGraceMs = 4000L;
+        private static readonly HashSet<uint> EventBossEntries = new()
+        {
+            28234U
+        };
         private uint _emptyBossArrivalEntry;
         private long _emptyBossArrivalSinceUtcMs;
         private long _lastEmptyBossArrivalTickUtcMs;
@@ -2083,7 +2087,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return stalledSinceUtcMs > 0L && nowUtcMs >= stalledSinceUtcMs + timeoutMs;
         }
 
-        private void ResetEncounterScriptStallTracking()
+        internal void ResetEncounterScriptStallTracking()
         {
             _encounterScriptStallAnchor = WoWPoint.Zero;
             _encounterScriptStallSinceUtcMs = 0L;
@@ -4143,6 +4147,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return arrivedSinceUtcMs > 0L && nowUtcMs - arrivedSinceUtcMs >= EmptyBossArrivalGraceMs;
         }
 
+        internal static bool IsEventBoss(uint entryId) => EventBossEntries.Contains(entryId);
+
+        internal static bool ShouldAllowEmptyBossArrivalMarkDead(uint bossEntry) => !IsEventBoss(bossEntry);
+
         private bool UpdateEmptyBossArrivalAndCheckExpired(
             uint bossEntry,
             long nowUtcMs,
@@ -4312,7 +4320,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         arrivalPoint != WoWPoint.Zero &&
                         me.Location.Distance(arrivalPoint) <= HotspotArrivalDistance)
                     {
-                        if (UpdateEmptyBossArrivalAndCheckExpired(profileBoss.Entry, nowUtcMs, isBlockedByCombatOrCast, hasActiveObjectHandler))
+                        if (!ShouldAllowEmptyBossArrivalMarkDead(profileBoss.Entry))
+                        {
+                            ClearEmptyBossArrival(profileBoss.Entry);
+                            if (!isBlockedByCombatOrCast && !hasActiveObjectHandler)
+                                return WoWPoint.Zero;
+                        }
+                        else if (UpdateEmptyBossArrivalAndCheckExpired(profileBoss.Entry, nowUtcMs, isBlockedByCombatOrCast, hasActiveObjectHandler))
                         {
                             DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] marking missing profile boss dead after arrival grace: entry={0} name={1} map={2} position={3} arrival={4} graceMs={5}",
                                 profileBoss.Entry, profileBoss.Name, me.MapId, me.Location, arrivalPoint, EmptyBossArrivalGraceMs));
@@ -4380,7 +4394,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     {
                         bool liveAlt = ObjectManager.GetObjectsOfType<WoWUnit>()
                             .Any(u => u != null && u.IsValid && u.IsAlive && u.Entry == altBoss.Entry);
-                        if (!liveAlt)
+                        if (!liveAlt && !IsEventBoss(altBoss.Entry))
                         {
                             if (UpdateEmptyBossArrivalAndCheckExpired(
                                     altBoss.Entry,

@@ -278,6 +278,152 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal("Heal", combatTank);
         }
 
+        [Theory]
+        [InlineData(false, false, false, false)]
+        [InlineData(false, true, true, false)]
+        [InlineData(true, false, false, false)]
+        [InlineData(true, true, false, true)]
+        [InlineData(true, false, true, true)]
+        [InlineData(true, true, true, true)]
+        public void Rest_IsBlockedWhileCompletionLootOrRetryIsPending(
+            bool awaitingCompletionLoot, bool hasEligibleLoot, bool hasPendingLootRetry, bool expected)
+        {
+            Assert.Equal(expected, PartyGrindBot.ShouldBlockRestForCompletionLoot(
+                awaitingCompletionLoot, hasEligibleLoot, hasPendingLootRetry));
+        }
+
+        [Fact]
+        public void Level80Priest_UsesGuardianSpiritPrayerOfMendingAndKeepsFullRotationAbove25Mana()
+        {
+            var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "Guardian Spirit", "Prayer of Mending", "Circle of Healing", "Prayer of Healing",
+                "Power Word: Shield", "Renew", "Flash Heal", "Greater Heal", "Heal", "Lesser Heal"
+            };
+
+            var (guardianSpirit, _) = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 30.0,
+                isTank: true,
+                inCombat: true,
+                emergencyOnly: false,
+                injured78Count: 1,
+                injured82Count: 1,
+                hasWeakenedSoul: true,
+                hasAuraFromHealer: _ => false,
+                hasSpell: known.Contains,
+                canCastSpell: known.Contains,
+                healerManaPercent: 18.0);
+            Assert.Equal("Guardian Spirit", guardianSpirit);
+
+            var (pom, _) = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 88.0,
+                isTank: true,
+                inCombat: true,
+                emergencyOnly: false,
+                injured78Count: 0,
+                injured82Count: 0,
+                hasWeakenedSoul: true,
+                hasAuraFromHealer: _ => false,
+                hasSpell: known.Contains,
+                canCastSpell: known.Contains,
+                healerManaPercent: 35.0);
+            Assert.Equal("Prayer of Mending", pom);
+
+            var (greaterHealAt35Mana, _) = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 65.0,
+                isTank: true,
+                inCombat: true,
+                emergencyOnly: false,
+                injured78Count: 1,
+                injured82Count: 1,
+                hasWeakenedSoul: true,
+                hasAuraFromHealer: aura => aura == "Renew" || aura == "Prayer of Mending",
+                hasSpell: known.Contains,
+                canCastSpell: known.Contains,
+                healerManaPercent: 35.0);
+            Assert.Equal("Greater Heal", greaterHealAt35Mana);
+        }
+
+        [Fact]
+        public void EvaluateClassHealSpell_PriestLowTierHealFallback_PreservesBlockedHigherTierSpell()
+        {
+            var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "Flash Heal", "Greater Heal", "Heal", "Lesser Heal"
+            };
+
+            var (healSpell, healBlocked) = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 50.0,
+                isTank: true,
+                inCombat: true,
+                emergencyOnly: false,
+                injured78Count: 1,
+                injured82Count: 1,
+                hasWeakenedSoul: true,
+                hasAuraFromHealer: aura => aura == "Renew" || aura == "Prayer of Mending",
+                hasSpell: known.Contains,
+                canCastSpell: s => s == "Heal" || s == "Lesser Heal",
+                healerManaPercent: 40.0);
+            Assert.Equal("Heal", healSpell);
+            Assert.Equal("Flash Heal", healBlocked);
+
+            var (lowManaLesser, lowManaBlocked) = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest,
+                hp: 20.0,
+                isTank: true,
+                inCombat: true,
+                emergencyOnly: false,
+                injured78Count: 1,
+                injured82Count: 1,
+                hasWeakenedSoul: true,
+                hasAuraFromHealer: aura => aura == "Renew" || aura == "Prayer of Mending",
+                hasSpell: known.Contains,
+                canCastSpell: s => s == "Lesser Heal",
+                healerManaPercent: 18.0);
+            Assert.Equal("Lesser Heal", lowManaLesser);
+            Assert.Equal("Flash Heal", lowManaBlocked);
+
+            Assert.False(SquadHealBridge.ShouldPreemptHealWithShadowfiend(
+                WoWClass.Priest, true, true, false, 35.0, "Guardian Spirit", 20.0));
+            Assert.False(SquadHealBridge.ShouldPreemptHealWithShadowfiend(
+                WoWClass.Priest, true, true, false, 35.0, "Flash Heal", 20.0));
+            Assert.False(SquadHealBridge.ShouldPreemptHealWithShadowfiend(
+                WoWClass.Priest, true, true, false, 50.0, "Guardian Spirit", 20.0));
+            Assert.True(SquadHealBridge.ShouldPreemptHealWithShadowfiend(
+                WoWClass.Priest, true, true, false, 35.1, "Flash Heal", 20.0));
+            Assert.True(SquadHealBridge.ShouldPreemptHealWithShadowfiend(
+                WoWClass.Priest, true, true, false, 50.0, "Heal", 40.0));
+        }
+
+        [Fact]
+        public void ShouldSkipLowTierPriestHeal_BlocksHighManaFallbackWhenGreaterHealIsOnCooldown()
+        {
+            Assert.True(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Priest, 80, 95.0, "Heal", hasGreaterHeal: true, greaterHealAffordable: true, greaterHealOnCooldown: true));
+            Assert.True(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Priest, 80, 95.0, "Lesser Heal", hasGreaterHeal: true, greaterHealAffordable: true, greaterHealOnCooldown: true));
+            Assert.False(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Priest, 80, 40.0, "Heal", hasGreaterHeal: true, greaterHealAffordable: true, greaterHealOnCooldown: false));
+            Assert.False(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Priest, 80, 20.0, "Heal", hasGreaterHeal: true, greaterHealAffordable: true, greaterHealOnCooldown: true));
+            Assert.False(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Priest, 80, 95.0, "Heal", hasGreaterHeal: true, greaterHealAffordable: false, greaterHealOnCooldown: true));
+            Assert.False(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Priest, 80, 95.0, "Heal", hasGreaterHeal: false, greaterHealAffordable: false, greaterHealOnCooldown: true));
+            Assert.False(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Priest, 60, 95.0, "Heal", hasGreaterHeal: true, greaterHealAffordable: true, greaterHealOnCooldown: true));
+            Assert.False(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Priest, 80, 95.0, "Greater Heal", hasGreaterHeal: true, greaterHealAffordable: true, greaterHealOnCooldown: true));
+            Assert.False(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Priest, 80, 95.0, "Flash Heal", hasGreaterHeal: true, greaterHealAffordable: true, greaterHealOnCooldown: true));
+            Assert.False(SquadHealBridge.ShouldSkipLowTierPriestHeal(
+                WoWClass.Paladin, 80, 95.0, "Heal", hasGreaterHeal: true, greaterHealAffordable: true, greaterHealOnCooldown: true));
+        }
+
         [Fact]
         public void GhostPortalProgress_RequiresDecreasingEntranceDistanceAndFlagsStallWhenDriftingAway()
         {

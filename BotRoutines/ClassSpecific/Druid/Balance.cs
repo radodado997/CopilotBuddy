@@ -68,7 +68,7 @@ namespace Singular.ClassSpecific.Druid
             return !Unit.NearbyUnfriendlyUnits.Any(u =>
                 !u.Combat &&
                 !u.IsCrowdControlled() &&
-                u.Distance <= StarfallRange + 5);
+                u.Distance <= StarfallRange);
         }
 
         private static WoWPlayer GetPartyCurseTarget()
@@ -110,6 +110,27 @@ namespace Singular.ClassSpecific.Druid
                     !h.HasAura("Innervate"))
                 .OrderBy(h => h.ManaPercent)
                 .FirstOrDefault();
+        }
+
+        private static WoWPlayer GetInnervateTarget()
+        {
+            WoWPlayer healer = GetHealerInnervateTarget();
+            if (healer != null)
+                return healer;
+
+            if (StyxWoW.Me.ManaPercent <= 25 &&
+                !StyxWoW.Me.HasAura("Innervate") &&
+                !Group.Healers.Any(h => !h.IsMe && h.IsAlive && !h.Dead && !h.IsGhost && h.PowerType == WoWPowerType.Mana && h.ManaPercent < 50))
+            {
+                return StyxWoW.Me;
+            }
+
+            return null;
+        }
+
+        private static bool IsEclipseActive()
+        {
+            return StyxWoW.Me.HasAura("Eclipse (Solar)") || StyxWoW.Me.HasAura("Eclipse (Lunar)");
         }
 
         static WoWUnit BestAoeTarget
@@ -216,7 +237,7 @@ namespace Singular.ClassSpecific.Druid
 
                 //Inervate
                 Spell.Buff("Innervate",
-                    ret => GetHealerInnervateTarget(),
+                    ret => GetInnervateTarget(),
                     ret => StyxWoW.Me.Combat),
 
                 Spell.BuffSelf("Moonkin Form"),
@@ -279,7 +300,7 @@ namespace Singular.ClassSpecific.Druid
 
                 //Inervate
                 Spell.Buff("Innervate",
-                    ret => GetHealerInnervateTarget(),
+                    ret => GetInnervateTarget(),
                     ret => StyxWoW.Me.Combat),
 
                 Spell.BuffSelf("Moonkin Form"),
@@ -307,7 +328,7 @@ namespace Singular.ClassSpecific.Druid
                 Spell.Buff("Faerie Fire",
                     ret => StyxWoW.Me.CurrentTarget != null &&
                            SpellManager.HasSpell("Faerie Fire") &&
-                           StyxWoW.Me.CurrentTarget.IsBoss() &&
+                           (StyxWoW.Me.CurrentTarget.IsBoss() || (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 60)) &&
                            !StyxWoW.Me.CurrentTarget.HasAura("Faerie Fire") &&
                            !StyxWoW.Me.CurrentTarget.HasAura("Faerie Fire (Feral)")),
 
@@ -323,33 +344,37 @@ namespace Singular.ClassSpecific.Druid
                         new Throttle(10, Spell.CastOnGround("Hurricane",
                             ret => BestAoeTarget != null ? BestAoeTarget.Location : WoWPoint.Zero,
                             ret => !StyxWoW.Me.IsMoving &&
-                                   StyxWoW.Me.ManaPercent >= 50 &&
-                                   GetEngagedUnits().Count(u => u.HealthPercent > 50) >= 4 &&
+                                   StyxWoW.Me.ManaPercent >= 35 &&
+                                   GetEngagedUnits().Count(u => u.HealthPercent > 40) >= 3 &&
                                    BestAoeTarget != null &&
-                                   Clusters.GetClusterCount(BestAoeTarget, GetEngagedUnits(), ClusterType.Radius, 10f) >= 4)),
+                                   Clusters.GetClusterCount(BestAoeTarget, GetEngagedUnits(), ClusterType.Radius, 10f) >= 3)),
                         Spell.Cast("Moonfire",
                             ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 50 && Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Moonfire") && u.InLineOfSpellSight),
-                            ret => StyxWoW.Me.ManaPercent >= 45 &&
+                            ret => !(StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsBoss()) &&
+                                   StyxWoW.Me.ManaPercent >= 45 &&
                                    GetEngagedUnits().Count(u => u.HasMyAura("Moonfire")) < 3),
                         Spell.Cast("Insect Swarm",
                             ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 50 && Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Insect Swarm") && u.InLineOfSpellSight),
-                            ret => StyxWoW.Me.ManaPercent >= 45 &&
+                            ret => !(StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsBoss()) &&
+                                   StyxWoW.Me.ManaPercent >= 45 &&
                                    GetEngagedUnits().Count(u => u.HasMyAura("Insect Swarm")) < 3)
                         )),
 
                 // Refresh MF
                 new Throttle(1, Spell.Cast("Moonfire",
                     ret => StyxWoW.Me.CurrentTarget != null &&
-                           (((StyxWoW.Me.CurrentTarget.IsBoss() ||
-                              (StyxWoW.Me.ManaPercent >= 30 && StyxWoW.Me.CurrentTarget.HealthPercent > 55)) &&
-                             StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Moonfire", true).TotalSeconds < 2) ||
-                            (StyxWoW.Me.IsMoving &&
+                           ((StyxWoW.Me.IsMoving &&
                              StyxWoW.Me.ManaPercent >= 25 &&
-                             (StyxWoW.Me.CurrentTarget.IsBoss() || StyxWoW.Me.CurrentTarget.HealthPercent > 25))))),
+                             (StyxWoW.Me.CurrentTarget.IsBoss() || StyxWoW.Me.CurrentTarget.HealthPercent > 25)) ||
+                            (!IsEclipseActive() &&
+                             (StyxWoW.Me.CurrentTarget.IsBoss() ||
+                              (StyxWoW.Me.ManaPercent >= 30 && StyxWoW.Me.CurrentTarget.HealthPercent > 55)) &&
+                             StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Moonfire", true).TotalSeconds < 2)))),
 
                 // Make sure we keep IS up. Clip the last tick. (~2s)
                 new Throttle(1, Spell.Cast("Insect Swarm",
                     ret => StyxWoW.Me.CurrentTarget != null &&
+                           !IsEclipseActive() &&
                            (StyxWoW.Me.CurrentTarget.IsBoss() ||
                             (StyxWoW.Me.ManaPercent >= 30 && StyxWoW.Me.CurrentTarget.HealthPercent > 55)) &&
                            StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Insect Swarm", true).TotalSeconds < 2)),

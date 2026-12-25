@@ -141,6 +141,31 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.NotNull(unitHelperType.GetMethod(
                 "CanOffTargetDotUnit",
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public));
+
+            Type? eventHandlersType = compiledAssembly.GetType("Singular.Utilities.EventHandlers");
+            Assert.NotNull(eventHandlersType);
+            var shouldRecordImmunity = eventHandlersType!.GetMethod(
+                "ShouldRecordSpellSchoolImmunity",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            Assert.NotNull(shouldRecordImmunity);
+            Assert.False((bool)shouldRecordImmunity!.Invoke(null, new object[] { 44572, "Deep Freeze" })!);
+            Assert.False((bool)shouldRecordImmunity.Invoke(null, new object[] { 0, "Hammer of Justice" })!);
+            Assert.False((bool)shouldRecordImmunity.Invoke(null, new object[] { 42917, "Frost Nova" })!);
+            Assert.False((bool)shouldRecordImmunity.Invoke(null, new object[] { 47860, "Death Coil" })!);
+            Assert.True((bool)shouldRecordImmunity.Invoke(null, new object[] { 47541, "Death Coil" })!);
+            Assert.True((bool)shouldRecordImmunity.Invoke(null, new object[] { 42842, "Frostbolt" })!);
+            Assert.True((bool)shouldRecordImmunity.Invoke(null, new object[] { 42833, "Fireball" })!);
+
+            Type? warlockCommonType = compiledAssembly.GetType("Singular.ClassSpecific.Warlock.Common");
+            Assert.NotNull(warlockCommonType);
+            var healthstoneEntries = (uint[])warlockCommonType!.GetField(
+                "HealthstoneEntries",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            var soulstoneEntries = (uint[])warlockCommonType.GetField(
+                "SoulstoneEntries",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            Assert.DoesNotContain(36895U, healthstoneEntries);
+            Assert.Contains(36895U, soulstoneEntries);
         }
 
         [Fact]

@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using Styx;
 using Styx.Logic;
 using Styx.WoWInternals;
@@ -51,7 +51,7 @@ namespace Singular
 
                 name = ((WoWPlayer)obj).Class.ToString();
             }
-            else if (obj is WoWUnit && obj.ToUnit().IsPet)
+            else if (obj is WoWUnit unit && unit.IsPet && (unit.PlayerControlled || unit.ControllingPlayer != null))
             {
                 name = "Pet";
             }

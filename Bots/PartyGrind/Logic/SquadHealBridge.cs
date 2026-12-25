@@ -233,7 +233,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         // The routine healer owns its own (much greedier) targeting, so the bridge hands over
         // control only when somebody actually needs a heal right now, never for top-ups.
         internal const double RoutineHealHandoffThreshold = 70.0;
-        internal const double LowManaSpellSwapPercent = 45.0;
+        internal const double LowManaSpellSwapPercent = 25.0;
         internal const long HealDuplicateWindowMs = 1500L;
         private static readonly Dictionary<ulong, (string Spell, long AtUtcMs)> _recentHealCasts = new();
 
@@ -679,6 +679,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 int injured82 = CountInjuredAllies(candidates, 82.0);
                 bool combatActive = anyCombat || targetUnit.Combat;
 
+                if (SpellManager.GlobalCooldown)
+                    return true;
+
                 var (spellName, blockedSpell) = SelectHealSpellForClass(me, targetUnit, injured78, injured82, emergencyOnly, combatActive);
                 if (spellName != null && IsHealCastDuplicate(targetUnit.Guid, spellName, nowUtcMs))
                     continue;
@@ -700,15 +703,93 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
                 }
 
+                if (me.Class == WoWClass.Priest &&
+                    targetUnit.HealthPercent >= 35.0 &&
+                    (spellName == "Heal" || spellName == "Lesser Heal"))
+                {
+                    WoWSpell? greaterHealSpell = SpellManager.GetSpellByName("Greater Heal");
+                    bool greaterHealAffordable = greaterHealSpell != null && greaterHealSpell.PowerCost <= me.CurrentMana;
+                    bool greaterHealOnCooldown = greaterHealSpell != null &&
+                        (SpellManager.GlobalCooldown || greaterHealSpell.CooldownTimeLeft.TotalMilliseconds > 0);
+                    if (ShouldSkipLowTierPriestHeal(
+                            me.Class,
+                            me.Level,
+                            me.ManaPercent,
+                            spellName,
+                            greaterHealSpell != null,
+                            greaterHealAffordable,
+                            greaterHealOnCooldown))
+                    {
+                        LogHealDiagnostic(targetUnit.Guid + "|low-tier-skipped",
+                            "Skipped low-tier heal: " + spellName +
+                            " blocked=" + (blockedSpell ?? "-") +
+                            " ghCdMs=" + (int)(greaterHealSpell?.CooldownTimeLeft.TotalMilliseconds ?? -1) +
+                            " ghCanCast=" + (greaterHealSpell?.CanCast ?? false) +
+                            " ghCost=" + (greaterHealSpell?.PowerCost ?? -1) +
+                            " mana=" + (int)me.ManaPercent +
+                            " gcd=" + SpellManager.GlobalCooldown);
+                        return true;
+                    }
+                }
+
+                if (ShouldPreemptHealWithShadowfiend(
+                        me.Class,
+                        combatActive,
+                        SquadContext.IsDungeonModeActive,
+                        emergencyOnly,
+                        targetUnit.HealthPercent,
+                        spellName,
+                        me.ManaPercent) &&
+                    TryCastDungeonShadowfiend(me))
+                {
+                    return true;
+                }
+
                 if (SpellManager.Spells.TryGetValue(spellName, out WoWSpell? spellInfo) && spellInfo.CastTime > 0 && me.IsMoving)
                 {
                     WoWMovement.MoveStop();
+                }
+
+                if (me.Class == WoWClass.Priest &&
+                    combatActive &&
+                    SquadContext.IsDungeonModeActive &&
+                    !me.HasAura("Fade") &&
+                    SpellManager.HasSpell("Fade") &&
+                    SpellManager.CanCast("Fade") &&
+                    ObjectManager.CachedUnits.Any(u => u != null && u.IsValid && !u.Dead && u.Combat && u.CurrentTargetGuid == me.Guid))
+                {
+                    SpellManager.Cast("Fade");
+                }
+
+                if (me.Class == WoWClass.Priest &&
+                    combatActive &&
+                    SquadContext.IsDungeonModeActive &&
+                    (spellName == "Greater Heal" || spellName == "Prayer of Healing") &&
+                    me.ManaPercent <= 55 &&
+                    !me.HasAura("Inner Focus") &&
+                    SpellManager.HasSpell("Inner Focus") &&
+                    SpellManager.CanCast("Inner Focus"))
+                {
+                    SpellManager.Cast("Inner Focus");
                 }
 
                 if (SpellManager.CanCast(spellName, targetUnit, true, false))
                 {
                     if (SpellManager.Cast(spellName, targetUnit))
                     {
+                        if (me.Level >= 70 && me.Class == WoWClass.Priest &&
+                            (spellName == "Heal" || spellName == "Lesser Heal"))
+                        {
+                            LogHealDiagnostic(targetUnit.Guid + "|low-tier-heal",
+                                "Low-tier heal cast: " + spellName +
+                                " blocked=" + (blockedSpell ?? "-") +
+                                " target=" + targetUnit.Name +
+                                " hp=" + (int)targetUnit.HealthPercent +
+                                " dist=" + targetUnit.Distance.ToString("F1") +
+                                " los=" + targetUnit.InLineOfSpellSight +
+                                " mana=" + (int)me.ManaPercent +
+                                " emergency=" + emergencyOnly);
+                        }
                         RecordHealCast(targetUnit.Guid, spellName, nowUtcMs);
                         SquadPartySyncService.LogAction("Healing " + targetUnit.Name + " with " + spellName);
                         return true;
@@ -729,6 +810,83 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return TryRunDungeonHealerIdleUtilities(me, candidates, anyCombat, emergencyOnly, nowUtcMs);
         }
 
+        internal static bool ShouldSkipLowTierPriestHeal(
+            WoWClass healerClass,
+            int healerLevel,
+            double healerManaPercent,
+            string spellName,
+            bool hasGreaterHeal,
+            bool greaterHealAffordable,
+            bool greaterHealOnCooldown) =>
+            healerClass == WoWClass.Priest &&
+            healerLevel >= 70 &&
+            healerManaPercent >= LowManaSpellSwapPercent &&
+            (string.Equals(spellName, "Heal", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(spellName, "Lesser Heal", StringComparison.OrdinalIgnoreCase)) &&
+            hasGreaterHeal &&
+            greaterHealAffordable &&
+            greaterHealOnCooldown;
+
+        internal static bool ShouldPreemptHealWithShadowfiend(
+            WoWClass healerClass,
+            bool combatActive,
+            bool isDungeonMode,
+            bool emergencyOnly,
+            double targetHpPercent,
+            string spellName,
+            double healerManaPercent) =>
+            healerClass == WoWClass.Priest &&
+            combatActive &&
+            isDungeonMode &&
+            !emergencyOnly &&
+            targetHpPercent > 35.0 &&
+            !string.Equals(spellName, "Guardian Spirit", StringComparison.OrdinalIgnoreCase) &&
+            (healerManaPercent < LowManaSpellSwapPercent ||
+             string.Equals(spellName, "Heal", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(spellName, "Lesser Heal", StringComparison.OrdinalIgnoreCase));
+
+        private static bool TryCastDungeonShadowfiend(LocalPlayer me)
+        {
+            if (me.Level < 10 || me.Class != WoWClass.Priest || me.IsCasting ||
+                me.ChanneledCastingSpellId != 0 || SpellManager.GlobalCooldown ||
+                !SpellManager.HasSpell("Shadowfiend") || me.ManaPercent > 50 ||
+                !SpellManager.CanCast("Shadowfiend"))
+            {
+                return false;
+            }
+
+            WoWUnit? shadowfiendTarget = ObjectManager.CachedUnits
+                .Where(u => u != null && u.IsValid && !u.Dead && u.Attackable && !u.IsFriendly &&
+                            !u.IsPlayer && !u.IsPet && u.Combat && !u.IsCrowdControlled &&
+                            u.InLineOfSpellSight && u.Location.DistanceSqr(me.Location) <= 30f * 30f &&
+                            (u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember || u.IsTargetingMeOrPet) &&
+                            SquadPetGuard.AllowTemporarySummon("Shadowfiend", u, u.Location))
+                .OrderByDescending(u => u.CurrentHealth)
+                .FirstOrDefault();
+            if (shadowfiendTarget == null)
+                return false;
+
+            if (SpellManager.CanCast("Shadowfiend", shadowfiendTarget, true, false))
+            {
+                if (SpellManager.Cast("Shadowfiend", shadowfiendTarget))
+                {
+                    SquadPartySyncService.LogAction("Casting Shadowfiend on " + shadowfiendTarget.Name);
+                    return true;
+                }
+            }
+            else
+            {
+                LogHealDiagnostic("shadowfiend|blocked",
+                    "Shadowfiend blocked: target=" + shadowfiendTarget.Name +
+                    " dist=" + shadowfiendTarget.Distance.ToString("F1") +
+                    " los=" + shadowfiendTarget.InLineOfSpellSight +
+                    " mana=" + (int)me.ManaPercent +
+                    " gcd=" + SpellManager.GlobalCooldown);
+            }
+
+            return false;
+        }
+
         private static bool TryRunDungeonHealerIdleUtilities(
             LocalPlayer me,
             IReadOnlyList<SquadHealCandidate> candidates,
@@ -741,24 +899,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 SpellManager.GlobalCooldown)
                 return false;
 
-            if (SpellManager.HasSpell("Shadowfiend") && me.ManaPercent <= 50 &&
-                SpellManager.CanCast("Shadowfiend"))
-            {
-                WoWUnit? shadowfiendTarget = ObjectManager.CachedUnits
-                    .Where(u => u != null && u.IsValid && !u.Dead && u.Attackable && !u.IsFriendly &&
-                                !u.IsPlayer && !u.IsPet && u.Combat && !u.IsCrowdControlled &&
-                                u.InLineOfSpellSight && u.Location.DistanceSqr(me.Location) <= 30f * 30f &&
-                                (u.IsTargetingMyPartyMember || u.IsTargetingMyRaidMember || u.IsTargetingMeOrPet) &&
-                                SquadPetGuard.AllowTemporarySummon("Shadowfiend", u, u.Location))
-                    .OrderByDescending(u => u.CurrentHealth)
-                    .FirstOrDefault();
-                if (shadowfiendTarget != null && SpellManager.CanCast("Shadowfiend", shadowfiendTarget, true, false) &&
-                    SpellManager.Cast("Shadowfiend", shadowfiendTarget))
-                {
-                    SquadPartySyncService.LogAction("Casting Shadowfiend on " + shadowfiendTarget.Name);
-                    return true;
-                }
-            }
+            if (TryCastDungeonShadowfiend(me))
+                return true;
 
             if (me.ManaPercent > 25 && candidates.All(c => c.HealthPercent >= 55) &&
                 nowUtcMs - _lastIdleDispelUtcMs >= 2000)
@@ -1075,16 +1217,22 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             switch (healerClass)
             {
                 case WoWClass.Priest:
+                    if (inCombat && isTank && hp <= 35.0 &&
+                        !hasAuraFromHealer("Guardian Spirit") && CanCastHeal("Guardian Spirit"))
+                        return ("Guardian Spirit", null);
                     if (lowMana)
                     {
                         if (hp < 30.0 && CanCastHeal("Flash Heal"))
                             return ("Flash Heal", null);
+                        if (inCombat && isTank && hp < 95.0 &&
+                            !hasAuraFromHealer("Prayer of Mending") && CanCastHeal("Prayer of Mending"))
+                            return ("Prayer of Mending", null);
                         if (hp < (inCombat ? 70.0 : 60.0) && !hasAuraFromHealer("Renew") && CanCastHeal("Renew"))
                             return ("Renew", null);
                         if (hp < (inCombat ? 62.0 : 52.0) && CanCastHeal("Heal"))
-                            return ("Heal", null);
+                            return ("Heal", blockedSpell);
                         if (hp < (inCombat ? 62.0 : 52.0) && CanCastHeal("Lesser Heal"))
-                            return ("Lesser Heal", null);
+                            return ("Lesser Heal", blockedSpell);
                         break;
                     }
                     // Critical health first: a shield does not stop lethal damage on a 20% target.
@@ -1096,6 +1244,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         return ("Prayer of Healing", null);
                     if (!emergencyOnly && injured78Count >= 2 && CanCastHeal("Circle of Healing"))
                         return ("Circle of Healing", null);
+                    if (!emergencyOnly && inCombat && isTank && hp < 95.0 &&
+                        !hasAuraFromHealer("Prayer of Mending") && CanCastHeal("Prayer of Mending"))
+                        return ("Prayer of Mending", null);
                     if (inCombat &&
                         hp < (isTank ? 80.0 : 50.0) &&
                         !hasWeakenedSoul &&
@@ -1112,9 +1263,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Greater Heal"))
                         return ("Greater Heal", null);
                     if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Heal"))
-                        return ("Heal", null);
+                        return ("Heal", blockedSpell);
                     if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Lesser Heal"))
-                        return ("Lesser Heal", null);
+                        return ("Lesser Heal", blockedSpell);
                     break;
 
                 case WoWClass.Paladin:

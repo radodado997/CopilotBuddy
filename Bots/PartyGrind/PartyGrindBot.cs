@@ -3351,6 +3351,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                              SquadHealBridge.HasHealCandidate(SquadContext.GetLeaderStateSnapshot())),
                     new Action(ctx =>
                     {
+                        var me = StyxWoW.Me;
+                        if (me != null && !me.Combat &&
+                            (SquadContext.GetLeaderStateSnapshot()?.Phase == SquadPhase.Provisioning ||
+                             IsProvisioningTickNeeded()))
+                        {
+                            _dungeon.ResetEncounterScriptStallTracking();
+                            return RunStatus.Failure;
+                        }
                         _dungeonScriptTicked = true;
                         return TraceDungeonBranch("encounter-script", () => _dungeon.TryRunDungeonEncounterBehaviors() ? RunStatus.Success : RunStatus.Failure);
                     })
@@ -6667,6 +6675,31 @@ namespace CopilotBuddy.Bots.PartyGrind
                 form != ShapeshiftForm.SpiritOfRedemption && unit.HasAura(27827));
         }
 
+        internal static bool ShouldBlockRestForCompletionLoot(
+            bool awaitingCompletionLoot,
+            bool hasEligibleLoot,
+            bool hasPendingLootRetry) =>
+            awaitingCompletionLoot && (hasEligibleLoot || hasPendingLootRetry);
+
+        private static bool HasPendingCompletionLootRetry(long nowMs)
+        {
+            if (_pendingLootGuid != 0UL)
+            {
+                if (LootTargeting.Instance.AlreadyLooted.ContainsKey(_pendingLootGuid))
+                {
+                    ClearPendingLootState();
+                }
+                else if (_lastLootInteractSentUtcMs == 0L || nowMs - _lastLootInteractSentUtcMs <= 5000L)
+                {
+                    return true;
+                }
+            }
+
+            return LootRetry.Any(p => p.Value > nowMs &&
+                                      !LootTargeting.Instance.AlreadyLooted.ContainsKey(p.Key) &&
+                                      !Blacklist.Contains(p.Key));
+        }
+
         private bool IsRestingPhaseActive()
         {
             var me = StyxWoW.Me;
@@ -6676,7 +6709,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return false;
 
             var leader = SquadContext.GetLeaderStateSnapshot();
-            if (leader?.AwaitingCompletionLoot == true && FindEligibleLoot() != null)
+            if (ShouldBlockRestForCompletionLoot(
+                    leader?.AwaitingCompletionLoot == true,
+                    FindEligibleLoot() != null,
+                    HasPendingCompletionLootRetry(Environment.TickCount64)))
                 return false;
 
             bool partyMemberInCombat = HasLivingAllyInCombat(leader, me.Guid);
@@ -7230,7 +7266,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 }
                 else if (remainingLoot != false && openGuid != 0UL)
                 {
-                    LootRetry[openGuid] = Environment.TickCount64 + 10000L;
+                    long retryDelayMs = remainingLoot == true ? 2000L : 10000L;
+                    LootRetry[openGuid] = Environment.TickCount64 + retryDelayMs;
                 }
 
                 if (openGuid == _pendingLootGuid)

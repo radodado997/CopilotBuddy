@@ -215,11 +215,8 @@ namespace Singular.ClassSpecific.Priest
                             "Greater Heal",
                             ret => (WoWUnit)ret,
                             ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyGreaterHeal ||
+                                   ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyHeal ||
                                    (StyxWoW.Me.HasAura("Serendipity", 2) && ((WoWUnit)ret).HealthPercent < 82)),
-                        Spell.Heal(
-                            "Greater Heal",
-                            ret => (WoWUnit)ret,
-                            ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyHeal),
                         Spell.Heal(
                             "Heal",
                             ret => (WoWUnit)ret,

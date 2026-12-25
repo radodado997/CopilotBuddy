@@ -284,18 +284,23 @@ namespace Singular.ClassSpecific.Mage
                            (StyxWoW.Me.CurrentTarget.IsBoss() ||
                             (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 50) ||
                             GetEngagedInstanceUnits().Count() >= 3)),
+                Spell.BuffSelf("Arcane Torrent",
+                    ret => SpellManager.HasSpell("Arcane Torrent") && StyxWoW.Me.ManaPercent < 80),
                 Spell.BuffSelf("Cold Snap",
                     ret => SpellManager.HasSpell("Cold Snap") &&
                            StyxWoW.Me.CurrentTarget != null &&
                            StyxWoW.Me.CurrentTarget.IsBoss() &&
                            StyxWoW.Me.CurrentTarget.HealthPercent > 20 &&
-                           !StyxWoW.Me.HasAura("Icy Veins") &&
-                           SpellManager.HasSpell("Icy Veins") &&
-                           SpellManager.Spells["Icy Veins"].Cooldown),
+                           ((!StyxWoW.Me.HasAura("Icy Veins") &&
+                             SpellManager.HasSpell("Icy Veins") &&
+                             SpellManager.Spells["Icy Veins"].Cooldown) ||
+                            (HasMirrorImage &&
+                             SpellManager.Spells["Mirror Image"].Cooldown))),
 
                 Pet.CreateCastPetActionOnLocation(
                     "Freeze",
                     ret => StyxWoW.Me.CurrentTarget != null &&
+                           !StyxWoW.Me.CurrentTarget.IsBoss() &&
                            !StyxWoW.Me.Mounted &&
                            !StyxWoW.Me.ActiveAuras.ContainsKey("Fingers of Frost") &&
                            !StyxWoW.Me.CurrentTarget.HasAura("Freeze") &&
@@ -324,10 +329,6 @@ namespace Singular.ClassSpecific.Mage
                                               cluster != null &&
                                               o.Location.Distance(cluster.Location) < o.Radius;
                                    })),
-                        Spell.Cast("Cone of Cold", 
-                            ret => Clusters.GetClusterCount(StyxWoW.Me, 
-                                                            GetEngagedInstanceUnits(),
-                                                            ClusterType.Cone, 10f) >= 3),
                         Spell.CastOnGround("Blizzard",
                             ret =>
                             {
@@ -344,6 +345,10 @@ namespace Singular.ClassSpecific.Mage
                                 var cluster = Clusters.GetBestUnitForCluster(engaged, ClusterType.Radius, 8f);
                                 return cluster != null && Clusters.GetClusterCount(cluster, engaged, ClusterType.Radius, 8f) >= 3;
                             }),
+                        Spell.Cast("Cone of Cold", 
+                            ret => Clusters.GetClusterCount(StyxWoW.Me, 
+                                                            GetEngagedInstanceUnits(),
+                                                            ClusterType.Cone, 10f) >= 3),
                         Spell.Cast("Arcane Explosion",
                             ret => StyxWoW.Me.ManaPercent > 30 &&
                                    Clusters.GetClusterCount(StyxWoW.Me,

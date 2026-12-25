@@ -58,7 +58,70 @@ namespace Singular.ClassSpecific.Paladin
                                      p.DistanceSqr <= 30 * 30 &&
                                      p.InLineOfSpellSight &&
                                      !p.HasAura("Hand of Salvation") &&
+                                     !p.HasAura("Hand of Protection") &&
+                                     !p.HasAura("Hand of Sacrifice") &&
                                      Unit.NearbyUnfriendlyUnits.Any(u => u.Combat && u.CurrentTargetGuid == p.Guid));
+        }
+
+        private static WoWPlayer GetHandOfSacrificeTarget()
+        {
+            if (!StyxWoW.Me.IsInInstance || !StyxWoW.Me.IsInParty || StyxWoW.Me.HealthPercent < 75)
+                return null;
+
+            return Group.Healers
+                .FirstOrDefault(h => h != null &&
+                                     h.IsValid &&
+                                     h.IsAlive &&
+                                     !h.IsMe &&
+                                     h.HealthPercent <= 70 &&
+                                     h.DistanceSqr <= 30 * 30 &&
+                                     h.InLineOfSpellSight &&
+                                     !h.HasAura("Hand of Sacrifice") &&
+                                     !h.HasAura("Hand of Protection") &&
+                                     Unit.NearbyUnfriendlyUnits.Any(u => u.Combat && u.CurrentTargetGuid == h.Guid));
+        }
+
+        private static WoWPlayer GetHandOfProtectionTarget()
+        {
+            if (!StyxWoW.Me.IsInInstance || !StyxWoW.Me.IsInParty)
+                return null;
+
+            return StyxWoW.Me.PartyMembers
+                .FirstOrDefault(p => p != null &&
+                                     p.IsValid &&
+                                     p.IsAlive &&
+                                     !p.IsMe &&
+                                     !Group.Tanks.Contains(p) &&
+                                     p.HealthPercent <= 35 &&
+                                     p.DistanceSqr <= 30 * 30 &&
+                                     p.InLineOfSpellSight &&
+                                     !p.HasAura("Hand of Protection") &&
+                                     !Common.HasForbearanceLockout(p) &&
+                                     Unit.NearbyUnfriendlyUnits.Any(u => u.Combat && u.CurrentTargetGuid == p.Guid));
+        }
+
+        private static bool ShouldCastDivineSacrifice()
+        {
+            if (!SpellManager.HasSpell("Divine Sacrifice") ||
+                !StyxWoW.Me.IsInInstance ||
+                !StyxWoW.Me.IsInParty ||
+                StyxWoW.Me.HealthPercent < 70 ||
+                StyxWoW.Me.HasAura("Divine Sacrifice"))
+                return false;
+
+            return Unit.NearbyFriendlyPlayers.Count(p =>
+                       p.IsInMyPartyOrRaid && !p.IsMe && p.IsAlive && p.DistanceSqr <= 30 * 30 && p.HealthPercent < 60) >= 2 ||
+                   Group.Healers.Any(h =>
+                       h != null && h.IsValid && !h.IsMe && h.IsAlive && h.DistanceSqr <= 30 * 30 && h.HealthPercent < 55);
+        }
+
+        private static bool ShouldUseSealOfCommand()
+        {
+            int requiredTargets = StyxWoW.Me.HasAura("Seal of Command") ? 2 : 3;
+            return SpellManager.HasSpell("Seal of Command") &&
+                   StyxWoW.Me.ManaPercent >= 35 &&
+                   (StyxWoW.Me.CurrentTarget == null || !StyxWoW.Me.CurrentTarget.IsBoss()) &&
+                   Unit.NearbyUnfriendlyUnits.Count(u => u.Combat && u.Distance <= 8) >= requiredTargets;
         }
 
         private static Composite CreateProtSealBehavior()
@@ -66,18 +129,23 @@ namespace Singular.ClassSpecific.Paladin
             return new PrioritySelector(
                 Spell.BuffSelf("Seal of Wisdom",
                     ret => SpellManager.HasSpell("Seal of Wisdom") && StyxWoW.Me.ManaPercent < 20),
+                Spell.BuffSelf("Seal of Command",
+                    ret => ShouldUseSealOfCommand()),
                 Spell.BuffSelf("Seal of Vengeance",
-                    ret => SpellManager.HasSpell("Seal of Vengeance") &&
+                    ret => !ShouldUseSealOfCommand() &&
+                           SpellManager.HasSpell("Seal of Vengeance") &&
                            !SpellManager.HasSpell("Seal of Corruption") &&
-                           (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Vengeance", "Seal of Righteousness"))),
+                           (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Vengeance", "Seal of Righteousness", "Seal of Command"))),
                 Spell.BuffSelf("Seal of Corruption",
-                    ret => SpellManager.HasSpell("Seal of Corruption") &&
-                           (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Corruption", "Seal of Righteousness"))),
+                    ret => !ShouldUseSealOfCommand() &&
+                           SpellManager.HasSpell("Seal of Corruption") &&
+                           (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Corruption", "Seal of Righteousness", "Seal of Command"))),
                 Spell.BuffSelf("Seal of Righteousness",
-                    ret => SpellManager.HasSpell("Seal of Righteousness") &&
+                    ret => !ShouldUseSealOfCommand() &&
+                           SpellManager.HasSpell("Seal of Righteousness") &&
                            !SpellManager.HasSpell("Seal of Vengeance") &&
                            !SpellManager.HasSpell("Seal of Corruption") &&
-                           (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Righteousness")))
+                           (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Righteousness", "Seal of Command")))
                 );
         }
 
@@ -161,6 +229,14 @@ namespace Singular.ClassSpecific.Paladin
                         new Throttle(2, Spell.Cast("Hand of Salvation",
                             ret => GetSalvationTarget(),
                             ret => StyxWoW.Me.IsInInstance && StyxWoW.Me.Combat)),
+                        new Throttle(2, Spell.Cast("Hand of Protection",
+                            ret => GetHandOfProtectionTarget(),
+                            ret => SpellManager.HasSpell("Hand of Protection") && StyxWoW.Me.IsInInstance && StyxWoW.Me.Combat)),
+                        new Throttle(2, Spell.Cast("Hand of Sacrifice",
+                            ret => GetHandOfSacrificeTarget(),
+                            ret => SpellManager.HasSpell("Hand of Sacrifice") && StyxWoW.Me.IsInInstance && StyxWoW.Me.Combat)),
+                        new Throttle(2, Spell.BuffSelf("Divine Sacrifice",
+                            ret => ShouldCastDivineSacrifice())),
 
                         Common.CreatePaladinCombatSelfHeal(),
                         Common.CreatePaladinCleanseBehavior(),
@@ -171,7 +247,7 @@ namespace Singular.ClassSpecific.Paladin
                             new PrioritySelector(
                                 Spell.BuffSelf("Divine Plea", ret => SpellManager.HasSpell("Divine Plea") && StyxWoW.Me.ManaPercent < 75 && StyxWoW.Me.HealthPercent > 70),
                                 Spell.Cast("Hammer of the Righteous"),
-                                Spell.Cast("Consecration", ret => Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
+                                Spell.Cast("Consecration", ret => StyxWoW.Me.ManaPercent >= 15 && Unit.NearbyUnfriendlyUnits.Count(u => u.Distance <= 8) >= SingularSettings.Instance.Paladin.ProtConsecrationCount),
                                 Spell.Cast("Avenger's Shield", ret => !SingularSettings.Instance.Paladin.AvengersPullOnly &&
                                     CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanUseTankShieldOnTarget(StyxWoW.Me.CurrentTarget)),
                                 Spell.Cast("Holy Wrath", ret => Unit.NearbyUnfriendlyUnits.Any(u => u.IsUndeadOrDemon() && u.Distance <= 10)),
@@ -266,7 +342,7 @@ namespace Singular.ClassSpecific.Paladin
                     // WotLK: Ardent Defender is a passive talent, not an active cooldown (became active in Cata)
                     new Throttle(2, Spell.BuffSelf(
                         "Divine Protection",
-                        ret => StyxWoW.Me.HealthPercent <= System.Math.Min(SingularSettings.Instance.Paladin.DivineProtectionHealthProt, 35) &&
+                        ret => StyxWoW.Me.HealthPercent <= System.Math.Min(SingularSettings.Instance.Paladin.DivineProtectionHealthProt, 50) &&
                                !Common.HasDefensiveCooldownLockout(StyxWoW.Me)))
                     );
         }

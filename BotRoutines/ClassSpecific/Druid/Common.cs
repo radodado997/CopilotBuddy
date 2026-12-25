@@ -104,14 +104,14 @@ namespace Singular.ClassSpecific.Druid
         {
             return new PrioritySelector(
                 ctx =>
-                Group.Tanks.FirstOrDefault(t => !t.IsMe && t.Dead) ??
-                Group.Healers.FirstOrDefault(h => !h.IsMe && h.Dead),
+                Group.Tanks.FirstOrDefault(t => !t.IsMe && t.Dead && !t.IsGhost) ??
+                Group.Healers.FirstOrDefault(h => !h.IsMe && h.Dead && !h.IsGhost),
                 new Decorator(
                     ret => ret != null,
                     new PrioritySelector(
                         Spell.WaitForCast(true),
                         Movement.CreateMoveToLosBehavior(ret => (WoWPlayer)ret),
-                        new Decorator(ret => SingularSettings.Instance.Druid.CatRaidRezz,
+                        new Decorator(ret => SingularSettings.Instance.Druid.CatRaidRezz || Styx.PartyGrind.SquadContext.IsDungeonModeActive,
                                       Spell.Cast("Rebirth", ret => (WoWPlayer)ret)),
                         Movement.CreateMoveToTargetBehavior(true, 32f)))
                 );

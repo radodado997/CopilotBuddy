@@ -37,6 +37,7 @@ namespace Styx.Logic.BehaviorTree
 		private static ActionRunCoroutine? _composite0;
 		private static bool _onTaxi; // HB 6.2.3 bool_2: tracks taxi state across ticks
 		private static bool _paused; // HB 6.2.3 bool_3: tracks whether pause event has fired
+		private static bool _loggedNotInGame;
 
 		// HB 6.2.3: Win32 imports for minimization guard
 		[DllImport("user32.dll", SetLastError = true)]
@@ -269,8 +270,15 @@ namespace Styx.Logic.BehaviorTree
 		private static async Task<bool> InGameCheckAsync()
 		{
 			if (StyxWoW.IsInWorld)
+			{
+				_loggedNotInGame = false;
 				return false; // in game → don't skip
-			Logging.Write("Not in game");
+			}
+			if (!_loggedNotInGame)
+			{
+				_loggedNotInGame = true;
+				Logging.Write("Not in game");
+			}
 			return true; // not in game → skip tick
 		}
 

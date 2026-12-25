@@ -925,6 +925,16 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void SquadDungeonService_EventBoss_IsExcludedFromEmptyArrivalAutoMarkDead()
+        {
+            Assert.True(SquadDungeonService.IsEventBoss(28234U));
+            Assert.False(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(28234U));
+
+            Assert.False(SquadDungeonService.IsEventBoss(27978U));
+            Assert.True(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(27978U));
+        }
+
+        [Fact]
         public void SquadDungeonService_AltBossNavTarget_KeepsBreadcrumbProgressAndOnlyEndsAtTheEncounterEndpoint()
         {
             var firstCrumb = new WoWPoint(100f, 100f, 0f);

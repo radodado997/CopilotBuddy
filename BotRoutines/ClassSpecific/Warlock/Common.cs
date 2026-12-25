@@ -16,8 +16,9 @@ namespace Singular.ClassSpecific.Warlock
 {
     public class Common
     {
-        // All WotLK healthstone item entry IDs (Minor/Lesser/Healthstone/Greater/Major/Fel/Demonic ranks)
-        private static readonly uint[] HealthstoneEntries = { 5512, 5511, 5509, 5510, 9421, 22103, 36892, 36893, 36894, 36895 };
+        // All WotLK healthstone item entry IDs (Minor/Lesser/Healthstone/Greater/Major/Fel ranks)
+        private static readonly uint[] HealthstoneEntries = { 5512, 5511, 5509, 5510, 9421, 22103, 36892, 36893, 36894 };
+        private static readonly uint[] SoulstoneEntries = { 5232, 16892, 16893, 16895, 16896, 22116, 36895 };
         internal const uint SoulShardEntry = 6265;
 
         internal static int SoulShardCount
@@ -42,7 +43,7 @@ namespace Singular.ClassSpecific.Warlock
         {
             get
             {
-                return SoulShardCount >= 2 && !StyxWoW.Me.CarriedItems.Any(i => i.ItemSpells.Any(s => s.ActualSpell != null && s.ActualSpell.Name == "Soulstone Resurrection"));
+                return SoulShardCount >= 2 && !StyxWoW.Me.CarriedItems.Any(i => i != null && SoulstoneEntries.Contains(i.Entry));
             }
         }
 

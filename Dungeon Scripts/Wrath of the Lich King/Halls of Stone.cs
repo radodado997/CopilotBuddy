@@ -101,10 +101,18 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                 ctx =>
                 {
                     floor = ObjectManager.GetObjectsOfType<WoWGameObject>().FirstOrDefault(o => o.Entry == 191527);
+                    bool hasTribunalChest = ObjectManager.GetObjectsOfType<WoWGameObject>().Any(o => o.Entry == 190586);
                     chest = ObjectManager.GetObjectsOfType<WoWGameObject>().FirstOrDefault(o => o.Entry == 190586 && o.CanUse());
                     brann = ObjectManager.GetObjectsOfType<WoWUnit>().FirstOrDefault(u => u.Entry == 28070);
+                    if (brann != null && brann.Location.DistanceSqr(brannOriginalLoc) < 10 * 10)
+                    {
+                        _escortedBranToEncounter = false;
+                        _tribunalEventFinished = false;
+                    }
                     if (!_escortedBranToEncounter && brann != null)
                         _escortedBranToEncounter = brann.Location.DistanceSqr(brannEncounterEntranceLoc) < 5 * 5;
+                    if (hasTribunalChest || (brann != null && brann.Location.DistanceSqr(brannEncounterFinishedLoc) < 5 * 5))
+                        _tribunalEventFinished = true;
                     return ctx;
                 },
                 new Decorator(
@@ -139,13 +147,13 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                             ctx => brann == null && StyxWoW.Me.Location.DistanceSqr(brannEncounterEntranceLoc) > 50 * 50 && StyxWoW.Me.IsTank(),
                             new Action(ctx => ScriptHelpers.MoveTankTo(brannEncounterEntranceLoc))),
                         new Decorator(
-                            ctx => brann == null && StyxWoW.Me.Location.DistanceSqr(brannEncounterEntranceLoc) <= 15 * 15 && BossManager.CurrentBoss != null && BossManager.CurrentBoss.Entry == 28234,
+                            ctx => _tribunalEventFinished && brann == null && StyxWoW.Me.Location.DistanceSqr(brannEncounterEntranceLoc) <= 15 * 15 && BossManager.CurrentBoss != null && BossManager.CurrentBoss.Entry == 28234,
                             new Action(ctx => BossManager.CurrentBoss.MarkAsDead())),
                         ScriptHelpers.CreateRunAwayFromBad(ctx => (StyxWoW.Me.IsTank() && !StyxWoW.Me.IsActuallyInCombat) || StyxWoW.Me.IsFollower(), 10, 28265), // Searing Gaze
                         ScriptHelpers.CreateRunAwayFromBad(ctx => (StyxWoW.Me.IsTank() && !StyxWoW.Me.IsActuallyInCombat) || StyxWoW.Me.IsFollower(), 13, 28237), // Dark Matter Target 
 
                         new Decorator(
-                            ctx => StyxWoW.Me.IsTank() && Targeting.Instance.FirstUnit == null && brann != null,
+                            ctx => StyxWoW.Me.IsTank() && !StyxWoW.Me.IsActuallyInCombat && Targeting.Instance.FirstUnit == null && brann != null,
                             new ActionAlwaysSucceed()) // don't go anywhere.
                         )),
                 new Decorator(
@@ -155,6 +163,7 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
         }
 
         private bool _escortedBranToEncounter;
+        private bool _tribunalEventFinished;
 
         WoWUnit _sjonnirTheIronshaper;
 
