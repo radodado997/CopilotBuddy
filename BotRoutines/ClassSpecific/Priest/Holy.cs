@@ -128,9 +128,13 @@ namespace Singular.ClassSpecific.Priest
                         Spell.BuffSelf("Fade", ret => (StyxWoW.Me.IsInParty || StyxWoW.Me.IsInRaid) && StyxWoW.Me.Combat && StyxWoW.Me.CurrentMap.IsInstance && Targeting.GetAggroOnMeWithin(StyxWoW.Me.Location, 30) > 0),
 
                         Spell.BuffSelf("Desperate Prayer", ret => StyxWoW.Me.HealthPercent <= 50),
-                        Spell.Buff("Guardian Spirit",
+                        new Throttle(3, Spell.Buff("Guardian Spirit",
                             ret => (WoWUnit)ret,
-                            ret => ((WoWUnit)ret).HealthPercent <= 25),
+                            ret => ((WoWUnit)ret).IsAlive &&
+                                   !((WoWUnit)ret).HasAura("Guardian Spirit") &&
+                                   SpellManager.CanCast("Guardian Spirit", (WoWUnit)ret) &&
+                                   ((Group.Tanks.Contains((WoWUnit)ret) && ((WoWUnit)ret).HealthPercent <= 45) ||
+                                    ((WoWUnit)ret).HealthPercent <= 25))),
                         Spell.Heal(
                             "Binding Heal",
                             ret => (WoWUnit)ret,
@@ -211,11 +215,8 @@ namespace Singular.ClassSpecific.Priest
                             "Greater Heal",
                             ret => (WoWUnit)ret,
                             ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyGreaterHeal ||
+                                   ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyHeal ||
                                    (StyxWoW.Me.HasAura("Serendipity", 2) && ((WoWUnit)ret).HealthPercent < 82)),
-                        Spell.Heal(
-                            "Greater Heal",
-                            ret => (WoWUnit)ret,
-                            ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyHeal),
                         Spell.Heal(
                             "Heal",
                             ret => (WoWUnit)ret,

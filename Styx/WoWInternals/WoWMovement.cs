@@ -317,12 +317,43 @@ namespace Styx.WoWInternals
 		// Without this guard, calling CTM ~13x/sec to the same destination
 		// resets WoW's internal movement state machine each time, preventing
 		// smooth turns and causing the character to walk straight.
+		internal static bool TryTransformWorldToLocal(WoWPoint worldPos, Matrix4x4 worldMatrix, out WoWPoint localPos)
+		{
+			if (!Matrix4x4.Invert(worldMatrix, out Matrix4x4 inv))
+			{
+				localPos = worldPos;
+				return false;
+			}
+			Vector3 transformed = Vector3.Transform(new Vector3(worldPos.X, worldPos.Y, worldPos.Z), inv);
+			if (!float.IsFinite(transformed.X) || !float.IsFinite(transformed.Y) || !float.IsFinite(transformed.Z))
+			{
+				localPos = worldPos;
+				return false;
+			}
+			localPos = new WoWPoint(transformed.X, transformed.Y, transformed.Z);
+			return true;
+		}
+
+		private static bool TryTransformToTransportLocal(WoWPoint worldPos, WoWGameObject? transport, out WoWPoint localPos)
+		{
+			if (transport == null)
+			{
+				localPos = worldPos;
+				return true;
+			}
+			return TryTransformWorldToLocal(worldPos, transport.GetWorldMatrix(), out localPos);
+		}
+
 		public static void ClickToMove(WoWPoint destination)
 		{
 			ClickToMoveInfoStruct ctmInfo = ClickToMoveInfo;
+			LocalPlayer? me = ObjectManager.Me;
+			bool hasComparePos = TryTransformToTransportLocal(destination, me?.Transport, out WoWPoint comparePos);
 			if (!ctmInfo.IsClickMoving
-				|| (double)destination.DistanceSqr(ctmInfo.ClickPos) > 0.05
-				|| !ObjectManager.Me.IsMoving)
+				|| !hasComparePos
+				|| (double)comparePos.DistanceSqr(ctmInfo.ClickPos) > 0.05
+				|| me == null
+				|| !me.IsMoving)
 			{
 				CallClickToMove(ClickToMoveType.Move, 0UL, destination, 0f);
 			}
@@ -385,11 +416,16 @@ namespace Styx.WoWInternals
 			WoWGameObject? transport = ObjectManager.Me?.Transport;
 			if (transport != null)
 			{
-				Matrix worldMatrix = transport.GetWorldMatrix();
-				Matrix4x4.Invert((Matrix4x4)worldMatrix, out Matrix4x4 inv);
-				Vector3 vec = new Vector3(clickPos.X, clickPos.Y, clickPos.Z);
-				Vector3 transformed = Vector3.Transform(vec, inv);
-				clickPos = new WoWPoint(transformed.X, transformed.Y, transformed.Z);
+				if (!TryTransformToTransportLocal(clickPos, transport, out WoWPoint localClickPos))
+				{
+					if (clickToMoveType == ClickToMoveType.Move || clickToMoveType == ClickToMoveType.AttackPosition)
+					{
+						Logging.WriteDebug("[CTM] ERROR: Transport matrix invalid for {0}, aborting CTM", transport.Entry);
+						return;
+					}
+					localClickPos = WoWPoint.Zero;
+				}
+				clickPos = localClickPos;
 			}
 
 			using (AllocatedMemory allocatedMemory = new AllocatedMemory(20))

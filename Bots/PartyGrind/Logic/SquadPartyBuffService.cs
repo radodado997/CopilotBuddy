@@ -106,6 +106,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static bool ShouldApplyFocusRaidMarker(ulong localTargetGuid, ulong targetGuid, bool isReservedForCc) =>
+            targetGuid != 0UL && localTargetGuid == targetGuid && !isReservedForCc;
+
         /// <summary>
         /// Throttled Coordinator Raid Target Marker assignment:
         /// Skull (8) on FocusTarget, Cross (7) on SecondaryTarget,
@@ -130,16 +133,28 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool prepullCcAvailable = leader.Members?.Any(member =>
                 member.KnownCrowdControlSpells?.Count > 0) == true;
 
-            // Mark current combat focus target (Skull = 8) when targeted
-            if (leader.FocusTargetGuid != 0 && StyxWoW.Me.CurrentTargetGuid == leader.FocusTargetGuid)
+            ulong localTargetGuid;
+            using (StyxWoW.Memory.TemporaryCacheState(false))
+                localTargetGuid = StyxWoW.Me.LocalTargetGuid;
+
+            bool focusReserved = leader.FocusTargetGuid != 0 &&
+                (SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(leader.FocusTargetGuid) ||
+                 SquadCombatCrowdControl.IsTargetReservedForCombatCc(leader.FocusTargetGuid));
+            if (ShouldApplyFocusRaidMarker(localTargetGuid, leader.FocusTargetGuid, focusReserved))
             {
-                Lua.DoString("if UnitExists('target') and GetRaidTargetIndex('target') ~= 8 then SetRaidTarget('target', 8) end");
+                string expectedGuid = "0X" + leader.FocusTargetGuid.ToString("X16");
+                Lua.DoString($"if string.upper(UnitGUID('target') or '') == '{expectedGuid}' and GetRaidTargetIndex('target') ~= 8 then SetRaidTarget('target', 8) end");
             }
-            else if (!prepullCcAvailable && leader.SecondaryTargetGuid != 0 &&
-                leader.SecondaryTargetGuid != leader.FocusTargetGuid &&
-                StyxWoW.Me.CurrentTargetGuid == leader.SecondaryTargetGuid)
+            else if (!prepullCcAvailable && leader.SecondaryTargetGuid != leader.FocusTargetGuid)
             {
-                Lua.DoString("if UnitExists('target') and GetRaidTargetIndex('target') ~= 7 then SetRaidTarget('target', 7) end");
+                bool secondaryReserved = leader.SecondaryTargetGuid != 0 &&
+                    (SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(leader.SecondaryTargetGuid) ||
+                     SquadCombatCrowdControl.IsTargetReservedForCombatCc(leader.SecondaryTargetGuid));
+                if (ShouldApplyFocusRaidMarker(localTargetGuid, leader.SecondaryTargetGuid, secondaryReserved))
+                {
+                    string expectedGuid = "0X" + leader.SecondaryTargetGuid.ToString("X16");
+                    Lua.DoString($"if string.upper(UnitGUID('target') or '') == '{expectedGuid}' and GetRaidTargetIndex('target') ~= 7 then SetRaidTarget('target', 7) end");
+                }
             }
         }
 
@@ -360,11 +375,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static bool PrefersWisdomBlessing(SquadRole role, WoWClass targetClass) =>
+            role == SquadRole.Healer ||
+            role == SquadRole.HybridOffHeal ||
+            targetClass is WoWClass.Mage or WoWClass.Priest or WoWClass.Warlock ||
+            (role == SquadRole.DpsRanged && targetClass is WoWClass.Druid or WoWClass.Shaman);
+
         internal static IReadOnlyList<string> BlessingPreferenceFor(SquadRole role, WoWClass targetClass)
         {
             if (role == SquadRole.TankLeader)
                 return new[] { "Blessing of Sanctuary", "Blessing of Kings", "Blessing of Might", "Blessing of Wisdom" };
-            if (role == SquadRole.Healer || targetClass is WoWClass.Mage or WoWClass.Priest or WoWClass.Warlock)
+            if (PrefersWisdomBlessing(role, targetClass))
                 return new[] { "Blessing of Wisdom", "Blessing of Kings", "Blessing of Sanctuary", "Blessing of Might" };
             return new[] { "Blessing of Might", "Blessing of Kings", "Blessing of Sanctuary", "Blessing of Wisdom" };
         }
@@ -550,7 +571,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 if (role == SquadRole.TankLeader)
                     return new[] { "Blessing of Sanctuary", "Blessing of Kings", "Blessing of Might" }.FirstOrDefault(SpellManager.HasSpell) ?? string.Empty;
-                if (role == SquadRole.Healer || targetClass is WoWClass.Mage or WoWClass.Priest or WoWClass.Warlock)
+                if (PrefersWisdomBlessing(role, targetClass))
                     return SpellManager.HasSpell("Blessing of Wisdom") ? "Blessing of Wisdom" : "Blessing of Kings";
                 return SpellManager.HasSpell("Blessing of Might") ? "Blessing of Might" : "Blessing of Kings";
             }

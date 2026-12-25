@@ -272,6 +272,31 @@ namespace CopilotBuddy.PartyGrind.Tests
             var melee = SquadPartyBuffService.SelectBlessingAssignment(SquadRole.DpsMelee, WoWClass.Rogue, known);
             Assert.Equal(0, melee.CasterIndex);
             Assert.Equal("Blessing of Might", melee.SpellName);
+
+            var balanceDruid = SquadPartyBuffService.SelectBlessingAssignment(SquadRole.DpsRanged, WoWClass.Druid, known);
+            Assert.Equal(0, balanceDruid.CasterIndex);
+            Assert.Equal("Blessing of Wisdom", balanceDruid.SpellName);
+
+            var eleShaman = SquadPartyBuffService.SelectBlessingAssignment(SquadRole.DpsRanged, WoWClass.Shaman, known);
+            Assert.Equal(0, eleShaman.CasterIndex);
+            Assert.Equal("Blessing of Wisdom", eleShaman.SpellName);
+
+            var hybridOffHeal = SquadPartyBuffService.SelectBlessingAssignment(SquadRole.HybridOffHeal, WoWClass.Druid, known);
+            Assert.Equal(0, hybridOffHeal.CasterIndex);
+            Assert.Equal("Blessing of Wisdom", hybridOffHeal.SpellName);
+
+            var feralDruid = SquadPartyBuffService.SelectBlessingAssignment(SquadRole.DpsMelee, WoWClass.Druid, known);
+            Assert.Equal(0, feralDruid.CasterIndex);
+            Assert.Equal("Blessing of Might", feralDruid.SpellName);
+        }
+
+        [Fact]
+        public void ShouldApplyFocusRaidMarker_RequiresMatchingLocalTargetAndNoCcReservation()
+        {
+            Assert.True(SquadPartyBuffService.ShouldApplyFocusRaidMarker(500UL, 500UL, false));
+            Assert.False(SquadPartyBuffService.ShouldApplyFocusRaidMarker(501UL, 500UL, false));
+            Assert.False(SquadPartyBuffService.ShouldApplyFocusRaidMarker(500UL, 500UL, true));
+            Assert.False(SquadPartyBuffService.ShouldApplyFocusRaidMarker(0UL, 0UL, false));
         }
 
         [Fact]
@@ -897,6 +922,16 @@ namespace CopilotBuddy.PartyGrind.Tests
             var talkComposite = Assert.IsType<TreeSharp.Decorator>(
                 global::Bots.DungeonBuddy.Helpers.ScriptHelpers.CreateTalkToNpc(999999));
             Assert.IsType<TreeSharp.PrioritySelector>(talkComposite.DecoratedChild);
+        }
+
+        [Fact]
+        public void SquadDungeonService_EventBoss_IsExcludedFromEmptyArrivalAutoMarkDead()
+        {
+            Assert.True(SquadDungeonService.IsEventBoss(28234U));
+            Assert.False(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(28234U));
+
+            Assert.False(SquadDungeonService.IsEventBoss(27978U));
+            Assert.True(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(27978U));
         }
 
         [Fact]

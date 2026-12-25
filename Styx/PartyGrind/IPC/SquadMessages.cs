@@ -11,10 +11,29 @@ namespace Styx.PartyGrind.IPC
     /// </summary>
     public static class SquadJson
     {
+        private sealed class FiniteFloatConverter : JsonConverter<float>
+        {
+            public override float Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+                reader.GetSingle();
+
+            public override void Write(Utf8JsonWriter writer, float value, JsonSerializerOptions options) =>
+                writer.WriteNumberValue(float.IsFinite(value) ? value : 0f);
+        }
+
+        private sealed class FiniteDoubleConverter : JsonConverter<double>
+        {
+            public override double Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+                reader.GetDouble();
+
+            public override void Write(Utf8JsonWriter writer, double value, JsonSerializerOptions options) =>
+                writer.WriteNumberValue(double.IsFinite(value) ? value : 0d);
+        }
+
         public static readonly JsonSerializerOptions Options = new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true,
-            WriteIndented = false
+            WriteIndented = false,
+            Converters = { new FiniteFloatConverter(), new FiniteDoubleConverter() }
         };
 
         public const int MaxFrameCharacters = 262144;

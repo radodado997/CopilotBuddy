@@ -74,8 +74,32 @@ namespace Singular.Helpers
             return CreateFaceTargetBehavior(ret => StyxWoW.Me.CurrentTarget);
         }
 
+        public static bool ShouldIssueFaceCommand(
+            ulong lastTargetGuid,
+            float lastFacing,
+            long lastIssueMs,
+            ulong targetGuid,
+            float neededFacing,
+            long nowMs,
+            long throttleMs = 250L,
+            float angleThresholdRadians = 0.17453292f)
+        {
+            if (lastIssueMs == 0 || lastTargetGuid != targetGuid)
+                return true;
+            if (nowMs - lastIssueMs >= throttleMs)
+                return true;
+            float delta = Math.Abs(neededFacing - lastFacing);
+            if (delta > Math.PI)
+                delta = (float)(2.0 * Math.PI) - delta;
+            return delta > angleThresholdRadians;
+        }
+
         public static Composite CreateFaceTargetBehavior(UnitSelectionDelegate toUnit)
         {
+            ulong lastTargetGuid = 0UL;
+            float lastFacing = 0f;
+            long lastIssueMs = 0L;
+
             return new Decorator(
                 ret =>
                 !SingularSettings.Instance.DisableAllMovement && toUnit != null && toUnit(ret) != null && 
@@ -84,7 +108,15 @@ namespace Singular.Helpers
                 new Action(ret =>
                                {
                                    WoWUnit unit = toUnit(ret);
-                                   unit.Face();
+                                   float neededFacing = WoWMathHelper.CalculateNeededFacing(StyxWoW.Me.Location, unit.Location);
+                                   long nowMs = Environment.TickCount64;
+                                   if (ShouldIssueFaceCommand(lastTargetGuid, lastFacing, lastIssueMs, unit.Guid, neededFacing, nowMs))
+                                   {
+                                       unit.Face();
+                                       lastTargetGuid = unit.Guid;
+                                       lastFacing = neededFacing;
+                                       lastIssueMs = nowMs;
+                                   }
 
                                    // Prevent lower-priority cast actions from firing while still turning.
                                    // This mirrors newer Singular behavior and avoids visible cast-spam on behind targets.

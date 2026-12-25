@@ -37,6 +37,8 @@ namespace CopilotBuddy.PartyGrind.Tests
                 isInWorld: true, proposalSucceeded: true, postProposalTimerFinished: true));
             Assert.True(LfgManager.ShouldHandleProposalFailed(
                 isInWorld: true, proposalSucceeded: false, postProposalTimerFinished: false));
+            Assert.False(LfgManager.ShouldHandleProposalFailed(
+                isInWorld: true, proposalSucceeded: false, postProposalTimerFinished: false, isInInstance: true));
         }
 
         private static SquadSettings CreateLfgSettings(SquadDungeonEntryMode mode = SquadDungeonEntryMode.LfgRandomNormal) =>

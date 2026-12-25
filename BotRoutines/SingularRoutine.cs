@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Reflection;
 
@@ -240,6 +240,7 @@ namespace Singular
                     new Decorator(
                     ret => !IsMounted && !Me.IsOnTransport && !SingularSettings.Instance.DisableNonCombatBehaviors,
                         new LockSelector(
+                            Item.CreateUseAlchemyBuffsBehavior(),
                             _preCombatBuffsBehavior));
             }
 
@@ -248,9 +249,9 @@ namespace Singular
                 _combatBuffsBehavior = new Decorator(
                     ret => !IsMounted && !Me.IsOnTransport,
                     new LockSelector(
-                    //Item.CreateUseAlchemyBuffsBehavior(),
+                        Item.CreateUseAlchemyBuffsBehavior(),
                         Item.CreateUseTrinketsBehavior(),
-                    //Item.CreateUsePotionAndHealthstone(SingularSettings.Instance.PotionHealth, SingularSettings.Instance.PotionMana),
+                        Item.CreateUsePotionAndHealthstone(SingularSettings.Instance.PotionHealth, SingularSettings.Instance.PotionMana),
                         Singular.ClassSpecific.Generic.CreateRacialBehaviour(),
                         _combatBuffsBehavior)
                     );

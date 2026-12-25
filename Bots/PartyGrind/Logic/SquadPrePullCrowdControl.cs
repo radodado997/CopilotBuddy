@@ -37,7 +37,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static readonly Dictionary<ulong, (int Marker, long ExpiresUtcMs)> ObservedMarkers = new();
         private static readonly Dictionary<ulong, (int Marker, long SinceUtcMs)> OwnMarkers = new();
         private static readonly Dictionary<ulong, (int Marker, long SentUtcMs)> MarkerSetAttempts = new();
+        private static readonly Dictionary<ulong, long> MarkerSetBackoffUntilUtcMs = new();
         private const long MarkerSetRetryThrottleMs = 900L;
+        private const long PendingMarkerWindowMs = 600L;
+        private const long MarkerSetFailureBackoffMs = 1500L;
         private static readonly Dictionary<ulong, long> CastAttemptUtcMs = new();
         private static readonly Dictionary<ulong, long> MarkerWaitStartedUtcMs = new();
         private static readonly HashSet<(ulong FocusGuid, ulong TargetGuid)> ExpiredMarkerBarrierKeys = new();
@@ -55,6 +58,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static readonly HashSet<ulong> LastReservedTargetGuids = new();
         private static readonly HashSet<ulong> LastReservedBreakableTargetGuids = new();
         private static long _lastReservedUpdatedUtcMs;
+        private static ulong _pendingMarkerTargetGuid;
+        private static long _pendingMarkerUntilUtcMs;
         private static ulong _lastBarrierFocusGuid;
         private const long MarkerCacheMs = 250L;
         private const long MarkerAuthorityCacheMs = 500L;
@@ -76,6 +81,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ObservedMarkers.Clear();
             OwnMarkers.Clear();
             MarkerSetAttempts.Clear();
+            MarkerSetBackoffUntilUtcMs.Clear();
             CastAttemptUtcMs.Clear();
             MarkerWaitStartedUtcMs.Clear();
             ExpiredMarkerBarrierKeys.Clear();
@@ -85,6 +91,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             LastReservedTargetGuids.Clear();
             LastReservedBreakableTargetGuids.Clear();
             _lastReservedUpdatedUtcMs = 0;
+            _pendingMarkerTargetGuid = 0;
+            _pendingMarkerUntilUtcMs = 0;
             _lastBarrierFocusGuid = 0;
             _markerAuthorityCache = default;
             ClearLocalCastState();
@@ -408,6 +416,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var markerBarrierKey = (focusGuid, target.Guid);
             if (coordinatorCanMark)
             {
+                if (SquadContext.IsCoordinator && _pendingMarkerTargetGuid != 0 &&
+                    now < _pendingMarkerUntilUtcMs && target.Guid != _pendingMarkerTargetGuid)
+                    return true;
                 int marker = ReadMarker(target, fresh: false);
                 if (marker != local.Marker)
                 {
@@ -415,51 +426,72 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         IsWaitBarrierExpired(MarkerWaitStartedUtcMs, focusGuid, now);
                     if (marker != 0)
                     {
-                        Trace("marker-conflict:" + me.Guid,
-                            "member={0} action=hold reason=marker-conflict target={1}:{2} currentMarker={3} wantedMarker={4}",
-                            me.Name, target.Name, target.Guid, marker, local.Marker);
-                        if (!barrierExpired)
-                            return true;
-                    }
-                    else if (!SquadContext.IsCoordinator)
-                    {
-                        Trace("marker-await:" + me.Guid,
-                            "member={0} action=hold reason=await-coordinator-marker target={1}:{2} wantedMarker={3}",
-                            me.Name, target.Name, target.Guid, local.Marker);
-                        if (!barrierExpired)
-                            return true;
-                    }
-                    else
-                    {
-                        if (SetMarker(target, local.Marker, out bool markerConfirmed))
+                        int freshMarker = ReadMarker(target, fresh: true);
+                        if (freshMarker == local.Marker)
                         {
                             OwnMarkers[target.Guid] = (local.Marker, now);
-                            if (markerConfirmed)
-                            {
-                                MarkerWaitStartedUtcMs.Remove(focusGuid);
-                                ExpiredMarkerBarrierKeys.Remove(markerBarrierKey);
-                                Trace("marker-set:" + me.Guid,
-                                    "member={0} action=marker-set target={1}:{2} marker={3}",
-                                    me.Name, target.Name, target.Guid, local.Marker);
-                                return true;
-                            }
+                            MarkerWaitStartedUtcMs.Remove(focusGuid);
+                            ExpiredMarkerBarrierKeys.Remove(markerBarrierKey);
+                            marker = freshMarker;
+                        }
+                        else if (freshMarker != 0)
+                        {
+                            Trace("marker-conflict:" + me.Guid,
+                                "member={0} action=hold reason=marker-conflict target={1}:{2} currentMarker={3} wantedMarker={4}",
+                                me.Name, target.Name, target.Guid, freshMarker, local.Marker);
                             if (!barrierExpired)
                                 return true;
                         }
                         else
                         {
-                            Trace("marker-failed:" + me.Guid,
-                                "member={0} action=hold reason=marker-set-failed target={1}:{2} wantedMarker={3}",
+                            marker = 0;
+                        }
+                    }
+                    if (marker == 0 && marker != local.Marker)
+                    {
+                        if (!SquadContext.IsCoordinator)
+                        {
+                            Trace("marker-await:" + me.Guid,
+                                "member={0} action=hold reason=await-coordinator-marker target={1}:{2} wantedMarker={3}",
                                 me.Name, target.Name, target.Guid, local.Marker);
                             if (!barrierExpired)
                                 return true;
                         }
+                        else
+                        {
+                            if (SetMarker(target, local.Marker, out bool markerConfirmed))
+                            {
+                                OwnMarkers[target.Guid] = (local.Marker, now);
+                                if (markerConfirmed)
+                                {
+                                    MarkerWaitStartedUtcMs.Remove(focusGuid);
+                                    ExpiredMarkerBarrierKeys.Remove(markerBarrierKey);
+                                    Trace("marker-set:" + me.Guid,
+                                        "member={0} action=marker-set target={1}:{2} marker={3}",
+                                        me.Name, target.Name, target.Guid, local.Marker);
+                                    return true;
+                                }
+                                if (!barrierExpired)
+                                    return true;
+                            }
+                            else
+                            {
+                                Trace("marker-failed:" + me.Guid,
+                                    "member={0} action=hold reason=marker-set-failed target={1}:{2} wantedMarker={3}",
+                                    me.Name, target.Name, target.Guid, local.Marker);
+                                if (!barrierExpired)
+                                    return true;
+                            }
+                        }
                     }
 
-                    ExpiredMarkerBarrierKeys.Add(markerBarrierKey);
-                    Trace("marker-timeout-continue:" + me.Guid,
-                        "member={0} action=continue reason=marker-timeout-without-assignment-icon target={1}:{2}",
-                        me.Name, target.Name, target.Guid);
+                    if (marker != local.Marker)
+                    {
+                        ExpiredMarkerBarrierKeys.Add(markerBarrierKey);
+                        Trace("marker-timeout-continue:" + me.Guid,
+                            "member={0} action=continue reason=marker-timeout-without-assignment-icon target={1}:{2}",
+                            me.Name, target.Name, target.Guid);
+                    }
                 }
                 else
                 {
@@ -826,6 +858,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (reservedTarget != null && reservedTarget.IsValid && !reservedTarget.Dead &&
                         reservedTarget.Guid != focusGuid &&
                         !SquadTankBridge.IsExcludedNexusFrayerUnit(reservedTarget) &&
+                        !SquadTankBridge.IsTrivialDungeonSwarmUnit(reservedTarget) &&
                         !SquadTankBridge.IsRegeneratingNexusFrayerUnit(reservedTarget) &&
                         !SquadTankBridge.IsNexusSeedPodUnit(reservedTarget) &&
                         IsCompatibleTargetAtDistance(actor.Member.Class, actor.Spell, reservedTarget.CreatureType,
@@ -1035,9 +1068,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (Assignment assignment in plan)
             {
+                if (_pendingMarkerTargetGuid != 0 && now < _pendingMarkerUntilUtcMs &&
+                    assignment.TargetGuid != _pendingMarkerTargetGuid)
+                    continue;
+                if (MarkerSetBackoffUntilUtcMs.TryGetValue(assignment.TargetGuid, out long backoffUntil) &&
+                    now < backoffUntil)
+                    continue;
                 WoWUnit? target = ObjectManager.GetObjectByGuid<WoWUnit>(assignment.TargetGuid);
                 if (target == null || !target.IsValid || target.Dead ||
-                    SquadTankBridge.IsExcludedNexusFrayerUnit(target))
+                    SquadTankBridge.IsExcludedNexusFrayerUnit(target) ||
+                    SquadTankBridge.IsTrivialDungeonSwarmUnit(target))
+                    continue;
+                if (StyxWoW.Me == null || target.Location.Distance(StyxWoW.Me.Location) > 40f)
                     continue;
 
                 int currentMarker = ReadMarker(target, fresh: false);
@@ -1045,19 +1087,33 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
                 if (currentMarker != 0)
                 {
-                    Trace("coordinator-marker-conflict:" + target.Guid,
-                        "member={0} action=hold reason=marker-conflict target={1}:{2} currentMarker={3} wantedMarker={4}",
-                        StyxWoW.Me?.Name ?? "Coordinator", target.Name, target.Guid, currentMarker, assignment.Marker);
-                    continue;
+                    int freshMarker = ReadMarker(target, fresh: true);
+                    if (freshMarker == assignment.Marker)
+                    {
+                        OwnMarkers[target.Guid] = (assignment.Marker, now);
+                        continue;
+                    }
+                    if (freshMarker != 0)
+                    {
+                        Trace("coordinator-marker-conflict:" + target.Guid,
+                            "member={0} action=hold reason=marker-conflict target={1}:{2} currentMarker={3} wantedMarker={4}",
+                            StyxWoW.Me?.Name ?? "Coordinator", target.Name, target.Guid, freshMarker, assignment.Marker);
+                        continue;
+                    }
                 }
 
                 if (!SetMarker(target, assignment.Marker, out bool markerConfirmed))
                 {
+                    long failNow = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    if (_pendingMarkerTargetGuid == target.Guid && failNow < _pendingMarkerUntilUtcMs)
+                        break;
+                    MarkerSetBackoffUntilUtcMs[target.Guid] = failNow + MarkerSetFailureBackoffMs;
                     Trace("coordinator-marker-failed:" + target.Guid,
                         "member={0} action=hold reason=marker-set-failed target={1}:{2} wantedMarker={3}",
                         StyxWoW.Me?.Name ?? "Coordinator", target.Name, target.Guid, assignment.Marker);
                     continue;
                 }
+                MarkerSetBackoffUntilUtcMs.Remove(target.Guid);
 
                 OwnMarkers[target.Guid] = (assignment.Marker, now);
                 if (markerConfirmed)
@@ -1076,6 +1132,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 unit.IsPet || unit.IsNonCombatPet || unit.IsCritter || unit.ControllingPlayer != null ||
                 SquadDungeonService.IsKnownBossUnit(unit) ||
                 SquadTankBridge.IsExcludedNexusFrayerUnit(unit) ||
+                SquadTankBridge.IsTrivialDungeonSwarmUnit(unit) ||
                 SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit) ||
                 SquadTankBridge.IsUnitTemporarilyUnattackable(unit))
                 return false;
@@ -1260,15 +1317,34 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (me == null)
                 return 0;
 
-            ulong previousTargetGuid = me.CurrentTargetGuid;
+            ulong previousTargetGuid;
+            using (StyxWoW.Memory.TemporaryCacheState(false))
+                previousTargetGuid = me.LocalTargetGuid;
+            if (_pendingMarkerTargetGuid != 0 && now < _pendingMarkerUntilUtcMs &&
+                unit.Guid != _pendingMarkerTargetGuid)
+                return 0;
             int marker = 0;
             bool readConfirmed = false;
+            bool skipRestore = false;
             try
             {
+                if (previousTargetGuid != unit.Guid)
+                {
+                    if (!unit.CanSelect)
+                        return 0;
+                    StyxWoW.ResetAfk();
+                    unit.SetTarget(unit.Guid);
+                    ulong syncedTargetGuid;
+                    using (StyxWoW.Memory.TemporaryCacheState(false))
+                        syncedTargetGuid = me.LocalTargetGuid;
+                    if (syncedTargetGuid != unit.Guid)
+                    {
+                        skipRestore = true;
+                        return 0;
+                    }
+                }
                 using (StyxWoW.Memory.AcquireFrame(true))
                 {
-                    if (previousTargetGuid != unit.Guid)
-                        unit.Target();
                     string expectedGuid = "0X" + unit.Guid.ToString("X16");
                     var values = Lua.GetReturnValues(
                         "if string.upper(UnitGUID('target') or '') ~= '" + expectedGuid + "' then return -1 end; " +
@@ -1289,7 +1365,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
             finally
             {
-                if (previousTargetGuid != unit.Guid)
+                if (previousTargetGuid != unit.Guid && !skipRestore)
                     RestoreTarget(previousTargetGuid);
             }
 
@@ -1327,6 +1403,28 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return luaResult == wantedMarker;
         }
 
+        internal static bool UpdatePendingMarkerWindow(
+            ulong targetGuid,
+            long nowUtcMs,
+            ref ulong pendingTargetGuid,
+            ref long pendingUntilUtcMs,
+            long windowMs = PendingMarkerWindowMs)
+        {
+            if (pendingTargetGuid != targetGuid)
+            {
+                pendingTargetGuid = targetGuid;
+                pendingUntilUtcMs = nowUtcMs + windowMs;
+                return true;
+            }
+            if (nowUtcMs >= pendingUntilUtcMs)
+            {
+                pendingTargetGuid = 0;
+                pendingUntilUtcMs = 0;
+                return false;
+            }
+            return true;
+        }
+
         private static bool SetMarker(WoWUnit unit, int marker) =>
             SetMarker(unit, marker, out _);
 
@@ -1360,29 +1458,78 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (me == null)
                 return false;
 
-            ulong previousTargetGuid = me.CurrentTargetGuid;
+            ulong previousTargetGuid;
+            using (StyxWoW.Memory.TemporaryCacheState(false))
+                previousTargetGuid = me.LocalTargetGuid;
+            bool skipRestoreOnMismatch = false;
             try
             {
+                if (previousTargetGuid != unit.Guid)
+                {
+                    if (!unit.CanSelect)
+                    {
+                        Trace("marker-diag:" + unit.Guid,
+                            "member={0} reason=not-selectable target={1}:{2} wantedMarker={3}",
+                            me.Name, unit.Name, unit.Guid, marker);
+                        return false;
+                    }
+                    StyxWoW.ResetAfk();
+                    unit.SetTarget(unit.Guid);
+                    ulong syncedTargetGuid;
+                    using (StyxWoW.Memory.TemporaryCacheState(false))
+                        syncedTargetGuid = me.LocalTargetGuid;
+                    if (syncedTargetGuid != unit.Guid)
+                    {
+                        skipRestoreOnMismatch = true;
+                        long syncNow = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                        UpdatePendingMarkerWindow(unit.Guid, syncNow, ref _pendingMarkerTargetGuid, ref _pendingMarkerUntilUtcMs);
+                        return false;
+                    }
+                }
+
                 using (StyxWoW.Memory.AcquireFrame(true))
                 {
-                    if (previousTargetGuid != unit.Guid)
-                        unit.Target();
                     string expectedGuid = "0X" + unit.Guid.ToString("X16");
-                    int result = Lua.GetReturnVal<int>(
-                        "if string.upper(UnitGUID('target') or '') ~= '" + expectedGuid + "' then return -99 end; " +
+                    var values = Lua.GetReturnValues(
+                        "local g = UnitGUID('target') or ''; " +
+                        "if string.upper(g) ~= '" + expectedGuid + "' then return -99, g end; " +
                         "local cur = GetRaidTargetIndex('target') or 0; " +
-                        "if cur == " + marker + " then return cur end; " +
-                        "if cur ~= 0 and " + marker + " ~= 0 then return -cur end; " +
+                        "if cur == " + marker + " then return cur, g end; " +
+                        "if cur ~= 0 and " + marker + " ~= 0 then return -cur, g end; " +
                         "SetRaidTarget('target', " + marker + "); " +
                         "local after = GetRaidTargetIndex('target') or 0; " +
-                        "if after == " + marker + " then return after end; " +
-                        "if " + marker + " ~= 0 and after == 0 then return 100 end; " +
-                        "return after", 0);
+                        "if after == " + marker + " then return after, g end; " +
+                        "if " + marker + " ~= 0 and after == 0 then return 100, g end; " +
+                        "return after, g");
+                    int result = values != null && values.Count > 0 &&
+                                 int.TryParse(values[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsedResult)
+                        ? parsedResult
+                        : 0;
+                    string actualGuid = values != null && values.Count > 1 ? values[1] : string.Empty;
                     long resultNow = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     long cacheExpires = resultNow + MarkerCacheMs;
                     bool applied = EvaluateMarkerSetLuaResult(result, marker, out int observedMarker, out bool conflict);
                     if (result == -99)
+                    {
+                        ulong liveMemGuid;
+                        using (StyxWoW.Memory.TemporaryCacheState(false))
+                            liveMemGuid = me.CurrentTargetGuid;
+                        ulong globalTargetGuid = 0UL;
+                        try
+                        {
+                            using (StyxWoW.Memory.TemporaryCacheState(false))
+                                globalTargetGuid = StyxWoW.Memory.Read<ulong>(Styx.Offsets.GlobalOffsets.TargetGuid);
+                        }
+                        catch { }
+                        skipRestoreOnMismatch = true;
+                        UpdatePendingMarkerWindow(unit.Guid, resultNow, ref _pendingMarkerTargetGuid, ref _pendingMarkerUntilUtcMs);
+                        Trace("marker-diag:" + unit.Guid,
+                            "member={0} reason=lua-target-mismatch target={1}:{2} wantedMarker={3} expected={4} actual={5} memGuid=0X{6:X16} globalGuid=0X{7:X16}",
+                            me.Name, unit.Name, unit.Guid, marker, expectedGuid, actualGuid, liveMemGuid, globalTargetGuid);
                         return false;
+                    }
+                    if (_pendingMarkerTargetGuid == unit.Guid)
+                        _pendingMarkerTargetGuid = 0;
                     if (conflict)
                     {
                         MarkerCache[unit.Guid] = (observedMarker, cacheExpires);
@@ -1407,13 +1554,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     return false;
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                Trace("marker-diag:" + unit.Guid,
+                    "member={0} reason=lua-exception target={1}:{2} err={3}",
+                    me.Name, unit.Name, unit.Guid, ex.Message);
                 return false;
             }
             finally
             {
-                if (previousTargetGuid != unit.Guid)
+                if (previousTargetGuid != unit.Guid && !skipRestoreOnMismatch)
                     RestoreTarget(previousTargetGuid);
             }
         }
@@ -1421,6 +1571,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static bool IsMarkableHostile(WoWUnit unit) =>
             unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
             !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
+            !SquadTankBridge.IsTrivialDungeonSwarmUnit(unit) &&
             unit.ControllingPlayer == null;
 
         private static void RestoreTarget(ulong guid)
@@ -1447,7 +1598,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (me == null)
                 return false;
 
-            ulong previousTargetGuid = me.CurrentTargetGuid;
+            ulong previousTargetGuid = me.LocalTargetGuid;
             try
             {
                 using (StyxWoW.Memory.AcquireFrame(true))
@@ -1486,6 +1637,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             foreach (ulong guid in MarkerSetAttempts.Where(entry => now >= entry.Value.SentUtcMs && now - entry.Value.SentUtcMs > WaitEntryRetentionMs)
                 .Select(entry => entry.Key).ToArray())
                 MarkerSetAttempts.Remove(guid);
+            foreach (ulong guid in MarkerSetBackoffUntilUtcMs.Where(entry => now >= entry.Value)
+                .Select(entry => entry.Key).ToArray())
+                MarkerSetBackoffUntilUtcMs.Remove(guid);
             foreach (ulong guid in CastAttemptUtcMs.Where(entry => now >= entry.Value && now - entry.Value > WaitEntryRetentionMs)
                 .Select(entry => entry.Key).ToArray())
                 CastAttemptUtcMs.Remove(guid);

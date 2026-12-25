@@ -1124,6 +1124,19 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void GhostPortalTransitionGuard_BlocksActionWhenNotInWorldOrUnstable()
+        {
+            bool executed = false;
+            Assert.False(PartyGrindBot.ExecutePortalTransitionAction(inGameAndValid: false, () => executed = true));
+            Assert.False(executed);
+
+            Assert.True(PartyGrindBot.IsPortalTransitionMemoryException(new GreenMagic.InjectionSEHException(0xC0000005u)));
+            Assert.True(PartyGrindBot.IsPortalTransitionMemoryException(new AccessViolationException("av")));
+            Assert.True(PartyGrindBot.IsPortalTransitionMemoryException(new Styx.InvalidObjectPointerException("ptr")));
+            Assert.False(PartyGrindBot.IsPortalTransitionMemoryException(new InvalidOperationException("other")));
+        }
+
+        [Fact]
         public void CurvedDungeonBreadcrumbs_AndCorridorFollow_PreserveClearedRouteWithoutShortcuts()
         {
             var route = new List<SquadBreadcrumb>();
@@ -1202,6 +1215,40 @@ namespace CopilotBuddy.PartyGrind.Tests
             WoWPoint travelFollow = SquadFormationService.ComputeDungeonFollowPosition(entrance, leader, 0, progress);
             Assert.True(travelFollow.Y > entrance.Y && travelFollow.Distance(entrance) < 25f);
             Assert.True(progress.LastReachedSequence < 10);
+        }
+
+        [Fact]
+        public void ResolveFallbackBacktrackTarget_SkipsUnreachableCliffBreadcrumbAndPrefersReachableTrailingOrCorridor()
+        {
+            var bedoes = new WoWPoint(1637.00f, 782.00f, 143.00f);
+            var upperCorridor = new WoWPoint(1625.00f, 795.00f, 142.80f);
+            var cliffMidAir = new WoWPoint(1618.10f, 815.74f, 131.68f);
+            var bedogie = new WoWPoint(1626.84f, 815.02f, 122.10f);
+            var route = new List<SquadBreadcrumb>
+            {
+                new() { MapId = 604U, RouteGeneration = 1, Sequence = 1, X = bedoes.X, Y = bedoes.Y, Z = bedoes.Z },
+                new() { MapId = 604U, RouteGeneration = 1, Sequence = 2, X = upperCorridor.X, Y = upperCorridor.Y, Z = upperCorridor.Z },
+                new() { MapId = 604U, RouteGeneration = 1, Sequence = 3, X = cliffMidAir.X, Y = cliffMidAir.Y, Z = cliffMidAir.Z },
+                new() { MapId = 604U, RouteGeneration = 1, Sequence = 4, X = bedogie.X, Y = bedogie.Y, Z = bedogie.Z }
+            };
+
+            WoWPoint? toTrailing = SquadCoordinatorService.ResolveFallbackBacktrackTarget(
+                route, bedogie, bedoes, cliffMidAir, pt => pt == bedoes);
+            Assert.Equal(bedoes, toTrailing);
+
+            WoWPoint? toCorridor = SquadCoordinatorService.ResolveFallbackBacktrackTarget(
+                route, bedogie, bedoes, cliffMidAir, pt => pt == upperCorridor);
+            Assert.Equal(upperCorridor, toCorridor);
+
+            WoWPoint? noneReachable = SquadCoordinatorService.ResolveFallbackBacktrackTarget(
+                route, bedogie, bedoes, cliffMidAir, _ => false);
+            Assert.Null(noneReachable);
+
+            int calls = 0;
+            WoWPoint? bounded = SquadCoordinatorService.ResolveFallbackBacktrackTarget(
+                route, bedogie, bedoes, cliffMidAir, _ => { calls++; return false; }, maxCandidates: 2);
+            Assert.Null(bounded);
+            Assert.Equal(2, calls);
         }
 
         [Fact]
@@ -1783,6 +1830,18 @@ namespace CopilotBuddy.PartyGrind.Tests
                 hasActiveDamagingDot: false,
                 spellName: "Banish",
                 isDeprioritizedFrayer: true));
+        }
+
+        [Fact]
+        public void ShouldUseFlyingGhostApproach_OnlyAllowsFlyingDungeonGhostsOnOutlandOrNorthrend()
+        {
+            Assert.False(PartyGrindBot.ShouldUseFlyingGhostApproach(false, true, true, true, 571U));
+            Assert.False(PartyGrindBot.ShouldUseFlyingGhostApproach(true, false, true, true, 571U));
+            Assert.False(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, false, false, 571U));
+            Assert.False(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, true, true, 0U));
+            Assert.True(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, false, true, 571U));
+            Assert.True(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, true, false, 571U));
+            Assert.True(PartyGrindBot.ShouldUseFlyingGhostApproach(true, true, true, false, 530U));
         }
     }
 }

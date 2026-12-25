@@ -181,7 +181,7 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                             ScriptHelpers.CreateInteractWithObject(() => harpoon, 0, true)),
                 // check if shadi is in front of the harpoons and if we have any harpoons..
                         new Decorator(
-                            ctx => grauf != null && grauf.Location.DistanceSqr(throwHarpoonsLoc) <= 20 * 20 && harpoonLancher != null && StyxWoW.Me.BagItems.Any(i => i.Entry == 37372),
+                            ctx => freezingCloud == null && grauf != null && grauf.Location.DistanceSqr(throwHarpoonsLoc) <= 20 * 20 && harpoonLancher != null && StyxWoW.Me.BagItems.Any(i => i.Entry == 37372),
                             ScriptHelpers.CreateInteractWithObject(() => harpoonLancher)),
                 // move towards the end of the gauntlet
                         new Decorator(

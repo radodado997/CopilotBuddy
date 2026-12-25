@@ -14,6 +14,13 @@ namespace Styx.Logic.Pathing
         // so HB's Detour-space (1, 50000, 1) must be passed here as WoW-space (1, 1, 50000).
         private static readonly Vector3 HeightSearchExtents = new Vector3(1f, 1f, 50000f);
 
+        internal static bool IsPointWithinColumn2D(Vector3 a, Vector3 b, float maxDistSq = 0.005f)
+        {
+            float dx = a.X - b.X;
+            float dy = a.Y - b.Y;
+            return dx * dx + dy * dy <= maxDistSq;
+        }
+
         public List<float> FindHeights(float x, float y)
         {
             var heights = new List<float>();
@@ -29,7 +36,7 @@ namespace Styx.Logic.Pathing
                 if (!Navigator.TripperNavigator.ClosestPointOnPolyBoundary(mapId, polygon, center, out Vector3 boundaryPoint))
                     continue;
 
-                if (Vector3.DistanceSquared(boundaryPoint, center) > 0.005f)
+                if (!IsPointWithinColumn2D(boundaryPoint, center))
                     continue;
 
                 if (!Navigator.TripperNavigator.GetPolyHeight(mapId, polygon, center, out float height))

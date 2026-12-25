@@ -90,7 +90,11 @@ namespace Styx.WoWInternals.WoWObjects
                 Memory? wow = ObjectManager.Wow;
                 if (wow == null) return false;
 
-                byte result = wow.Read<byte>(executor.ReturnPointer);
+                byte result;
+                using (StyxWoW.Memory.TemporaryCacheState(false))
+                {
+                    result = wow.Read<byte>(executor.ReturnPointer);
+                }
                 return result != 0;
             }
         }

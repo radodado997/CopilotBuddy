@@ -54,7 +54,7 @@ namespace Singular.Settings
         public bool UseGreaterBlessings { get; set; }
 
         [Setting]
-        [DefaultValue(30)]
+        [DefaultValue(40)]
         [Category("Common")]
         [DisplayName("Lay on Hand Health")]
         [Description("Lay on Hands will be used at this value")]
@@ -89,7 +89,7 @@ namespace Singular.Settings
         #region Protection
 
         [Setting]
-        [DefaultValue(45)]
+        [DefaultValue(35)]
         [Category("Protection")]
         [DisplayName("Divine Protection Health")]
         [Description("Divine Protection will be used at this value")]

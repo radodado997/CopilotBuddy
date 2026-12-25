@@ -650,6 +650,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static bool IsHostileEnemy(WoWUnit unit) =>
             unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
             !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
+            !SquadTankBridge.IsTrivialDungeonSwarmUnit(unit) &&
             !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
             unit.ControllingPlayer == null;
 

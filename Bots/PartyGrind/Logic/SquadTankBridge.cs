@@ -321,6 +321,50 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private const uint UtgardeKeepMapId = 574U;
         private const uint IngvarThrowDummyEntry = 23997U;
         private const uint UtgardeProtoDrakeRiderEntry = 24849U;
+        private const uint DrakTharonKeepMapId = 600U;
+        private const uint DarkwebVictimEntry = 27909U;
+        internal const uint GundrakMapId = 604U;
+        internal const uint FangedPitViperEntry = 29630U;
+        private const uint HallsOfStoneMapId = 599U;
+
+        internal static bool IsTrivialDungeonSwarm(
+            bool dungeonMode,
+            uint mapId,
+            uint entry,
+            int unitLevel,
+            int playerLevel,
+            WoWUnitClassificationType rank,
+            bool isBoss,
+            bool isPriorityTrap)
+        {
+            if (!dungeonMode || isBoss || isPriorityTrap)
+                return false;
+
+            if (mapId == GundrakMapId && entry == FangedPitViperEntry)
+                return true;
+
+            return unitLevel == 1 && playerLevel >= 20 && rank == WoWUnitClassificationType.Normal;
+        }
+
+        public static bool IsTrivialDungeonSwarmUnit(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid || unit.Dead)
+                return false;
+
+            var me = StyxWoW.Me;
+            if (me == null)
+                return false;
+
+            return IsTrivialDungeonSwarm(
+                SquadContext.IsDungeonModeActive,
+                me.MapId,
+                unit.Entry,
+                unit.Level,
+                me.Level,
+                unit.CreatureRank,
+                SquadDungeonService.IsKnownBossUnit(unit),
+                IsPriorityEncounterTrapUnit(unit));
+        }
 
         internal static bool IsIgnoredTechnicalIdleHostile(
             bool dungeonMode,
@@ -329,7 +373,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool inCombat,
             bool targetingSquad)
         {
-            if (!dungeonMode || mapId != UtgardeKeepMapId)
+            if (!dungeonMode)
+                return false;
+
+            if (mapId == DrakTharonKeepMapId)
+                return entry == DarkwebVictimEntry && !inCombat && !targetingSquad;
+
+            if (mapId != UtgardeKeepMapId)
                 return false;
 
             if (entry == IngvarThrowDummyEntry)
@@ -426,6 +476,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return ObjectManager.CachedUnits
                 .Where(u => u != null && u.IsValid &&
                     !IsUnitTemporarilyUnattackable(u) &&
+                    !IsTrivialDungeonSwarmUnit(u) &&
                     (!excludeIdleRegeneratingFrayers || !IsRegeneratingNexusFrayerUnit(u)) &&
                     IsIdleHostileUnit(
                         isValid: true,
@@ -863,7 +914,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var firstBounces = ObjectManager.CachedUnits
                 .Where(u => u != null && u.IsValid && !u.Dead &&
                     u.Attackable && u.CanSelect && !u.IsNonAttackable && !u.IsFlying &&
-                    !IsIgnoredTechnicalIdleHostile(dungeonMode, mapId, u.Entry, u.Combat, u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember) &&
+                    ((dungeonMode && mapId == DrakTharonKeepMapId && u.Entry == DarkwebVictimEntry) ||
+                     !IsIgnoredTechnicalIdleHostile(dungeonMode, mapId, u.Entry, u.Combat, u.IsTargetingMeOrPet || u.IsTargetingMyPartyMember)) &&
                     !u.IsFriendly && !u.IsPlayer && !u.IsPet && !u.IsCritter && !u.IsNonCombatPet &&
                     u.ControllingPlayer == null && u.Guid != target.Guid && !IsExcludedNexusFrayerUnit(u) &&
                     u.Location.Distance(target.Location) <= PullPackNeighbourRadius)
@@ -1049,10 +1101,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             unit.Entry == CrystallineFrayerEntry &&
             (unit.HasAura(SeedPodSpellId) || unit.HasAura(SeedPodAuraName) || unit.IsNonAttackable);
 
+        private static bool IsHallsOfStoneTribunalStatue(WoWUnit unit) =>
+            StyxWoW.Me?.MapId == HallsOfStoneMapId &&
+            (string.Equals(unit.Name, "Kaddrak", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(unit.Name, "Marnak", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(unit.Name, "Abedneum", StringComparison.OrdinalIgnoreCase));
+
         public static bool IsUnitTemporarilyUnattackable(WoWUnit? unit) =>
             unit != null &&
             unit.IsValid &&
             (IsNexusSeedPodUnit(unit) ||
+             IsHallsOfStoneTribunalStatue(unit) ||
              (unit.Entry == AnomalusBossEntry && unit.HasAura("Rift Shield")) ||
              unit.HasAuraWithMechanic(WoWSpellMechanic.Banished) ||
              unit.HasAura("Banish") ||
@@ -1476,7 +1535,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static void SquadRemoveTargetsFilter(List<WoWObject> units)
         {
             if (StyxWoW.Me != null)
-                units.RemoveAll(obj => obj is WoWUnit unit && IsExcludedNexusFrayerUnit(unit));
+                units.RemoveAll(obj => obj is WoWUnit unit &&
+                    (IsExcludedNexusFrayerUnit(unit) ||
+                     (IsTrivialDungeonSwarmUnit(unit) && !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)));
 
             if (!SquadContext.IsActive || StyxWoW.Me == null)
                 return;
@@ -1539,7 +1600,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         {
             var me = StyxWoW.Me;
             if (me != null)
-                units.RemoveAll(priority => priority.Object is WoWUnit unit && IsExcludedNexusFrayerUnit(unit));
+                units.RemoveAll(priority => priority.Object is WoWUnit unit &&
+                    (IsExcludedNexusFrayerUnit(unit) ||
+                     (IsTrivialDungeonSwarmUnit(unit) && !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)));
 
             if (!SquadContext.IsActive || me == null)
                 return;
@@ -2405,7 +2468,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (unit.ControllingPlayer != null)
                     continue;
                 if (IsIgnoredTechnicalIdleHostile(dungeonMode, mapId, unit.Entry, unit.Combat,
-                    unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember))
+                    unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember) ||
+                    IsTrivialDungeonSwarmUnit(unit))
                     continue;
                 if (unit.Location.Distance(target.Location) > PullPackNeighbourRadius * (MaxBlockedPackSize + 1))
                     continue;
@@ -2785,13 +2849,31 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         }
                         return true;
                     }
-                    ClearPullApproachBlock(targetGuid);
                     if (PullApproach.TryMove(target, "Approaching dungeon pull " + target.Name, out bool retryDeferred, pullPoint))
+                    {
+                        ClearPullApproachBlock(targetGuid);
                         return true;
+                    }
                     if (retryDeferred)
+                    {
+                        if (failureCount == 0 && SquadDungeonService.IsKnownBossUnit(target) &&
+                            target.InLineOfSpellSight && !losError && targetDistance <= maxRange + 5f &&
+                            ShouldAbandonBlockedPullApproach(targetGuid, now))
+                        {
+                            BlacklistPullTarget(targetGuid, now);
+                            PullApproach.ResetTarget(targetGuid);
+                            SquadPartySyncService.LogAction("Skipping unreachable pull target " + target.Name);
+                            return false;
+                        }
                         return true;
+                    }
                     if (failureCount == 0 && targetDistance <= maxRange && target.InLineOfSpellSight && !losError)
                         break;
+                    if (failureCount == 0 && SquadDungeonService.IsKnownBossUnit(target) && target.InLineOfSpellSight && !losError &&
+                        targetDistance <= maxRange + 5f && !ShouldAbandonBlockedPullApproach(targetGuid, now))
+                    {
+                        return true;
+                    }
                     BlacklistPullTarget(targetGuid, now);
                     PullApproach.ResetTarget(targetGuid);
                     SquadPartySyncService.LogAction("Skipping unreachable pull target " + target.Name);

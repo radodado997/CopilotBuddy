@@ -27,6 +27,12 @@ namespace CopilotBuddy.PartyGrind.Tests
 
             var nearPlayer = new WoWPoint(8f, 20f, 5f);
             Assert.Equal(nearPlayer, ScriptHelpers.ComputeGameObjectApproachDestination(188526U, center, nearPlayer));
+
+            Assert.Equal(2.8f, ScriptHelpers.GetGameObjectCollisionRadius(192518U));
+            Assert.Equal(2.8f, ScriptHelpers.GetGameObjectCollisionRadius(192519U));
+            Assert.Equal(2.8f, ScriptHelpers.GetGameObjectCollisionRadius(192520U));
+            Assert.Equal(new WoWPoint(7.2f, 20f, 5f),
+                ScriptHelpers.ComputeGameObjectApproachDestination(192518U, center, from));
         }
 
         [Fact]

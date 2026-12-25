@@ -357,5 +357,43 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(SquadPhase.DungeonCompleteExit, capped.Phase);
             Assert.False(capped.TeleportOutOrder);
         }
+
+        [Fact]
+        public void Coordinator_AllOutsideAfterCompletion_DoesNotHoldForCompletionLoot()
+        {
+            var coord = new SquadCoordinatorService();
+            var settings = CreateDungeonSettings();
+            var leader = MakeMemberState("TankA", 1UL, SquadRole.TankLeader, WoWClass.Warrior, insideDungeon: true);
+            leader.HasPendingDungeonLoot = true;
+            var heal = MakeMemberState("HealB", 2UL, SquadRole.Healer, WoWClass.Priest, insideDungeon: true);
+
+            var insideHold = coord.EvaluateTick(
+                settings, leader, new[] { WrapClient(heal, 10_000L) }, new SquadProfileSnapshot(), 0, 0, 0, 0f, 10_000L,
+                dungeon: CompletedRampartsSnapshot());
+            Assert.Equal(SquadPhase.Looting, insideHold.Phase);
+            Assert.True(insideHold.AwaitingCompletionLoot);
+
+            leader.IsInsideDungeon = false;
+            leader.MapId = 571U;
+            leader.HasPendingDungeonLoot = true;
+            heal.IsInsideDungeon = false;
+            heal.MapId = 571U;
+            heal.HasPendingDungeonLoot = true;
+            var outsideSnapshot = new SquadDungeonSnapshot
+            {
+                IsInsideDungeon = false,
+                IsDungeonComplete = false,
+                ResetPendingOutside = true,
+                IsInPartyOrRaid = true
+            };
+
+            var outsideTick = coord.EvaluateTick(
+                settings, leader, new[] { WrapClient(heal, 11_000L) }, new SquadProfileSnapshot(), 0, 0, 0, 0f, 11_000L,
+                dungeon: outsideSnapshot);
+
+            Assert.False(outsideTick.AwaitingCompletionLoot);
+            Assert.NotEqual(SquadPhase.Looting, outsideTick.Phase);
+            Assert.NotEqual(SquadDungeonResetPhase.Completed, outsideTick.DungeonResetPhase);
+        }
     }
 }

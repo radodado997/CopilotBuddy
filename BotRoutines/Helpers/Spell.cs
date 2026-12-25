@@ -682,7 +682,7 @@ namespace Singular.Helpers
         private static bool IsSafeTemporarySummon(string name)
         {
             return name != "Feral Spirit" && name != "Army of the Dead" && name != "Mirror Image" ||
-                   CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon(name);
+                   (SpellManager.HasSpell(name) && CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.AllowTemporarySummon(name));
         }
 
         public static Composite BuffSelf(string name)
@@ -702,7 +702,7 @@ namespace Singular.Helpers
         /// <returns>.</returns>
         public static Composite BuffSelf(string name, SimpleBooleanDelegate requirements)
         {
-            return Buff(name, ret => StyxWoW.Me, ret => IsSafeTemporarySummon(name) && requirements(ret));
+            return Buff(name, ret => StyxWoW.Me, ret => requirements(ret) && IsSafeTemporarySummon(name));
         }
 
         #endregion

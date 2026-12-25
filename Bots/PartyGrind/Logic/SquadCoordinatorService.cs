@@ -602,7 +602,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 ? Math.Max(0L, nowUtcMs - _dungeonCompletedAtUtcMs)
                 : 0L;
             bool holdCompletionLoot = ShouldHoldCompletionExit(
-                _dungeonCompleted || dungeon?.IsDungeonComplete == true || dungeon?.ResetPendingOutside == true,
+                anyInsideDungeon && (_dungeonCompleted || dungeon?.IsDungeonComplete == true || dungeon?.ResetPendingOutside == true),
                 anyPendingCompletionLoot,
                 msSinceLastCompletionLoot,
                 completionElapsedMs,
@@ -906,6 +906,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 Logging.WriteDebug("[PartyGrind Phase] {0} -> {1} (provisioner='{2}', target='{3}', pause='{4}')",
                     _lastLoggedPhase?.ToString() ?? "init", phase, _activeProvisioner, _activeTradeTarget, pauseReason);
+                if (phase is SquadPhase.CorpseRun or SquadPhase.WaitingResurrection)
+                    Styx.Logic.Pathing.Navigator.StuckHandler?.Reset();
                 SquadPartySyncService.MarkActivity();
                 _lastLoggedPhase = phase;
             }
@@ -1172,13 +1174,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (_dungeonResetPhase == SquadDungeonResetPhase.Disbanding)
             {
                 bool allOutside = IsSquadConfirmedOutsideDungeon(anyInsideDungeon, leaderLocal, connectedClients, nowUtcMs);
-                if (!allOutside)
+                if (anyInsideDungeon || (leaderLocal.HasValidMap && leaderLocal.IsInsideDungeon))
                 {
                     _dungeonResetPhase = SquadDungeonResetPhase.Exiting;
                     _dungeonResetStateSinceUtcMs = nowUtcMs;
                     _lastExitingWarnUtcMs = 0;
                 }
-                else if (!anyInCombat &&
+                else if (allOutside &&
+                         !anyInCombat &&
                          !anyDead &&
                          !dungeon.IsInPartyOrRaid)
                 {
@@ -1345,24 +1348,24 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         public WoWPoint? GetBacktrackTarget(WoWPoint currentLeaderPos, WoWPoint trailingMemberPos) =>
             ResolveBacktrackTarget(_breadcrumbs, currentLeaderPos, trailingMemberPos);
 
-        internal static WoWPoint? ResolveBacktrackTarget(
-            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+        private static bool TryFindBacktrackIndices(
+            IReadOnlyList<SquadBreadcrumb> breadcrumbs,
             WoWPoint currentLeaderPos,
-            WoWPoint trailingMemberPos)
+            WoWPoint trailingMemberPos,
+            out int latestGeneration,
+            out int trailingIdx,
+            out int effectiveLeaderIdx,
+            out float leaderBestDist)
         {
-            if (breadcrumbs == null || breadcrumbs.Count == 0)
-                return trailingMemberPos;
-
-            int latestGeneration = breadcrumbs[^1].RouteGeneration;
-            int trailStart = -1;
-            int trailingIdx = -1;
+            latestGeneration = breadcrumbs[^1].RouteGeneration;
+            trailingIdx = -1;
+            effectiveLeaderIdx = -1;
+            leaderBestDist = float.MaxValue;
             float trailingBestDist = float.MaxValue;
             for (int i = 0; i < breadcrumbs.Count; i++)
             {
                 if (breadcrumbs[i].RouteGeneration != latestGeneration)
                     continue;
-                if (trailStart < 0)
-                    trailStart = i;
                 var pt = new WoWPoint(breadcrumbs[i].X, breadcrumbs[i].Y, breadcrumbs[i].Z);
                 float d = pt.Distance(trailingMemberPos);
                 if (d < trailingBestDist)
@@ -1372,39 +1375,49 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
             }
 
-            if (trailStart >= 0 && trailingIdx >= 0 && trailingBestDist <= 65f)
+            if (trailingIdx < 0 || trailingBestDist > 65f)
+                return false;
+
+            int leaderIdx = -1;
+            int earliestNearLeaderIdx = -1;
+            for (int i = trailingIdx; i < breadcrumbs.Count; i++)
             {
-                int leaderIdx = -1;
-                float leaderBestDist = float.MaxValue;
-                int earliestNearLeaderIdx = -1;
-                for (int i = trailingIdx; i < breadcrumbs.Count; i++)
+                if (breadcrumbs[i].RouteGeneration != latestGeneration)
+                    continue;
+                var pt = new WoWPoint(breadcrumbs[i].X, breadcrumbs[i].Y, breadcrumbs[i].Z);
+                float d = pt.Distance(currentLeaderPos);
+                if (d <= 12f && earliestNearLeaderIdx < 0)
+                    earliestNearLeaderIdx = i;
+                if (d < leaderBestDist)
+                {
+                    leaderBestDist = d;
+                    leaderIdx = i;
+                }
+            }
+
+            effectiveLeaderIdx = earliestNearLeaderIdx >= 0 ? earliestNearLeaderIdx : leaderIdx;
+            return effectiveLeaderIdx > trailingIdx && leaderBestDist <= 85f;
+        }
+
+        internal static WoWPoint? ResolveBacktrackTarget(
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            WoWPoint currentLeaderPos,
+            WoWPoint trailingMemberPos)
+        {
+            if (breadcrumbs == null || breadcrumbs.Count == 0)
+                return trailingMemberPos;
+
+            if (TryFindBacktrackIndices(breadcrumbs, currentLeaderPos, trailingMemberPos, out int latestGeneration, out int trailingIdx, out int effectiveLeaderIdx, out _))
+            {
+                for (int i = effectiveLeaderIdx; i >= trailingIdx; i--)
                 {
                     if (breadcrumbs[i].RouteGeneration != latestGeneration)
                         continue;
                     var pt = new WoWPoint(breadcrumbs[i].X, breadcrumbs[i].Y, breadcrumbs[i].Z);
-                    float d = pt.Distance(currentLeaderPos);
-                    if (d <= 12f && earliestNearLeaderIdx < 0)
-                        earliestNearLeaderIdx = i;
-                    if (d < leaderBestDist)
-                    {
-                        leaderBestDist = d;
-                        leaderIdx = i;
-                    }
+                    if (pt.Distance(currentLeaderPos) >= 10f)
+                        return pt;
                 }
-
-                int effectiveLeaderIdx = earliestNearLeaderIdx >= 0 ? earliestNearLeaderIdx : leaderIdx;
-                if (effectiveLeaderIdx > trailingIdx && leaderBestDist <= 85f)
-                {
-                    for (int i = effectiveLeaderIdx; i >= trailingIdx; i--)
-                    {
-                        if (breadcrumbs[i].RouteGeneration != latestGeneration)
-                            continue;
-                        var pt = new WoWPoint(breadcrumbs[i].X, breadcrumbs[i].Y, breadcrumbs[i].Z);
-                        if (pt.Distance(currentLeaderPos) >= 10f)
-                            return pt;
-                    }
-                    return trailingMemberPos;
-                }
+                return trailingMemberPos;
             }
 
             // Fallback when trail does not span both endpoints: pick last breadcrumb strictly closer to trailing member.
@@ -1417,6 +1430,63 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     return pt;
             }
             return trailingMemberPos;
+        }
+
+        internal static WoWPoint? ResolveFallbackBacktrackTarget(
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            WoWPoint currentLeaderPos,
+            WoWPoint trailingMemberPos,
+            WoWPoint failedTarget,
+            Func<WoWPoint, bool> isReachable,
+            int maxCandidates = 8)
+        {
+            int checkedCount = 0;
+            bool CanTry(WoWPoint candidate)
+            {
+                if (checkedCount >= maxCandidates)
+                    return false;
+                if (candidate == WoWPoint.Zero || candidate.Distance(failedTarget) <= 3.0f)
+                    return false;
+                checkedCount++;
+                return isReachable(candidate);
+            }
+
+            if (CanTry(trailingMemberPos))
+                return trailingMemberPos;
+
+            if (breadcrumbs == null || breadcrumbs.Count == 0 || checkedCount >= maxCandidates)
+                return null;
+
+            WoWPoint lastTested = failedTarget;
+            if (TryFindBacktrackIndices(breadcrumbs, currentLeaderPos, trailingMemberPos, out int latestGeneration, out int trailingIdx, out int effectiveLeaderIdx, out _))
+            {
+                for (int i = effectiveLeaderIdx; i >= trailingIdx && checkedCount < maxCandidates; i--)
+                {
+                    if (breadcrumbs[i].RouteGeneration != latestGeneration)
+                        continue;
+                    var pt = new WoWPoint(breadcrumbs[i].X, breadcrumbs[i].Y, breadcrumbs[i].Z);
+                    if (pt.Distance(currentLeaderPos) < 10f || pt.Distance(lastTested) <= 3.0f)
+                        continue;
+                    lastTested = pt;
+                    if (CanTry(pt))
+                        return pt;
+                }
+            }
+
+            for (int i = breadcrumbs.Count - 1; i >= 0 && checkedCount < maxCandidates; i--)
+            {
+                var bc = breadcrumbs[i];
+                var pt = new WoWPoint(bc.X, bc.Y, bc.Z);
+                if (pt.Distance(currentLeaderPos) < 10f ||
+                    pt.Distance(trailingMemberPos) >= currentLeaderPos.Distance(trailingMemberPos) ||
+                    pt.Distance(lastTested) <= 3.0f)
+                    continue;
+                lastTested = pt;
+                if (CanTry(pt))
+                    return pt;
+            }
+
+            return null;
         }
 
         public void RecordProvisionCooldown(string characterName, int cooldownSeconds, long nowUtcMs)

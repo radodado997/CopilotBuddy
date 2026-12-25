@@ -275,6 +275,7 @@ namespace Singular.ClassSpecific.Warlock
                 Movement.CreateEnsureMovementStoppedWithinRange(26f),
                 Movement.CreateFaceTargetBehavior(),
                 Spell.PreventDoubleCast("Immolate"),
+                Spell.PreventDoubleCast("Seed of Corruption"),
                 Spell.WaitForCastOrChannel(),
                 Helpers.Common.CreatePetAttack(),
                 Helpers.Common.CreateInterruptSpellCast(ret => StyxWoW.Me.CurrentTarget),
@@ -321,8 +322,17 @@ namespace Singular.ClassSpecific.Warlock
                         Spell.Buff(
                             "Seed of Corruption",
                             true,
-                            ret => GetEngagedInstanceUnits()
-                                .FirstOrDefault(u => Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Seed of Corruption") && u.InLineOfSpellSight && u.DistanceSqr <= 30 * 30),
+                            ret =>
+                            {
+                                var engaged = GetEngagedInstanceUnits().ToList();
+                                bool allowBossSeed = engaged.Count(a => !a.IsBoss() && a.HealthPercent > 25) >= 2;
+                                return engaged.FirstOrDefault(u => u.HealthPercent > 25 &&
+                                                                   (!u.IsBoss() || allowBossSeed) &&
+                                                                   Unit.CanOffTargetDotUnit(u) &&
+                                                                   !u.HasMyAura("Seed of Corruption") &&
+                                                                   u.InLineOfSpellSight &&
+                                                                   u.DistanceSqr <= 30 * 30);
+                            },
                             ret => SpellManager.HasSpell("Seed of Corruption") && StyxWoW.Me.ManaPercent > 20),
                         Spell.CastOnGround(
                             "Rain of Fire",
@@ -349,18 +359,37 @@ namespace Singular.ClassSpecific.Warlock
                 Spell.BuffSelf(
                     "Metamorphosis",
                     ret => StyxWoW.Me.CurrentTarget != null &&
-                           (StyxWoW.Me.CurrentTarget.IsBoss() || (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 50))),
+                           (StyxWoW.Me.CurrentTarget.IsBoss() || (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 80))),
+                Spell.Cast("Shadow Bolt", ret => StyxWoW.Me.ActiveAuras.ContainsKey("Shadow Trance")),
+                Spell.Cast(
+                    "Soul Fire",
+                    ret => StyxWoW.Me.ActiveAuras.ContainsKey("Decimation") &&
+                           StyxWoW.Me.CurrentTarget != null &&
+                           !StyxWoW.Me.CurrentTarget.IsBoss() &&
+                           StyxWoW.Me.CurrentTarget.HealthPercent <= 35),
                 Spell.Buff(
                     "Curse of the Elements",
                     ret => StyxWoW.Me.CurrentTarget != null &&
-                           (StyxWoW.Me.CurrentTarget.IsBoss() || (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 50)) &&
+                           (StyxWoW.Me.CurrentTarget.IsBoss() || (StyxWoW.Me.CurrentTarget.Elite && StyxWoW.Me.CurrentTarget.HealthPercent > 65)) &&
                            !StyxWoW.Me.CurrentTarget.HasAnyAura("Curse of the Elements", "Earth and Moon", "Ebon Plague")),
+                Spell.Buff(
+                    "Curse of Doom",
+                    true,
+                    ret => SpellManager.HasSpell("Curse of Doom") &&
+                           StyxWoW.Me.CurrentTarget != null &&
+                           StyxWoW.Me.CurrentTarget.IsBoss() &&
+                           StyxWoW.Me.CurrentTarget.HealthPercent > 50 &&
+                           !StyxWoW.Me.CurrentTarget.HasMyAura("Curse of the Elements") &&
+                           !Spell.DoubleCastPreventionDict.ContainsKey("Curse of the Elements") &&
+                           StyxWoW.Me.CurrentTarget.HasAnyAura("Curse of the Elements", "Earth and Moon", "Ebon Plague")),
                 Spell.Buff(
                     "Curse of Agony",
                     true,
                     ret => StyxWoW.Me.CurrentTarget != null &&
                            !Spell.DoubleCastPreventionDict.ContainsKey("Curse of the Elements") &&
+                           !Spell.DoubleCastPreventionDict.ContainsKey("Curse of Doom") &&
                            !StyxWoW.Me.CurrentTarget.HasMyAura("Curse of the Elements") &&
+                           !StyxWoW.Me.CurrentTarget.HasMyAura("Curse of Doom") &&
                            (StyxWoW.Me.CurrentTarget.IsBoss() || StyxWoW.Me.CurrentTarget.HealthPercent > 35)),
                 Spell.Buff(
                     "Corruption",

@@ -21,6 +21,14 @@ namespace Singular.Helpers
             unit.IsValid &&
             unit.IsAlive &&
             !unit.IsMe &&
+            unit.CanSelect &&
+            unit.Attackable &&
+            !unit.IsNonAttackable &&
+            !unit.IsFriendly &&
+            (Battlegrounds.IsInsideBattleground ||
+             StyxWoW.Me.CurrentMap?.IsArena == true ||
+             unit.IsPlayer ||
+             (!unit.PlayerControlled && unit.ControllingPlayer == null)) &&
             !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsUnitTemporarilyUnattackable(unit) &&
             !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ShouldDeprioritizeNexusFrayerOffTarget(unit);
 
@@ -117,7 +125,8 @@ namespace Singular.Helpers
                                     // If we have a RaF leader, then use its target.
                                     var rafLeader = RaFHelper.Leader;
                                     if (rafLeader != null && rafLeader.IsValid && !rafLeader.IsMe && rafLeader.Combat &&
-                                        rafLeader.CurrentTarget != null && rafLeader.CurrentTarget.IsAlive && !Blacklist.Contains(rafLeader.CurrentTarget))
+                                        rafLeader.CurrentTarget != null && IsAllowedSaferTarget(rafLeader.CurrentTarget) &&
+                                        !Blacklist.Contains(rafLeader.CurrentTarget))
                                     {
                                         return rafLeader.CurrentTarget;
                                     }
@@ -164,7 +173,7 @@ namespace Singular.Helpers
                                 new Decorator(
                                     ret => ret != null,
                                     new Sequence(
-                                        new Action(ret => Logger.Write(Color.Orange, "Currect target is invalid. Switching to " + ((WoWUnit)ret).SafeName() + "!")),
+                                        new Action(ret => Logger.Write(Color.Orange, "Current target is invalid. Switching to " + ((WoWUnit)ret).SafeName() + "!")),
                                         new Action(ret => ((WoWUnit)ret).Target()),
                                         new WaitContinue(
                                             2,

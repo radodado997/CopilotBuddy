@@ -601,15 +601,51 @@ namespace Styx.WoWInternals.WoWObjects
         {
             // Transports (type 15 = TRANSPORT, type 11 = MO_TRANSPORT) have a live matrix
             // maintained by the client at offset 0x1A8 (424 bytes from base).
-            if (SubType == WoWGameObjectType.Transport || SubType == WoWGameObjectType.MapObjectTransport)
+            bool hasLiveMatrix = false;
+            Matrix liveMatrix = Matrix.Identity;
+            if (SupportsLiveWorldMatrix(SubType))
             {
                 Memory? wow = ObjectManager.Wow;
                 if (wow != null)
                 {
-                    return wow.Read<Matrix>(BaseAddress + 0x1A8);
+                    liveMatrix = wow.Read<Matrix>(BaseAddress + 0x1A8);
+                    hasLiveMatrix = true;
                 }
             }
-            return BuildWorldMatrix(Location, Rotation);
+            return SelectWorldMatrix(SubType, hasLiveMatrix, liveMatrix, Location, Rotation);
+        }
+
+        internal static bool SupportsLiveWorldMatrix(WoWGameObjectType subType)
+        {
+            return subType == WoWGameObjectType.Transport
+                || subType == WoWGameObjectType.MapObjectTransport
+                || subType == WoWGameObjectType.Trapdoor;
+        }
+
+        internal static bool IsValidWorldMatrix(Matrix4x4 matrix)
+        {
+            if (!float.IsFinite(matrix.M11) || !float.IsFinite(matrix.M12) || !float.IsFinite(matrix.M13) || !float.IsFinite(matrix.M14)
+                || !float.IsFinite(matrix.M21) || !float.IsFinite(matrix.M22) || !float.IsFinite(matrix.M23) || !float.IsFinite(matrix.M24)
+                || !float.IsFinite(matrix.M31) || !float.IsFinite(matrix.M32) || !float.IsFinite(matrix.M33) || !float.IsFinite(matrix.M34)
+                || !float.IsFinite(matrix.M41) || !float.IsFinite(matrix.M42) || !float.IsFinite(matrix.M43) || !float.IsFinite(matrix.M44))
+            {
+                return false;
+            }
+
+            if (MathF.Abs(matrix.M14) > 0.01f || MathF.Abs(matrix.M24) > 0.01f || MathF.Abs(matrix.M34) > 0.01f)
+                return false;
+
+            if (MathF.Abs(matrix.M44 - 1f) > 0.1f)
+                return false;
+
+            return MathF.Abs(matrix.GetDeterminant()) > 1e-4f;
+        }
+
+        internal static Matrix SelectWorldMatrix(WoWGameObjectType subType, bool hasLiveMatrix, Matrix liveMatrix, WoWPoint location, float rotation)
+        {
+            if (SupportsLiveWorldMatrix(subType) && hasLiveMatrix && IsValidWorldMatrix(liveMatrix))
+                return liveMatrix;
+            return BuildWorldMatrix(location, rotation);
         }
 
         public Matrix GetWorldMatrix(bool includeScale)
