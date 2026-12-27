@@ -126,7 +126,7 @@ namespace Singular.ClassSpecific.Paladin
 
         private static Composite CreateProtSealBehavior()
         {
-            return new PrioritySelector(
+            return new Throttle(5, new PrioritySelector(
                 Spell.BuffSelf("Seal of Wisdom",
                     ret => SpellManager.HasSpell("Seal of Wisdom") && StyxWoW.Me.ManaPercent < 20),
                 Spell.BuffSelf("Seal of Command",
@@ -146,7 +146,7 @@ namespace Singular.ClassSpecific.Paladin
                            !SpellManager.HasSpell("Seal of Vengeance") &&
                            !SpellManager.HasSpell("Seal of Corruption") &&
                            (StyxWoW.Me.ManaPercent >= 40 || !StyxWoW.Me.HasAnyAura("Seal of Wisdom", "Seal of Righteousness", "Seal of Command")))
-                );
+                ));
         }
 
         private static Composite CreateProtJudgementBehavior()

@@ -15,7 +15,21 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 {
     public static class SquadCcSafety
     {
+        internal const uint HallsOfLightningMapId = 602U;
+        internal const uint SlagEntry = 28585U;
+
         private static readonly Dictionary<(int SpellId, ulong CcGuid), long> LastSuppressedAoeLogTimes = new();
+
+        internal static bool IsExcludedFromCrowdControl(uint mapId, uint entry) =>
+            mapId == HallsOfLightningMapId && entry == SlagEntry;
+
+        public static bool IsExcludedFromCrowdControlUnit(WoWUnit? unit)
+        {
+            if (unit == null)
+                return false;
+            var me = StyxWoW.Me;
+            return me != null && IsExcludedFromCrowdControl(me.MapId, unit.Entry);
+        }
 
         private static bool ShouldLogSuppressedAoe(int spellId, ulong ccGuid)
         {

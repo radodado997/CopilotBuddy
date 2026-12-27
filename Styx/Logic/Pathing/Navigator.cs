@@ -471,6 +471,8 @@ namespace Styx.Logic.Pathing
 
 		[ThreadStatic]
 		internal static Func<WoWPoint, bool>? ScopedMoveGuard;
+		[ThreadStatic]
+		internal static bool SuppressMoveStop;
 		public static bool IsScopedMoveGuardActive => ScopedMoveGuard != null;
 
 		public static bool ShouldFailWithScopedMoveGuard(MoveResult result, bool scopedMoveGuardActive) =>

@@ -3280,6 +3280,49 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void HallsOfLightning_GeneralBjarngrimEncounter_UsesCombatModeWithoutRetreatLoop()
+        {
+            string scriptDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "Wrath of the Lich King");
+            foreach (var fileName in new[] { "Halls of Lightning.cs", "Halls of Lightning Heroic.cs" })
+            {
+                string path = System.IO.Path.Combine(scriptDir, fileName);
+                string source = System.IO.File.ReadAllText(path);
+                Assert.DoesNotContain("runToPoint", source);
+                Assert.DoesNotContain("CreateMoveToContinue", source);
+                Assert.Contains("StyxWoW.Me.IsTank() && !StyxWoW.Me.Combat && (_volkhan == null || !_volkhan.Combat)", source);
+                Assert.Contains("Math.Abs(StyxWoW.Me.Z - roomCenterLoc.Z) <= 8f", source);
+
+                var loader = new global::Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(path, true);
+                var dungeon = loader.First();
+                var method = dungeon.GetType().GetMethod("GeneralBjarngrimEncounter");
+                Assert.NotNull(method);
+                var attr = method!.GetCustomAttributes(typeof(global::Bots.DungeonBuddy.Attributes.EncounterHandlerAttribute), false)
+                    .Cast<global::Bots.DungeonBuddy.Attributes.EncounterHandlerAttribute>()
+                    .Single();
+                Assert.Equal(28586, attr.BossEntry);
+                Assert.Equal(global::Bots.DungeonBuddy.Attributes.CallBehaviorMode.Combat, attr.Mode);
+            }
+        }
+
+        [Fact]
+        public void CreateTankUnitAtLocation_MovesOnlyOutsidePrecisionAndReleasesTickOnArrivalOrFailure()
+        {
+            var tankSpot = new WoWPoint(1081.995f, -261.8092f, 61.20797f);
+            Assert.False(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldMoveTankToLocation(false, new WoWPoint(1109f, -268f, 56f), tankSpot, 7f));
+            Assert.False(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldMoveTankToLocation(true, new WoWPoint(1109f, -268f, 56f), WoWPoint.Zero, 7f));
+            Assert.False(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldMoveTankToLocation(true, new WoWPoint(1109f, -268f, 56f), WoWPoint.Empty, 7f));
+            Assert.False(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldMoveTankToLocation(true, new WoWPoint(1082.31f, -261.89f, 61.21f), tankSpot, 7f));
+            Assert.True(global::Bots.DungeonBuddy.Helpers.ScriptHelpers.ShouldMoveTankToLocation(true, new WoWPoint(1109.05f, -268.53f, 56.87f), tankSpot, 7f));
+
+            Assert.Equal(global::TreeSharp.RunStatus.Failure, global::Bots.DungeonBuddy.Helpers.ScriptHelpers.GetTankUnitAtLocationRunStatus(MoveResult.Failed));
+            Assert.Equal(global::TreeSharp.RunStatus.Failure, global::Bots.DungeonBuddy.Helpers.ScriptHelpers.GetTankUnitAtLocationRunStatus(MoveResult.PathGenerationFailed));
+            Assert.Equal(global::TreeSharp.RunStatus.Failure, global::Bots.DungeonBuddy.Helpers.ScriptHelpers.GetTankUnitAtLocationRunStatus(MoveResult.ReachedDestination));
+            Assert.Equal(global::TreeSharp.RunStatus.Success, global::Bots.DungeonBuddy.Helpers.ScriptHelpers.GetTankUnitAtLocationRunStatus(MoveResult.Moved));
+            Assert.Equal(global::TreeSharp.RunStatus.Success, global::Bots.DungeonBuddy.Helpers.ScriptHelpers.GetTankUnitAtLocationRunStatus(MoveResult.PathGenerated));
+            Assert.Equal(global::TreeSharp.RunStatus.Success, global::Bots.DungeonBuddy.Helpers.ScriptHelpers.GetTankUnitAtLocationRunStatus(MoveResult.UnstuckAttempt));
+        }
+
+        [Fact]
         public void ShouldKeepUnreachableRecovery_KeepsActiveProgressAndStopsOnStallOrArrival()
         {
             float bestDist = 128f;
@@ -3408,6 +3451,195 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(PartyGrindBot.HasMinimumDropDelta(origin, new WoWPoint(1872.00f, 633.51f, 173.21f)));
             Assert.True(PartyGrindBot.HasMinimumDropDelta(origin, new WoWPoint(1872.00f, 633.51f, 173.20f)));
             Assert.True(PartyGrindBot.HasMinimumDropDelta(origin, new WoWPoint(1872.00f, 633.51f, 165.70f)));
+        }
+
+        [Fact]
+        public void IsWithinBossReadinessDistance_IgnoresBossOnDifferentFloor()
+        {
+            var volkhanLoc = new WoWPoint(1332.382f, -102.078f, 56.71774f);
+            var lowerCorridor = new WoWPoint(1332.77f, -110.65f, 23.23f);
+            var upperRoom = new WoWPoint(1320.74f, -132.84f, 54.88f);
+            var tooFarSameFloor = new WoWPoint(1332.382f, -145.0f, 56.71774f);
+
+            Assert.True(lowerCorridor.Distance(volkhanLoc) <= 40f);
+            Assert.False(PartyGrindBot.IsWithinBossReadinessDistance(lowerCorridor, volkhanLoc));
+            Assert.True(PartyGrindBot.IsWithinBossReadinessDistance(upperRoom, volkhanLoc));
+            Assert.False(PartyGrindBot.IsWithinBossReadinessDistance(tooFarSameFloor, volkhanLoc));
+        }
+
+        [Fact]
+        public void IsRespawningGauntletMob_MatchesHallsOfLightningSlagBelowVolkhanOnly()
+        {
+            Assert.True(SquadTankBridge.IsRespawningGauntletMob(true, 602U, 28585U, 23.23f, 28587U));
+            Assert.True(SquadTankBridge.IsRespawningGauntletMob(true, 602U, 28585U, 44.99f, 28587U));
+            Assert.False(SquadTankBridge.IsRespawningGauntletMob(true, 602U, 28585U, 45.00f, 28587U));
+            Assert.False(SquadTankBridge.IsRespawningGauntletMob(false, 602U, 28585U, 23.23f, 28587U));
+            Assert.False(SquadTankBridge.IsRespawningGauntletMob(true, 604U, 28585U, 23.23f, 28587U));
+            Assert.False(SquadTankBridge.IsRespawningGauntletMob(true, 602U, 28584U, 23.23f, 28587U));
+            Assert.False(SquadTankBridge.IsRespawningGauntletMob(true, 602U, 28585U, 23.23f, 28586U));
+            Assert.False(SquadTankBridge.IsRespawningGauntletMob(true, 602U, 28585U, 23.23f, null));
+        }
+
+        [Fact]
+        public void ShouldPushThroughRespawningGauntlet_RequiresSlagOnlyHealthyGatheredParty()
+        {
+            var tankPos = new WoWPoint(1332.77f, -110.65f, 23.23f);
+            var healthyGathered = new List<SquadMemberSummary>
+            {
+                new() { IsConnected = true, HasTelemetry = true, MapId = 602U, HealthPercent = 85f, X = 1332.77f, Y = -110.65f, Z = 23.23f },
+                new() { IsConnected = true, HasTelemetry = true, MapId = 602U, HealthPercent = 50f, X = 1332.77f, Y = -125.00f, Z = 23.23f }
+            };
+            var lowHpMember = new List<SquadMemberSummary>
+            {
+                new() { IsConnected = true, HasTelemetry = true, MapId = 602U, HealthPercent = 49.9f, X = 1332.77f, Y = -115.00f, Z = 23.23f }
+            };
+            var farMember = new List<SquadMemberSummary>
+            {
+                new() { IsConnected = true, HasTelemetry = true, MapId = 602U, HealthPercent = 100f, X = 1332.77f, Y = -150.00f, Z = 23.23f }
+            };
+            var deadMemberFarLow = new List<SquadMemberSummary>
+            {
+                new() { IsConnected = true, HasTelemetry = true, MapId = 602U, HealthPercent = 100f, X = 1332.77f, Y = -112.00f, Z = 23.23f },
+                new() { IsConnected = true, HasTelemetry = true, IsDead = true, MapId = 602U, HealthPercent = 0f, X = 1332.77f, Y = -180.00f, Z = 23.23f }
+            };
+
+            Assert.True(PartyGrindBot.AreLivingMembersHealthyAndGathered(90f, tankPos, 602U, healthyGathered, 28f));
+            Assert.True(PartyGrindBot.AreLivingMembersHealthyAndGathered(50f, tankPos, 602U, deadMemberFarLow, 28f));
+            Assert.False(PartyGrindBot.AreLivingMembersHealthyAndGathered(49.9f, tankPos, 602U, healthyGathered, 28f));
+            Assert.False(PartyGrindBot.AreLivingMembersHealthyAndGathered(100f, tankPos, 602U, lowHpMember, 28f));
+            Assert.False(PartyGrindBot.AreLivingMembersHealthyAndGathered(100f, tankPos, 602U, farMember, 28f));
+            Assert.False(PartyGrindBot.AreLivingMembersHealthyAndGathered(100f, tankPos, 602U, new List<SquadMemberSummary>(), 28f));
+
+            Assert.True(PartyGrindBot.ShouldPushThroughRespawningGauntlet(true, true, 602U, 28587U, 23.23f, 1, true, true));
+            Assert.True(PartyGrindBot.ShouldPushThroughRespawningGauntlet(true, true, 602U, 28587U, 23.23f, 5, true, true));
+            Assert.False(PartyGrindBot.ShouldPushThroughRespawningGauntlet(true, true, 602U, 28587U, 23.23f, 6, true, true));
+            Assert.False(PartyGrindBot.ShouldPushThroughRespawningGauntlet(true, true, 602U, 28587U, 23.23f, 0, true, true));
+            Assert.False(PartyGrindBot.ShouldPushThroughRespawningGauntlet(true, true, 602U, 28587U, 23.23f, 2, false, true));
+            Assert.False(PartyGrindBot.ShouldPushThroughRespawningGauntlet(true, true, 602U, 28587U, 23.23f, 2, true, false));
+            Assert.False(PartyGrindBot.ShouldPushThroughRespawningGauntlet(true, false, 602U, 28587U, 23.23f, 2, true, true));
+            Assert.False(PartyGrindBot.ShouldPushThroughRespawningGauntlet(true, true, 602U, 28587U, 45.0f, 2, true, true));
+
+            var ownedDest = new WoWPoint(1332.77f, -120.00f, 23.23f);
+            var nearbyRequestedDest = new WoWPoint(1332.77f, -121.25f, 23.23f);
+            var farRequestedDest = new WoWPoint(1332.77f, -132.00f, 23.23f);
+            var foreignDest = new WoWPoint(1332.77f, -108.00f, 23.23f);
+            Assert.Equal(ownedDest, PartyGrindBot.ResolveAcceptedGauntletDestination(
+                nearbyRequestedDest, 1.5f, true, ownedDest, false, WoWPoint.Zero, ownedDest, ownedDest));
+            Assert.Equal(farRequestedDest, PartyGrindBot.ResolveAcceptedGauntletDestination(
+                farRequestedDest, 1.5f, false, WoWPoint.Zero, true, farRequestedDest, WoWPoint.Zero, WoWPoint.Zero));
+            Assert.Equal(WoWPoint.Zero, PartyGrindBot.ResolveAcceptedGauntletDestination(
+                farRequestedDest, 1.5f, true, foreignDest, false, WoWPoint.Zero, foreignDest, WoWPoint.Zero));
+            Assert.Equal(WoWPoint.Zero, PartyGrindBot.ResolveAcceptedGauntletDestination(
+                new WoWPoint(1332.77f, -109.25f, 23.23f), 1.5f, true, foreignDest, false, WoWPoint.Zero, foreignDest, WoWPoint.Zero));
+            Assert.Equal(ownedDest, PartyGrindBot.ResolveAcceptedGauntletDestination(
+                farRequestedDest, 1.5f, false, WoWPoint.Zero, false, WoWPoint.Zero, ownedDest, ownedDest));
+        }
+
+        [Fact]
+        public void EvaluateTick_SkipsLootWindowOnlyForPureGauntletCombat()
+        {
+            Assert.True(SquadCoordinatorService.ShouldSkipPostCombatLootWindow(true, false));
+            Assert.False(SquadCoordinatorService.ShouldSkipPostCombatLootWindow(false, false));
+            Assert.False(SquadCoordinatorService.ShouldSkipPostCombatLootWindow(true, true));
+            Assert.False(SquadCoordinatorService.ShouldSkipPostCombatLootWindow(false, true));
+
+            var coord = new SquadCoordinatorService();
+            var settings = CreateDungeonSettings(SquadDungeonEntryMode.LfgSpecificByBracket);
+            settings.DungeonLootMode = SquadDungeonLootMode.AllTrashAndBosses;
+            settings.MaxLootWindowSeconds = 6;
+            var snapInside = new SquadDungeonSnapshot
+            {
+                IsInsideDungeon = true,
+                ActiveDungeonId = 207U,
+                ActiveDungeonMapId = 602U,
+                IsInPartyOrRaid = true,
+                AllExpectedMembersInParty = true
+            };
+
+            var leader = MakeMemberState("TankA", 1UL, SquadRole.TankLeader, WoWClass.Paladin, 80, insideDungeon: true);
+            leader.MapId = 602U;
+            leader.IsInCombat = true;
+            coord.EvaluateTick(settings, leader, Array.Empty<SquadConnectedMemberSnapshot>(), new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 10_000L, dungeon: snapInside, combatTickGauntletOnly: true);
+            coord.EvaluateTick(settings, leader, Array.Empty<SquadConnectedMemberSnapshot>(), new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 11_000L, dungeon: snapInside, combatTickGauntletOnly: null);
+            leader.IsInCombat = false;
+            var afterSlag = coord.EvaluateTick(settings, leader, Array.Empty<SquadConnectedMemberSnapshot>(), new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 12_000L, dungeon: snapInside, combatTickGauntletOnly: null);
+            Assert.False(afterSlag.IsLootWindowActive);
+            Assert.NotEqual(SquadPhase.Looting, afterSlag.Phase);
+
+            leader.IsInCombat = true;
+            coord.EvaluateTick(settings, leader, Array.Empty<SquadConnectedMemberSnapshot>(), new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 13_000L, dungeon: snapInside, combatTickGauntletOnly: true);
+            coord.EvaluateTick(settings, leader, Array.Empty<SquadConnectedMemberSnapshot>(), new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 14_000L, dungeon: snapInside, combatTickGauntletOnly: false);
+            leader.IsInCombat = false;
+            var afterMixed = coord.EvaluateTick(settings, leader, Array.Empty<SquadConnectedMemberSnapshot>(), new SquadProfileSnapshot(),
+                0, 0, 0, 0f, 15_000L, dungeon: snapInside, combatTickGauntletOnly: null);
+            Assert.True(afterMixed.IsLootWindowActive);
+            Assert.Equal(SquadPhase.Looting, afterMixed.Phase);
+        }
+
+        [Fact]
+        public void IsStackOnBossEncounter_AndHealerOverride_MatchLokenRules()
+        {
+            Assert.True(PartyGrindBot.IsStackOnBossEncounter(true, 602U, 28923U));
+            Assert.False(PartyGrindBot.IsStackOnBossEncounter(false, 602U, 28923U));
+            Assert.False(PartyGrindBot.IsStackOnBossEncounter(true, 604U, 28923U));
+            Assert.False(PartyGrindBot.IsStackOnBossEncounter(true, 602U, 28587U));
+            Assert.False(PartyGrindBot.IsStackOnBossEncounter(true, 602U, null));
+
+            Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, 602U, 28923U, true, true, true, 18f));
+            Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, 602U, 28923U, false, true, false, 18f));
+            Assert.True(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, 602U, 28923U, false, true, true, 18f));
+            Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, 602U, 28923U, false, true, true, 41f));
+            Assert.True(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, 602U, 28587U, false, true, false));
+            Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, 602U, 28587U, false, false, false));
+            Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.DpsRanged, true, 602U, 28923U, false, true, true));
+            Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.TankLeader, true, 602U, 28923U, false, true, true));
+        }
+
+        [Fact]
+        public void HallsOfLightning_LokenEncounter_UsesCombatGuardAndSafeRangeDeadband()
+        {
+            string scriptDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "Wrath of the Lich King");
+            foreach (var fileName in new[] { "Halls of Lightning.cs", "Halls of Lightning Heroic.cs" })
+            {
+                string path = System.IO.Path.Combine(scriptDir, fileName);
+                string source = System.IO.File.ReadAllText(path);
+                Assert.Contains("() => _loken.Location, 40, 30, 28923", source);
+                Assert.Contains("_loken.IsAlive && _loken.Combat", source);
+                Assert.Contains("_loken.CastingSpellId != 59835 && _loken.CastingSpellId != 52960", source);
+                Assert.Contains("StyxWoW.Me.IsHealer() && _loken.DistanceSqr > 22 * 22", source);
+                Assert.Contains("SpellManager.StopCasting()", source);
+                Assert.Contains("Navigator.GeneratePath(StyxWoW.Me.Location, stackPoint)", source);
+                Assert.Contains("previewPath[previewPath.Length - 1].Distance(_loken.Location)", source);
+                Assert.Contains("restackRetryAfterMs", source);
+                Assert.True(source.Contains("_loken.DistanceSqr > 15 * 15") || source.Contains("_loken.DistanceSqr > 15*15"));
+
+                var loader = new global::Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(path, true);
+                var dungeon = loader.First();
+                var method = dungeon.GetType().GetMethod("LokenEncounter");
+                Assert.NotNull(method);
+            }
+        }
+
+        [Fact]
+        public void HasReachedDungeonStep_AllowsVerticalMeshOffsetWithinSameFloorAndRejectsOtherFloors()
+        {
+            var farBossObjective = new WoWPoint(1186.47f, 33.83f, 60.73f);
+            Assert.True(PartyGrindBot.HasReachedDungeonStep(new WoWPoint(1326.8f, 152.8f, 53.5f), new WoWPoint(1326.7f, 152.4f, 49.1f), 1.5f, farBossObjective));
+            Assert.True(PartyGrindBot.HasReachedDungeonStep(new WoWPoint(1332.5f, 185.5f, 53.7f), new WoWPoint(1332.5f, 185.0f, 50.2f), 1.5f, farBossObjective));
+            Assert.False(PartyGrindBot.HasReachedDungeonStep(new WoWPoint(1332.5f, 185.5f, 53.7f), new WoWPoint(1332.5f, 185.0f, 47.0f), 1.5f, farBossObjective));
+            Assert.False(PartyGrindBot.HasReachedDungeonStep(new WoWPoint(1332.5f, 185.5f, 53.7f), new WoWPoint(1332.5f, 180.0f, 53.7f), 1.5f, farBossObjective));
+            Assert.False(PartyGrindBot.HasReachedDungeonStep(new WoWPoint(1332.5f, 185.5f, 53.7f), WoWPoint.Zero, 1.5f, farBossObjective));
+
+            var finalObj = new WoWPoint(1332.5f, 185.0f, 50.2f);
+            Assert.False(PartyGrindBot.HasReachedDungeonStep(new WoWPoint(1332.5f, 185.5f, 55.2f), finalObj, 1.5f, finalObj));
+            Assert.True(PartyGrindBot.ComputeDungeonStepDistance(new WoWPoint(1332.5f, 185.5f, 55.2f), finalObj, finalObj) > 5.0f);
+            Assert.InRange(PartyGrindBot.ComputeDungeonStepDistance(new WoWPoint(1332.5f, 185.5f, 53.7f), new WoWPoint(1332.5f, 185.0f, 50.2f), farBossObjective), 0.49f, 0.51f);
+            Assert.True(PartyGrindBot.ComputeDungeonStepDistance(new WoWPoint(1332.5f, 185.5f, 53.7f), new WoWPoint(1332.5f, 185.0f, 47.0f), farBossObjective) > 6.5f);
         }
     }
 }

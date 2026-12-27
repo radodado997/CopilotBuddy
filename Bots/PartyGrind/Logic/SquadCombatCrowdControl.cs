@@ -491,6 +491,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             foreach (WoWUnit enemy in activeEnemies
                 .Where(u => !keptGuids.Contains(u.Guid))
                 .OrderByDescending(SquadDungeonService.IsKnownBossUnit)
+                .ThenBy(u => SquadCcSafety.IsExcludedFromCrowdControlUnit(u) ? 0 : 1)
                 .ThenBy(u => SquadTankBridge.IsRegeneratingNexusFrayerUnit(u) ? 1 : 0)
                 .ThenByDescending(u => actors.Any(a =>
                     SquadPrePullCrowdControl.IsCompatibleTarget(a.Member.Class, a.Spell, u.CreatureType)) ? 0 : 1)
@@ -508,7 +509,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             List<WoWUnit> excessCandidates = activeEnemies
                 .Where(u => !keptGuids.Contains(u.Guid) &&
                             !SquadDungeonService.IsKnownBossUnit(u) &&
-                            !SquadTankBridge.IsRegeneratingNexusFrayerUnit(u))
+                            !SquadTankBridge.IsRegeneratingNexusFrayerUnit(u) &&
+                            !SquadCcSafety.IsExcludedFromCrowdControlUnit(u))
                 .OrderByDescending(u => u.HealthPercent)
                 .ThenByDescending(u => u.Location.Distance(tankPos))
                 .ThenBy(u => u.Guid)
@@ -579,7 +581,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             hasActiveDamagingDot: hasDot,
                             actor.Spell,
                             isDeprioritizedFrayer: SquadTankBridge.IsExcludedNexusFrayerUnit(unit) ||
-                                SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit)))
+                                SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit) ||
+                                SquadCcSafety.IsExcludedFromCrowdControlUnit(unit)))
                     {
                         continue;
                     }
