@@ -5,6 +5,7 @@ using CommonBehaviors.Actions;
 using Styx;
 using Styx.Helpers;
 using Styx.Logic;
+using Styx.Logic.Combat;
 using Styx.Logic.Pathing;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
@@ -78,20 +79,13 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
         #endregion
 
 
-        [EncounterHandler(28586, "General Bjarngrim", Mode = CallBehaviorMode.Proximity, BossRange = 300)]
+        [EncounterHandler(28586, "General Bjarngrim", Mode = CallBehaviorMode.Combat)]
         public Composite GeneralBjarngrimEncounter()
         {
             WoWUnit boss = null;
-            var runToPoint = new WoWPoint(1331.974, 101.1538, 40.18048);
 
             return new PrioritySelector(
                 ctx => boss = ctx as WoWUnit,
-                // run from boss if tank and I'm fighting stuff or he's near adds that would aggro if boss is pulled.
-                new Decorator(
-                    ctx => boss != null && StyxWoW.Me.IsTank() && !boss.Combat && boss.DistanceSqr <= 75 * 75 &&
-                           (StyxWoW.Me.IsActuallyInCombat || ScriptHelpers.GetUnfriendlyNpsAtLocation(() => boss.Location, 50, u => u.Entry != 29240 && u != boss).Any()),
-                    new Sequence(
-                        ScriptHelpers.CreateMoveToContinue(ctx => boss != null && boss.DistanceSqr <= 90 * 90, () => runToPoint, true))),
                 new Decorator(
                     ctx => boss != null && boss.Combat,
                     new PrioritySelector(
@@ -121,7 +115,8 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                 // clear the room while being careful not to aggro boss.
                 new Decorator(
                     ctx =>
-                    StyxWoW.Me.IsTank() && (_volkhan == null || !_volkhan.Combat) &&
+                    StyxWoW.Me.IsTank() && !StyxWoW.Me.Combat && (_volkhan == null || !_volkhan.Combat) &&
+                    Math.Abs(StyxWoW.Me.Z - roomCenterLoc.Z) <= 8f &&
                     ScriptHelpers.GetUnfriendlyNpsAtLocation(() => roomCenterLoc, 51, u => u.Z >= 50 && u != _volkhan).Any() &&
                     (Targeting.Instance.FirstUnit == null || Targeting.Instance.FirstUnit.DistanceSqr > 25 * 25),
                     new PrioritySelector(
@@ -182,12 +177,41 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
         [EncounterHandler(28923, "Loken")]
         public Composite LokenEncounter()
         {
+            long restackRetryAfterMs = 0L;
             return new PrioritySelector(
                 ctx => _loken = ctx as WoWUnit,
-                ScriptHelpers.CreateRunAwayFromBad(ctx => _loken != null && (_loken.CastingSpellId == 59835 || _loken.CastingSpellId == 52960), () => _loken.Location, 40, 35, 28923),
+                ScriptHelpers.CreateRunAwayFromBad(ctx => _loken != null && (_loken.CastingSpellId == 59835 || _loken.CastingSpellId == 52960), () => _loken.Location, 40, 30, 28923),
                 new Decorator(
-                    ctx => StyxWoW.Me.IsRange() && _loken != null && _loken.DistanceSqr > 13 * 13,
-                    new Action(ctx => Navigator.GetRunStatusFromMoveResult(Navigator.MoveTo(WoWMathHelper.CalculatePointFrom(StyxWoW.Me.Location, _loken.Location, 10)))))
+                    ctx => StyxWoW.Me.IsRange() && _loken != null && _loken.IsAlive && _loken.Combat &&
+                           _loken.CastingSpellId != 59835 && _loken.CastingSpellId != 52960 &&
+                           _loken.DistanceSqr > 15 * 15 &&
+                           Environment.TickCount64 >= restackRetryAfterMs,
+                    new Action(ctx =>
+                    {
+                        var stackPoint = WoWMathHelper.CalculatePointFrom(StyxWoW.Me.Location, _loken.Location, 10);
+                        bool shouldStopCast = StyxWoW.Me.IsHealer() && _loken.DistanceSqr > 22 * 22 &&
+                            (StyxWoW.Me.IsCasting || StyxWoW.Me.ChanneledCastingSpellId != 0);
+                        if (Navigator.NavigationProvider != null &&
+                            (shouldStopCast || !Navigator.HasActivePath || Navigator.Destination.DistanceSqr(stackPoint) > 16f))
+                        {
+                            var previewPath = Navigator.GeneratePath(StyxWoW.Me.Location, stackPoint);
+                            if (previewPath == null || previewPath.Length == 0 ||
+                                previewPath[previewPath.Length - 1].Distance(_loken.Location) >= StyxWoW.Me.Location.Distance(_loken.Location) - 1.5f)
+                            {
+                                restackRetryAfterMs = Environment.TickCount64 + 1500L;
+                                return RunStatus.Failure;
+                            }
+                        }
+                        if (shouldStopCast && Navigator.NavigationProvider != null)
+                            SpellManager.StopCasting();
+                        var result = Navigator.MoveTo(stackPoint);
+                        if (result == MoveResult.Failed || result == MoveResult.PathGenerationFailed)
+                        {
+                            restackRetryAfterMs = Environment.TickCount64 + 1500L;
+                            return RunStatus.Failure;
+                        }
+                        return Navigator.GetRunStatusFromMoveResult(result);
+                    }))
                 );
         }
     }

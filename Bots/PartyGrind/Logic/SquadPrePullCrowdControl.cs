@@ -859,6 +859,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         reservedTarget.Guid != focusGuid &&
                         !SquadTankBridge.IsExcludedNexusFrayerUnit(reservedTarget) &&
                         !SquadTankBridge.IsTrivialDungeonSwarmUnit(reservedTarget) &&
+                        !SquadCcSafety.IsExcludedFromCrowdControlUnit(reservedTarget) &&
                         !SquadTankBridge.IsRegeneratingNexusFrayerUnit(reservedTarget) &&
                         !SquadTankBridge.IsNexusSeedPodUnit(reservedTarget) &&
                         IsCompatibleTargetAtDistance(actor.Member.Class, actor.Spell, reservedTarget.CreatureType,
@@ -1077,7 +1078,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 WoWUnit? target = ObjectManager.GetObjectByGuid<WoWUnit>(assignment.TargetGuid);
                 if (target == null || !target.IsValid || target.Dead ||
                     SquadTankBridge.IsExcludedNexusFrayerUnit(target) ||
-                    SquadTankBridge.IsTrivialDungeonSwarmUnit(target))
+                    SquadTankBridge.IsTrivialDungeonSwarmUnit(target) ||
+                    SquadCcSafety.IsExcludedFromCrowdControlUnit(target))
                     continue;
                 if (StyxWoW.Me == null || target.Location.Distance(StyxWoW.Me.Location) > 40f)
                     continue;
@@ -1133,6 +1135,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 SquadDungeonService.IsKnownBossUnit(unit) ||
                 SquadTankBridge.IsExcludedNexusFrayerUnit(unit) ||
                 SquadTankBridge.IsTrivialDungeonSwarmUnit(unit) ||
+                SquadCcSafety.IsExcludedFromCrowdControlUnit(unit) ||
                 SquadTankBridge.IsRegeneratingNexusFrayerUnit(unit) ||
                 SquadTankBridge.IsUnitTemporarilyUnattackable(unit))
                 return false;
@@ -1572,6 +1575,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
             !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
             !SquadTankBridge.IsTrivialDungeonSwarmUnit(unit) &&
+            !SquadCcSafety.IsExcludedFromCrowdControlUnit(unit) &&
             unit.ControllingPlayer == null;
 
         private static void RestoreTarget(ulong guid)

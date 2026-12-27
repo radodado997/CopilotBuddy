@@ -80,6 +80,8 @@ namespace Styx.Logic.Pathing
 
         public void MoveStop()
         {
+            if (Navigator.SuppressMoveStop)
+                return;
             WoWMovement.MoveStop();
         }
     }
@@ -101,6 +103,8 @@ namespace Styx.Logic.Pathing
 
         public void MoveStop()
         {
+            if (Navigator.SuppressMoveStop)
+                return;
             WoWMovement.MoveStop();
         }
     }

@@ -30,10 +30,14 @@ namespace Singular.ClassSpecific.Druid
         {
             get
             {
+                bool targetNatureImmune = StyxWoW.Me.CurrentTarget != null &&
+                    StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Nature) &&
+                    SpellManager.HasSpell("Starfire");
+
                 if (StyxWoW.Me.HasAura("Eclipse (Solar)"))
                 {
                     _fishSolarEclipse = false;
-                    return "Wrath";
+                    return targetNatureImmune ? "Starfire" : "Wrath";
                 }
 
                 if (StyxWoW.Me.HasAura("Eclipse (Lunar)"))
@@ -42,6 +46,9 @@ namespace Singular.ClassSpecific.Druid
                     _fishSolarEclipse = true;
                     return "Starfire";
                 }
+
+                if (targetNatureImmune)
+                    return "Starfire";
 
                 if (_fishSolarEclipse)
                 {
@@ -345,7 +352,7 @@ namespace Singular.ClassSpecific.Druid
                             ret => BestAoeTarget != null ? BestAoeTarget.Location : WoWPoint.Zero,
                             ret => !StyxWoW.Me.IsMoving &&
                                    StyxWoW.Me.ManaPercent >= 35 &&
-                                   GetEngagedUnits().Count(u => u.HealthPercent > 40) >= 3 &&
+                                   GetEngagedUnits().Count(u => u.HealthPercent > 40 && !u.IsImmune(WoWSpellSchool.Nature)) >= 3 &&
                                    BestAoeTarget != null &&
                                    Clusters.GetClusterCount(BestAoeTarget, GetEngagedUnits(), ClusterType.Radius, 10f) >= 3)),
                         Spell.Cast("Moonfire",
@@ -354,7 +361,7 @@ namespace Singular.ClassSpecific.Druid
                                    StyxWoW.Me.ManaPercent >= 45 &&
                                    GetEngagedUnits().Count(u => u.HasMyAura("Moonfire")) < 3),
                         Spell.Cast("Insect Swarm",
-                            ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 50 && Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Insect Swarm") && u.InLineOfSpellSight),
+                            ret => GetEngagedUnits().FirstOrDefault(u => u.HealthPercent > 50 && Unit.CanOffTargetDotUnit(u) && !u.HasMyAura("Insect Swarm") && !u.IsImmune(WoWSpellSchool.Nature) && u.InLineOfSpellSight),
                             ret => !(StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsBoss()) &&
                                    StyxWoW.Me.ManaPercent >= 45 &&
                                    GetEngagedUnits().Count(u => u.HasMyAura("Insect Swarm")) < 3)
@@ -375,6 +382,7 @@ namespace Singular.ClassSpecific.Druid
                 new Throttle(1, Spell.Cast("Insect Swarm",
                     ret => StyxWoW.Me.CurrentTarget != null &&
                            !IsEclipseActive() &&
+                           !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Nature) &&
                            (StyxWoW.Me.CurrentTarget.IsBoss() ||
                             (StyxWoW.Me.ManaPercent >= 30 && StyxWoW.Me.CurrentTarget.HealthPercent > 55)) &&
                            StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Insect Swarm", true).TotalSeconds < 2)),

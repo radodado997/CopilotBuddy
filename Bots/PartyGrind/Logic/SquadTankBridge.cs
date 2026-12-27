@@ -326,6 +326,51 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const uint GundrakMapId = 604U;
         internal const uint FangedPitViperEntry = 29630U;
         private const uint HallsOfStoneMapId = 599U;
+        internal const uint HallsOfLightningMapId = SquadCcSafety.HallsOfLightningMapId;
+        internal const uint SlagEntry = SquadCcSafety.SlagEntry;
+        internal const uint VolkhanEntry = 28587U;
+        internal const uint LokenEntry = 28923U;
+        internal const int LokenLightningNovaNormalSpellId = 52960;
+        internal const int LokenLightningNovaHeroicSpellId = 59835;
+        internal const float SlagCorridorMaxZ = 45f;
+        internal const int SlagPushThroughMaxEngagedEnemies = 6;
+        internal const float SlagPushThroughMinMemberHpPercent = 50f;
+
+        internal static bool IsRespawningGauntletCorridor(
+            bool dungeonMode,
+            uint mapId,
+            float meZ,
+            uint? currentBossEntry) =>
+            dungeonMode &&
+            mapId == HallsOfLightningMapId &&
+            currentBossEntry == VolkhanEntry &&
+            meZ < SlagCorridorMaxZ;
+
+        internal static bool IsRespawningGauntletMob(
+            bool dungeonMode,
+            uint mapId,
+            uint entry,
+            float meZ,
+            uint? currentBossEntry) =>
+            IsRespawningGauntletCorridor(dungeonMode, mapId, meZ, currentBossEntry) &&
+            entry == SlagEntry;
+
+        public static bool IsRespawningGauntletMobUnit(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid || unit.Dead)
+                return false;
+
+            var me = StyxWoW.Me;
+            if (me == null)
+                return false;
+
+            return IsRespawningGauntletMob(
+                SquadContext.IsDungeonModeActive,
+                me.MapId,
+                unit.Entry,
+                me.Z,
+                global::Bots.DungeonBuddy.BossManager.CurrentBoss?.Entry);
+        }
 
         internal static bool IsTrivialDungeonSwarm(
             bool dungeonMode,
@@ -477,6 +522,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 .Where(u => u != null && u.IsValid &&
                     !IsUnitTemporarilyUnattackable(u) &&
                     !IsTrivialDungeonSwarmUnit(u) &&
+                    !IsRespawningGauntletMobUnit(u) &&
                     (!excludeIdleRegeneratingFrayers || !IsRegeneratingNexusFrayerUnit(u)) &&
                     IsIdleHostileUnit(
                         isValid: true,
@@ -1537,7 +1583,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (StyxWoW.Me != null)
                 units.RemoveAll(obj => obj is WoWUnit unit &&
                     (IsExcludedNexusFrayerUnit(unit) ||
-                     (IsTrivialDungeonSwarmUnit(unit) && !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)));
+                     ((IsTrivialDungeonSwarmUnit(unit) || IsRespawningGauntletMobUnit(unit)) &&
+                      !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)));
 
             if (!SquadContext.IsActive || StyxWoW.Me == null)
                 return;
@@ -1602,7 +1649,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (me != null)
                 units.RemoveAll(priority => priority.Object is WoWUnit unit &&
                     (IsExcludedNexusFrayerUnit(unit) ||
-                     (IsTrivialDungeonSwarmUnit(unit) && !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)));
+                     ((IsTrivialDungeonSwarmUnit(unit) || IsRespawningGauntletMobUnit(unit)) &&
+                      !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet)));
 
             if (!SquadContext.IsActive || me == null)
                 return;

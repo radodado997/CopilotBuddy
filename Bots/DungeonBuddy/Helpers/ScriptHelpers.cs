@@ -3457,22 +3457,40 @@ namespace Bots.DungeonBuddy.Helpers
         /// Utilisé par les scripts: HoL, HoL Heroic, etc.
         /// Référence HB 4.3.4 ScriptHelpers.cs L2088
         /// </summary>
+        internal static bool ShouldMoveTankToLocation(bool isTank, WoWPoint meLocation, WoWPoint targetLocation, float precision)
+        {
+            if (!isTank || targetLocation == WoWPoint.Zero || targetLocation == WoWPoint.Empty)
+                return false;
+            return meLocation.DistanceSqr(targetLocation) > precision * precision;
+        }
+
+        internal static RunStatus GetTankUnitAtLocationRunStatus(MoveResult moveResult)
+        {
+            switch (moveResult)
+            {
+                case MoveResult.Failed:
+                case MoveResult.PathGenerationFailed:
+                case MoveResult.ReachedDestination:
+                    return RunStatus.Failure;
+                default:
+                    return RunStatus.Success;
+            }
+        }
+
         public static Composite CreateTankUnitAtLocation(Func<WoWPoint> locationSelector, float precision)
         {
-            return new Decorator(
-                ctx => StyxWoW.Me.IsTank(),
-                new PrioritySelector(
-                    new Decorator(
-                        ctx => StyxWoW.Me.Location.DistanceSqr(locationSelector()) > precision * precision,
-                        new Action(ctx =>
-                        {
-                            Navigator.MoveTo(locationSelector());
-                            return RunStatus.Running;
-                        })
-                    ),
-                    new ActionAlwaysSucceed()
-                )
-            );
+            return new Action(ctx =>
+            {
+                var me = StyxWoW.Me;
+                if (me == null || locationSelector == null)
+                    return RunStatus.Failure;
+
+                WoWPoint target = locationSelector();
+                if (!ShouldMoveTankToLocation(me.IsTank(), me.Location, target, precision))
+                    return RunStatus.Failure;
+
+                return GetTankUnitAtLocationRunStatus(Navigator.MoveTo(target));
+            });
         }
 
         /// <summary>

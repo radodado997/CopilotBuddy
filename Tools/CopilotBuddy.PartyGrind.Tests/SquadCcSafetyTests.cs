@@ -167,5 +167,13 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(SquadCombatCrowdControl.DoesDamageBreakCrowdControl("Banish"));
             Assert.True(SquadCombatCrowdControl.DoesDamageBreakCrowdControl("Polymorph"));
         }
+
+        [Fact]
+        public void IsExcludedFromCrowdControl_ExcludesHallsOfLightningSlagOnly()
+        {
+            Assert.True(SquadCcSafety.IsExcludedFromCrowdControl(SquadCcSafety.HallsOfLightningMapId, SquadCcSafety.SlagEntry));
+            Assert.False(SquadCcSafety.IsExcludedFromCrowdControl(599U, SquadCcSafety.SlagEntry));
+            Assert.False(SquadCcSafety.IsExcludedFromCrowdControl(SquadCcSafety.HallsOfLightningMapId, 28587U));
+        }
     }
 }

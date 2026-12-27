@@ -152,6 +152,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private long _lootWindowHardCappedAtUtcMs;
         private readonly HashSet<string> _hardCappedLootingNames = new(StringComparer.OrdinalIgnoreCase);
         private bool _wasAnyInCombat;
+        private bool _combatSawGauntletUnit;
+        private bool _combatSawNonGauntletUnit;
         private long _resWaitStartedUtcMs;
         private long _unreachableCorpseWaitStartedUtcMs;
         private string _unreachableCorpseWaitKey = string.Empty;
@@ -207,6 +209,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _lootWindowHardCappedAtUtcMs = 0;
             _hardCappedLootingNames.Clear();
             _wasAnyInCombat = false;
+            _combatSawGauntletUnit = false;
+            _combatSawNonGauntletUnit = false;
             _resWaitStartedUtcMs = 0;
             _unreachableCorpseWaitStartedUtcMs = 0;
             _unreachableCorpseWaitKey = string.Empty;
@@ -230,6 +234,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal static bool ShouldSelectRestingPhase(bool anyNeedsRest, bool pullCommitActive) =>
             anyNeedsRest && !pullCommitActive;
 
+        internal static bool ShouldSkipPostCombatLootWindow(bool sawGauntletUnit, bool sawNonGauntletUnit) =>
+            sawGauntletUnit && !sawNonGauntletUnit;
+
         /// <summary>
         /// Evaluates one coordinator tick using purely provided inputs and returns the broadcastable
         /// <see cref="SquadLeaderState"/>.
@@ -251,7 +258,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             int instanceResetGeneration = 0,
             int hourlyInstancesRunCount = 0,
             int lockoutRemainingSeconds = 0,
-            Func<int, SquadDungeonSnapshot>? resolveDungeon = null)
+            Func<int, SquadDungeonSnapshot>? resolveDungeon = null,
+            bool? combatTickGauntletOnly = null)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             if (leaderLocal == null) throw new ArgumentNullException(nameof(leaderLocal));
@@ -460,12 +468,28 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 !rosterIncomplete && !awaitingExpectedMember &&
                 effectiveMinLevel > profileMaxLevel;
 
+            if (anyInCombat)
+            {
+                if (!isDungeonMode || combatTickGauntletOnly == false)
+                    _combatSawNonGauntletUnit = true;
+                else if (combatTickGauntletOnly == true)
+                    _combatSawGauntletUnit = true;
+            }
+
             if (_wasAnyInCombat && !anyInCombat && !allDead)
             {
-                _inLootWindow = true;
-                _lootWindowEndsUtcMs = nowUtcMs + Math.Max(1, settings.MaxLootWindowSeconds) * 1000L;
-                _lootWindowHardCappedAtUtcMs = 0;
-                _hardCappedLootingNames.Clear();
+                if (!ShouldSkipPostCombatLootWindow(_combatSawGauntletUnit, _combatSawNonGauntletUnit))
+                {
+                    _inLootWindow = true;
+                    _lootWindowEndsUtcMs = nowUtcMs + Math.Max(1, settings.MaxLootWindowSeconds) * 1000L;
+                    _lootWindowHardCappedAtUtcMs = 0;
+                    _hardCappedLootingNames.Clear();
+                }
+            }
+            if (!anyInCombat)
+            {
+                _combatSawGauntletUnit = false;
+                _combatSawNonGauntletUnit = false;
             }
             if (anyInCombat)
             {
