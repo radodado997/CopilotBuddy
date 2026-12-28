@@ -268,6 +268,18 @@ namespace CopilotBuddy.PartyGrind.Tests
 
             Assert.Equal(42UL, PartyGrindBot.ResolveCoordinatorFocusGuid(
                 42, false, false, true, false, true, 42, true));
+
+            Assert.Equal(99UL, PartyGrindBot.ResolveCoordinatorFocusGuid(
+                99, true, true, true, false, false, 0, false, focusIsPriorityPortalMob: true));
+
+            Assert.Equal(0UL, PartyGrindBot.ResolveCoordinatorFocusGuid(
+                99, true, true, true, false, false, 0, false, focusIsPriorityPortalMob: false));
+
+            Assert.Equal(99UL, PartyGrindBot.ResolveCoordinatorFocusGuid(
+                99, true, true, false, true, false, 42, true, focusIsPriorityPortalMob: true));
+
+            Assert.Equal(42UL, PartyGrindBot.ResolveCoordinatorFocusGuid(
+                99, true, true, false, true, false, 42, true, focusIsPriorityPortalMob: false));
         }
 
         [Fact]
@@ -592,6 +604,76 @@ namespace CopilotBuddy.PartyGrind.Tests
             var (knownFallback, posFallback) = PartyGrindBot.TryGetEffectiveTankPosition(leader, myMapId: 1);
             Assert.True(knownFallback);
             Assert.Equal(new WoWPoint(20f, 20f, 20f), posFallback);
+        }
+
+        [Fact]
+        public void ComputeDungeonStandoffPositionResolved_UsesGroundedPointForSafetyLosAndDeduplication()
+        {
+            var tankPos = new WoWPoint(1892.56f, 752.50f, 47.67f);
+            var focusPos = new WoWPoint(1895.14f, 752.07f, 47.67f);
+            var groundedFirst = new WoWPoint(1873.05f, 766.11f, 41.80f);
+            var groundedSecond = new WoWPoint(1880.00f, 770.00f, 42.10f);
+            var checkedLosPoints = new List<WoWPoint>();
+            int resolveCount = 0;
+
+            WoWPoint chosen = SquadFormationService.ComputeDungeonStandoffPositionResolved(
+                tankPos,
+                tankFacingRadians: 0f,
+                focusTargetPos: focusPos,
+                breadcrumbs: null,
+                mapId: 608U,
+                standoffDistance: 18f,
+                backlineSlotIndex: 0,
+                totalBacklineCount: 1,
+                lineOfSightCheck: (from, _) =>
+                {
+                    checkedLosPoints.Add(from);
+                    return from.Distance(groundedSecond) <= 0.05f;
+                },
+                isReachableCheck: null,
+                isPointSafe: pt => pt.Z <= 48.0f,
+                resolveReachablePoint: candidate =>
+                {
+                    resolveCount++;
+                    return resolveCount <= 2 ? groundedFirst : groundedSecond;
+                });
+
+            Assert.Equal(groundedSecond, chosen);
+            Assert.Contains(groundedFirst, checkedLosPoints);
+            Assert.Single(checkedLosPoints, pt => pt.Distance(groundedFirst) <= 0.05f);
+            Assert.All(checkedLosPoints, pt => Assert.True(pt.Z < 43.0f));
+
+            WoWPoint unsafeGrounded = SquadFormationService.ComputeDungeonStandoffPositionResolved(
+                tankPos,
+                tankFacingRadians: 0f,
+                focusTargetPos: focusPos,
+                breadcrumbs: null,
+                mapId: 608U,
+                standoffDistance: 18f,
+                backlineSlotIndex: 0,
+                totalBacklineCount: 1,
+                lineOfSightCheck: (_, _) => true,
+                isReachableCheck: null,
+                isPointSafe: pt => pt.Z >= 45.0f,
+                resolveReachablePoint: candidate => new WoWPoint(candidate.X, candidate.Y, 41.00f));
+
+            Assert.Equal(WoWPoint.Zero, unsafeGrounded);
+
+            WoWPoint tooCloseGrounded = SquadFormationService.ComputeDungeonStandoffPositionResolved(
+                tankPos,
+                tankFacingRadians: 0f,
+                focusTargetPos: focusPos,
+                breadcrumbs: null,
+                mapId: 608U,
+                standoffDistance: 18f,
+                backlineSlotIndex: 0,
+                totalBacklineCount: 1,
+                lineOfSightCheck: (_, _) => true,
+                isReachableCheck: null,
+                isPointSafe: _ => true,
+                resolveReachablePoint: _ => new WoWPoint(1890.0f, 755.0f, 47.67f));
+
+            Assert.Equal(WoWPoint.Zero, tooCloseGrounded);
         }
     }
 }

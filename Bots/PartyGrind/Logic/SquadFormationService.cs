@@ -478,7 +478,34 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             int totalBacklineCount,
             Func<WoWPoint, WoWPoint, bool>? lineOfSightCheck = null,
             Func<WoWPoint, bool>? isReachableCheck = null,
-            Func<WoWPoint, bool>? isPointSafe = null)
+            Func<WoWPoint, bool>? isPointSafe = null) =>
+            ComputeDungeonStandoffPositionResolved(
+                tankPos,
+                tankFacingRadians,
+                focusTargetPos,
+                breadcrumbs,
+                mapId,
+                standoffDistance,
+                backlineSlotIndex,
+                totalBacklineCount,
+                lineOfSightCheck,
+                isReachableCheck,
+                isPointSafe,
+                resolveReachablePoint: null);
+
+        internal static WoWPoint ComputeDungeonStandoffPositionResolved(
+            WoWPoint tankPos,
+            float tankFacingRadians,
+            WoWPoint? focusTargetPos,
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            uint mapId,
+            float standoffDistance,
+            int backlineSlotIndex,
+            int totalBacklineCount,
+            Func<WoWPoint, WoWPoint, bool>? lineOfSightCheck = null,
+            Func<WoWPoint, bool>? isReachableCheck = null,
+            Func<WoWPoint, bool>? isPointSafe = null,
+            Func<WoWPoint, WoWPoint?>? resolveReachablePoint = null)
         {
             float dist = Math.Clamp(standoffDistance, 16f, 20f);
             float[] lateralOffsets = totalBacklineCount switch
@@ -490,31 +517,54 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             float lateral = lateralOffsets[Math.Abs(backlineSlotIndex) % lateralOffsets.Length];
 
             var checkedPoints = new List<WoWPoint>();
-            Dictionary<(float X, float Y, float Z), bool>? reachabilityCache = isReachableCheck != null
-                ? new Dictionary<(float X, float Y, float Z), bool>()
+            var evaluatedGrounded = new List<WoWPoint>();
+            bool hasReachabilityDelegate = resolveReachablePoint != null || isReachableCheck != null;
+            Dictionary<(float X, float Y, float Z), WoWPoint?>? reachabilityCache = hasReachabilityDelegate
+                ? new Dictionary<(float X, float Y, float Z), WoWPoint?>()
                 : null;
-            bool IsAlreadyChecked(WoWPoint pt) =>
-                checkedPoints.Any(existing => existing.Distance2D(pt) <= 0.01f && MathF.Abs(existing.Z - pt.Z) <= 0.05f);
+            bool MatchesPoint(List<WoWPoint> list, WoWPoint pt) =>
+                list.Any(existing => existing.Distance2D(pt) <= 0.01f && MathF.Abs(existing.Z - pt.Z) <= 0.05f);
+            bool IsAlreadyChecked(WoWPoint pt) => MatchesPoint(checkedPoints, pt);
+            bool IsCandidateSafe(WoWPoint pt) => isPointSafe == null || isPointSafe(pt);
 
             int breadcrumbProbesRemaining = 4;
             int sweepProbesRemaining = 6;
-            bool CheckReachable(WoWPoint pt, ref int probesRemaining)
+            WoWPoint? TryResolveReachable(WoWPoint pt, ref int probesRemaining)
             {
-                if (isReachableCheck == null)
-                    return true;
+                if (!hasReachabilityDelegate)
+                    return pt;
                 var key = (pt.X, pt.Y, pt.Z);
-                if (reachabilityCache!.TryGetValue(key, out bool cached))
+                if (reachabilityCache!.TryGetValue(key, out WoWPoint? cached))
                     return cached;
                 if (probesRemaining <= 0)
-                    return false;
+                    return null;
                 probesRemaining--;
-                bool result = isReachableCheck(pt);
-                reachabilityCache[key] = result;
+                WoWPoint? resolved = resolveReachablePoint != null
+                    ? resolveReachablePoint(pt)
+                    : (isReachableCheck!(pt) ? pt : null);
+                if (resolved.HasValue && resolved.Value == WoWPoint.Zero)
+                    resolved = null;
                 checkedPoints.Add(pt);
-                return result;
+                if (!resolved.HasValue)
+                {
+                    reachabilityCache[key] = null;
+                    return null;
+                }
+                WoWPoint grounded = resolved.Value;
+                if (resolveReachablePoint != null)
+                {
+                    bool moved = grounded.Distance(pt) > 0.05f;
+                    if (MatchesPoint(evaluatedGrounded, grounded) ||
+                        (moved && (!IsCandidateSafe(grounded) || (focusTargetPos.HasValue && grounded.Distance(focusTargetPos.Value) < dist))))
+                    {
+                        reachabilityCache[key] = null;
+                        return null;
+                    }
+                }
+                reachabilityCache[key] = grounded;
+                evaluatedGrounded.Add(grounded);
+                return grounded;
             }
-
-            bool IsCandidateSafe(WoWPoint pt) => isPointSafe == null || isPointSafe(pt);
 
             WoWPoint? fallbackCandidate = null;
             WoWPoint? safeRearAnchor = null;
@@ -570,12 +620,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                                 continue;
                             if (!focusTargetPos.HasValue || candidate.Distance(focusTargetPos.Value) >= dist)
                             {
-                                bool reachable = CheckReachable(candidate, ref breadcrumbProbesRemaining);
-                                if (reachable)
+                                WoWPoint? resolved = TryResolveReachable(candidate, ref breadcrumbProbesRemaining);
+                                if (resolved.HasValue)
                                 {
-                                    if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
-                                        return candidate;
-                                    fallbackCandidate ??= candidate;
+                                    WoWPoint grounded = resolved.Value;
+                                    if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(grounded, focusTargetPos.Value))
+                                        return grounded;
+                                    fallbackCandidate ??= grounded;
                                 }
                             }
                         }
@@ -583,11 +634,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         if (isPointSafe != null && !IsAlreadyChecked(bcPt) && IsCandidateSafe(bcPt) &&
                             (!focusTargetPos.HasValue || bcPt.Distance(focusTargetPos.Value) >= dist))
                         {
-                            if (CheckReachable(bcPt, ref breadcrumbProbesRemaining))
+                            WoWPoint? resolved = TryResolveReachable(bcPt, ref breadcrumbProbesRemaining);
+                            if (resolved.HasValue)
                             {
-                                if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(bcPt, focusTargetPos.Value))
-                                    return bcPt;
-                                fallbackCandidate ??= bcPt;
+                                WoWPoint grounded = resolved.Value;
+                                if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(grounded, focusTargetPos.Value))
+                                    return grounded;
+                                fallbackCandidate ??= grounded;
                             }
                         }
                     }
@@ -688,13 +741,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (focusTargetPos.HasValue && candidate.Distance(focusTargetPos.Value) < dist)
                         continue;
 
-                    bool reachable = CheckReachable(candidate, ref sweepProbesRemaining);
-                    if (!reachable)
+                    WoWPoint? resolved = TryResolveReachable(candidate, ref sweepProbesRemaining);
+                    if (!resolved.HasValue)
                         continue;
 
-                    firstReachableCandidate ??= candidate;
-                    if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(candidate, focusTargetPos.Value))
-                        return candidate;
+                    WoWPoint grounded = resolved.Value;
+                    firstReachableCandidate ??= grounded;
+                    if (lineOfSightCheck == null || !focusTargetPos.HasValue || lineOfSightCheck(grounded, focusTargetPos.Value))
+                        return grounded;
                 }
             }
 

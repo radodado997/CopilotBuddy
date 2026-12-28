@@ -98,8 +98,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ClearLocalCastState();
         }
 
-        internal static bool IsFeatureActive(bool squadActive, bool dungeonModeActive, SquadPhase? phase) =>
-            squadActive && dungeonModeActive && phase == SquadPhase.DungeonClearing;
+        internal static bool IsFeatureActive(bool squadActive, bool dungeonModeActive, SquadPhase? phase, bool ccEnabled = true) =>
+            squadActive && dungeonModeActive && phase == SquadPhase.DungeonClearing && ccEnabled;
 
         internal static bool IsCrowdControlCooldownReady(double cooldownTimeLeftMs) =>
             cooldownTimeLeftMs <= 2000d;
@@ -115,7 +115,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         internal static bool ShouldAdvertiseLocalCrowdControlSpell(string spellName)
         {
-            if (string.IsNullOrEmpty(spellName) || !SpellManager.HasSpell(spellName))
+            if (!SquadContext.ActiveDungeonCcEnabled || string.IsNullOrEmpty(spellName) || !SpellManager.HasSpell(spellName))
                 return false;
 
             if ((_localCcTargetGuid != 0 && string.Equals(spellName, _localCcSpellName, StringComparison.OrdinalIgnoreCase)) ||
@@ -195,6 +195,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return true;
         }
 
+        private static void StopLocalCcCastIfActive(LocalPlayer me)
+        {
+            if (_localCcTargetGuid != 0 &&
+                !string.IsNullOrEmpty(_localCcSpellName) &&
+                me.IsCasting &&
+                (me.CastingSpell == null ||
+                 string.Equals(me.CastingSpell.Name, _localCcSpellName, StringComparison.OrdinalIgnoreCase)))
+            {
+                SpellManager.StopCasting();
+            }
+        }
+
         private static void ClearLocalCastState()
         {
             _localCcTargetGuid = 0;
@@ -250,6 +262,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         internal static ulong GetLocalControlledTargetGuid()
         {
+            if (!SquadContext.ActiveDungeonCcEnabled)
+            {
+                var currentMe = StyxWoW.Me;
+                if (currentMe != null)
+                    StopLocalCcCastIfActive(currentMe);
+                ClearLocalCastState();
+                return 0;
+            }
+
             ulong guid = _localCcTargetGuid;
             if (guid == 0)
                 return 0;
@@ -319,9 +340,27 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         {
             var me = StyxWoW.Me;
             var leader = SquadContext.GetLeaderStateSnapshot();
-            if (!IsFeatureActive(SquadContext.IsActive, SquadContext.IsDungeonModeActive, leader?.Phase) ||
+            bool ccEnabled = SquadContext.ResolveDungeonCcEnabled(leader, SquadContext.ActiveSettings ?? SquadSettings.Instance);
+            if (!IsFeatureActive(SquadContext.IsActive, SquadContext.IsDungeonModeActive, leader?.Phase, ccEnabled) ||
                 me == null || me.Dead || me.IsGhost)
             {
+                if (!ccEnabled)
+                {
+                    if (me != null)
+                        StopLocalCcCastIfActive(me);
+                    LastReservedTargetGuids.Clear();
+                    LastReservedBreakableTargetGuids.Clear();
+                    _lastReservedUpdatedUtcMs = 0;
+                    PullWaitStartedUtcMs.Clear();
+                    MarkerWaitStartedUtcMs.Clear();
+                    ExpiredPullBarrierGuids.Clear();
+                    ExpiredMarkerBarrierKeys.Clear();
+                    _pendingMarkerTargetGuid = 0;
+                    _pendingMarkerUntilUtcMs = 0;
+                    _lastBarrierFocusGuid = 0;
+                    if (SquadContext.IsCoordinator && me != null && !me.Dead && !me.IsGhost && OwnMarkers.Count > 0)
+                        CleanupExpiredMarkers(null);
+                }
                 ClearLocalCastState();
                 return false;
             }
@@ -615,10 +654,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         public static bool ShouldHoldPull(ulong pullTargetGuid, long nowUtcMs)
         {
             var leader = SquadContext.GetLeaderStateSnapshot();
-            if (!IsFeatureActive(SquadContext.IsActive, SquadContext.IsDungeonModeActive, leader?.Phase) ||
+            bool ccEnabled = SquadContext.ResolveDungeonCcEnabled(leader, SquadContext.ActiveSettings ?? SquadSettings.Instance);
+            if (!IsFeatureActive(SquadContext.IsActive, SquadContext.IsDungeonModeActive, leader?.Phase, ccEnabled) ||
                 pullTargetGuid == 0 ||
                 SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(pullTargetGuid)))
+            {
+                if (!ccEnabled)
+                    PullWaitStartedUtcMs.Clear();
                 return false;
+            }
 
             if (_lastBarrierFocusGuid != 0 && _lastBarrierFocusGuid != pullTargetGuid)
                 ExpiredPullBarrierGuids.Clear();
@@ -1025,7 +1069,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ulong excludedFocusGuid = 0UL,
             bool aoeBreakableOnly = false)
         {
-            if (targetGuid == 0 || targetGuid == excludedFocusGuid ||
+            if (!SquadContext.ActiveDungeonCcEnabled || targetGuid == 0 || targetGuid == excludedFocusGuid ||
                 SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid)))
                 return false;
             if (_localCcTargetGuid == targetGuid && _localCcCastUtcMs > 0 &&

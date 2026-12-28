@@ -191,6 +191,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static readonly List<(long TimestampMs, uint MapId, WoWPoint From, WoWPoint Destination, WoWPoint[] Path, bool Partial)> RawPathCache = new();
         private static ulong _pullApproachBlockedGuid;
         private static long _pullApproachBlockedSinceMs;
+        private static ulong _meleeFallbackTriedGuid;
+        private static ulong _meleeFallbackActiveGuid;
         private const long PullApproachBlockedTimeoutMs = 8000L;
         private static WoWPoint _lastAvoidanceEscapeDestination;
         private static long _lastAvoidanceEscapeUntilMs;
@@ -204,6 +206,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _lastGlobalTauntUtcMs = 0;
             _pullApproachBlockedGuid = 0;
             _pullApproachBlockedSinceMs = 0;
+            _meleeFallbackTriedGuid = 0;
+            _meleeFallbackActiveGuid = 0;
+            lock (VioletHoldCellCacheLock)
+            {
+                _violetHoldCellDoorsCachedAtMs = -1000L;
+                _violetHoldCellDoorsCache = new List<(uint Entry, WoWPoint Location, WoWGameObjectState State)>();
+                VioletHoldBossDiagStates.Clear();
+            }
             _lastAvoidanceEscapeDestination = WoWPoint.Zero;
             _lastAvoidanceEscapeUntilMs = 0;
             lock (PullStateLock)
@@ -326,6 +336,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const uint GundrakMapId = 604U;
         internal const uint FangedPitViperEntry = 29630U;
         private const uint HallsOfStoneMapId = 599U;
+        internal const uint VioletHoldMapId = 608U;
+        internal const double VioletHoldPortalTankBonus = 8000.0;
+        internal const double VioletHoldPortalDpsBonus = 55000.0;
+        internal const long VioletHoldPortalRetryBlacklistMs = 5000L;
         internal const uint HallsOfLightningMapId = SquadCcSafety.HallsOfLightningMapId;
         internal const uint SlagEntry = SquadCcSafety.SlagEntry;
         internal const uint VolkhanEntry = 28587U;
@@ -629,11 +643,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 ShouldExcludeIdleUnitFromTankMoveSafety(source, isRegeneratingFrayer: true));
             WoWUnit? packAnchor = pullTarget != null && pullTarget.IsValid && pullTarget.Guid == excludedGuid
                 ? pullTarget
-                : (string.Equals(source, "combat-melee", StringComparison.Ordinal) && excludedGuid != 0UL
-                    ? ObjectManager.GetObjectByGuid<WoWUnit>(excludedGuid)
+                : (string.Equals(source, "combat-melee", StringComparison.Ordinal) ||
+                   string.Equals(source, "combat", StringComparison.Ordinal)
+                    ? ResolveTankCombatMoveAnchor(me, excludedGuid, source)
                     : null);
+            if (packAnchor != null && packAnchor.IsValid && !packAnchor.Dead &&
+                ShouldBypassIdleHostileSafetyForVioletHoldPortal(me.MapId, packAnchor.Entry, source))
+            {
+                idleUnits.Clear();
+            }
             HashSet<ulong>? prePullCcPackMembers = null;
-            if (packAnchor != null && packAnchor.IsValid && !packAnchor.Dead)
+            if (idleUnits.Count != 0 && packAnchor != null && packAnchor.IsValid && !packAnchor.Dead)
             {
                 var snapshots = idleUnits.Where(u => !u.IsCrowdControlled).Select(u => (u.Guid, u.Location)).ToList();
                 bool engaged = packAnchor.Combat || packAnchor.IsTargetingMeOrPet || packAnchor.IsTargetingMyPartyMember;
@@ -1129,6 +1149,187 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         public static bool IsPriorityEncounterTrapUnit(WoWUnit? unit) =>
             unit != null && unit.IsValid && !unit.Dead && IsPriorityEncounterTrap(unit.Entry);
 
+        internal static bool IsVioletHoldPrisonBossEntry(uint entry) =>
+            entry is 29315U or 29395U or 29316U or 29313U or 29266U or 29312U or 29314U;
+
+        private static readonly object VioletHoldCellCacheLock = new();
+        private static long _violetHoldCellDoorsCachedAtMs = -1000L;
+        private static List<(uint Entry, WoWPoint Location, WoWGameObjectState State)> _violetHoldCellDoorsCache = new();
+        private const long VioletHoldBossDiagUnchangedIntervalMs = 60000L;
+        private static readonly Dictionary<ulong, (long LastLogMs, bool Locked, bool NonAttackable, bool Attackable, WoWGameObjectState CellState, bool Combat)> VioletHoldBossDiagStates = new();
+
+        internal static bool IsLockedVioletHoldBoss(
+            uint mapId,
+            uint entry,
+            bool combat,
+            bool targetingParty,
+            bool targetingMeOrPet,
+            ulong currentTargetGuid,
+            bool taggedByMe,
+            bool isNonAttackable = false,
+            bool canSelect = true,
+            bool attackable = true,
+            bool hasAnyCellDoorNearby = false,
+            bool nearestCellDoorWithinRange = false,
+            bool nearestCellDoorOpen = false)
+        {
+            if (mapId != VioletHoldMapId || !IsVioletHoldPrisonBossEntry(entry))
+                return false;
+            if (combat || targetingParty || targetingMeOrPet || currentTargetGuid != 0UL || taggedByMe)
+                return false;
+            if (isNonAttackable || !canSelect || !attackable)
+                return true;
+            if (hasAnyCellDoorNearby)
+                return nearestCellDoorWithinRange && !nearestCellDoorOpen;
+            return true;
+        }
+
+        internal static bool IsVioletHoldPortalUnit(uint mapId, uint entry) =>
+            mapId == VioletHoldMapId && entry is 30893U or 30695U or 30660U;
+
+        internal static bool ShouldPrioritizeVioletHoldPortalMob(
+            uint mapId,
+            uint entry,
+            bool unitCombat,
+            bool squadInCombat) =>
+            IsVioletHoldPortalUnit(mapId, entry) && (unitCombat || squadInCombat);
+
+        internal static bool ShouldBypassIdleHostileSafetyForVioletHoldPortal(
+            uint mapId,
+            uint anchorEntry,
+            string source) =>
+            mapId == VioletHoldMapId &&
+            IsVioletHoldPortalUnit(mapId, anchorEntry) &&
+            (string.Equals(source, "pull-approach", StringComparison.Ordinal) ||
+             string.Equals(source, "combat", StringComparison.Ordinal) ||
+             string.Equals(source, "combat-melee", StringComparison.Ordinal));
+
+        private static WoWUnit? ResolveTankCombatMoveAnchor(LocalPlayer me, ulong excludedGuid, string source)
+        {
+            ulong anchorGuid = excludedGuid;
+            if (anchorGuid == 0UL && string.Equals(source, "combat", StringComparison.Ordinal))
+            {
+                anchorGuid = SquadContext.GetLeaderStateSnapshot()?.FocusTargetGuid ?? 0UL;
+                if (anchorGuid == 0UL)
+                    anchorGuid = me.CurrentTargetGuid;
+            }
+            return anchorGuid != 0UL ? ObjectManager.GetObjectByGuid<WoWUnit>(anchorGuid) : null;
+        }
+
+        public static bool IsVioletHoldPriorityUnit(WoWUnit? unit) =>
+            unit != null &&
+            unit.IsValid &&
+            !unit.Dead &&
+            IsVioletHoldPortalUnit(StyxWoW.Me?.MapId ?? 0U, unit.Entry);
+
+        private static List<(uint Entry, WoWPoint Location, WoWGameObjectState State)> GetVioletHoldCellDoors(long nowMs)
+        {
+            lock (VioletHoldCellCacheLock)
+            {
+                if (_violetHoldCellDoorsCachedAtMs >= 0L && nowMs - _violetHoldCellDoorsCachedAtMs < 500L)
+                    return _violetHoldCellDoorsCache;
+
+                var doors = new List<(uint Entry, WoWPoint Location, WoWGameObjectState State)>();
+                foreach (var go in ObjectManager.GetObjectsOfType<WoWGameObject>())
+                {
+                    if (go != null && go.IsValid && go.SubType == WoWGameObjectType.Door &&
+                        string.Equals(go.Name, "Cell", StringComparison.OrdinalIgnoreCase))
+                    {
+                        doors.Add((go.Entry, go.Location, go.State));
+                    }
+                }
+                _violetHoldCellDoorsCache = doors;
+                _violetHoldCellDoorsCachedAtMs = nowMs;
+                return doors;
+            }
+        }
+
+        public static bool IsLockedVioletHoldBossUnit(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid)
+                return false;
+            uint mapId = StyxWoW.Me?.MapId ?? 0U;
+            if (mapId != VioletHoldMapId || !IsVioletHoldPrisonBossEntry(unit.Entry))
+                return false;
+
+            bool combat = unit.Combat;
+            bool targetingParty = unit.IsTargetingMyPartyMember;
+            bool targetingMeOrPet = unit.IsTargetingMeOrPet;
+            ulong currentTargetGuid = unit.CurrentTargetGuid;
+            bool taggedByMe = unit.TaggedByMe;
+            bool isNonAttackable = unit.IsNonAttackable;
+            bool canSelect = unit.CanSelect;
+            bool attackable = unit.Attackable;
+
+            bool hasAnyCellDoorNearby = false;
+            bool nearestCellDoorWithinRange = false;
+            bool nearestCellDoorOpen = false;
+            uint nearestCellEntry = 0U;
+            WoWGameObjectState nearestCellState = WoWGameObjectState.Ready;
+            float nearestCellDist = float.MaxValue;
+
+            long nowMs = Environment.TickCount64;
+            if (!combat && !targetingParty && !targetingMeOrPet && currentTargetGuid == 0UL && !taggedByMe)
+            {
+                var doors = GetVioletHoldCellDoors(nowMs);
+                WoWPoint unitLoc = unit.Location;
+                foreach (var door in doors)
+                {
+                    float dist = door.Location.Distance(unitLoc);
+                    if (dist <= 100f)
+                        hasAnyCellDoorNearby = true;
+                    if (dist < nearestCellDist)
+                    {
+                        nearestCellDist = dist;
+                        nearestCellEntry = door.Entry;
+                        nearestCellState = door.State;
+                    }
+                }
+                if (hasAnyCellDoorNearby && nearestCellDist <= 25f)
+                {
+                    nearestCellDoorWithinRange = true;
+                    nearestCellDoorOpen = nearestCellState == WoWGameObjectState.Active;
+                }
+            }
+
+            bool locked = IsLockedVioletHoldBoss(
+                mapId,
+                unit.Entry,
+                combat,
+                targetingParty,
+                targetingMeOrPet,
+                currentTargetGuid,
+                taggedByMe,
+                isNonAttackable,
+                canSelect,
+                attackable,
+                hasAnyCellDoorNearby,
+                nearestCellDoorWithinRange,
+                nearestCellDoorOpen);
+
+            lock (VioletHoldCellCacheLock)
+            {
+                bool hasPrev = VioletHoldBossDiagStates.TryGetValue(unit.Guid, out var prev);
+                bool stateChanged = !hasPrev ||
+                    prev.Locked != locked ||
+                    prev.NonAttackable != isNonAttackable ||
+                    prev.Attackable != attackable ||
+                    prev.CellState != nearestCellState ||
+                    prev.Combat != combat;
+                if (stateChanged || nowMs - prev.LastLogMs >= VioletHoldBossDiagUnchangedIntervalMs)
+                {
+                    VioletHoldBossDiagStates[unit.Guid] = (nowMs, locked, isNonAttackable, attackable, nearestCellState, combat);
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                        "[Violet Hold Boss] entry={0} name={1} pos={2} combat={3} uFlags=0x{4:X} nonAttackable={5} canSelect={6} attackable={7} cellEntry={8} cellState={9} cellDist={10:F1} locked={11}",
+                        unit.Entry, unit.Name, unit.Location, combat, (uint)unit.UFlags,
+                        isNonAttackable, canSelect, attackable, nearestCellEntry, nearestCellState,
+                        nearestCellDist < float.MaxValue ? nearestCellDist : -1f, locked));
+                }
+            }
+
+            return locked;
+        }
+
         internal static bool IsRegeneratingNexusFrayer(uint mapId, uint entry, bool ormorokDead) =>
             mapId == NexusMapId && entry == CrystallineFrayerEntry && !ormorokDead;
 
@@ -1158,6 +1359,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             unit.IsValid &&
             (IsNexusSeedPodUnit(unit) ||
              IsHallsOfStoneTribunalStatue(unit) ||
+             IsLockedVioletHoldBossUnit(unit) ||
              (unit.Entry == AnomalusBossEntry && unit.HasAura("Rift Shield")) ||
              unit.HasAuraWithMechanic(WoWSpellMechanic.Banished) ||
              unit.HasAura("Banish") ||
@@ -1639,7 +1841,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         leader,
                         distToTank,
                         tankAlive,
-                        IsPriorityEncounterTrapUnit(unit));
+                        IsPriorityEncounterTrapUnit(unit) || (unit.Combat && IsVioletHoldPriorityUnit(unit)));
             });
         }
 
@@ -1694,6 +1896,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         isBoss,
                         isPriorityTrap,
                         isDeprioritizedFrayer);
+                    if (isDungeon && IsVioletHoldPriorityUnit(unit))
+                        tp.Score += VioletHoldPortalTankBonus;
                     if (isDungeon && !tankInCombat)
                     {
                         tp.Score -= unit.Distance * 2.0;
@@ -1711,6 +1915,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                     if (unit.Combat && IsPriorityEncounterTrapUnit(unit))
                         tp.Score += 60000.0;
+                    else if (unit.Combat && IsVioletHoldPriorityUnit(unit))
+                        tp.Score += VioletHoldPortalDpsBonus;
                     else if (unit.Guid == leader.FocusTargetGuid)
                         tp.Score += 50000.0;
                     else if (unit.Combat && SquadDungeonService.IsKnownBossUnit(unit))
@@ -2280,6 +2486,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     PullBlacklistedUntilMs.Remove(expired);
 
                 PullBlacklistedUntilMs[guid] = nowUtcMs + durationMs;
+                if (_meleeFallbackTriedGuid == guid)
+                    _meleeFallbackTriedGuid = 0;
+                if (_meleeFallbackActiveGuid == guid)
+                    _meleeFallbackActiveGuid = 0;
                 if (_lastDungeonPullTargetGuid == guid)
                 {
                     _lastDungeonPullTargetGuid = 0;
@@ -2423,6 +2633,136 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return pullPoint;
         }
 
+        internal static WoWPoint ResolvePathBackedPullApproachPoint(
+            IReadOnlyList<WoWPoint>? rawPathToTarget,
+            WoWPoint targetLocation,
+            float approachRange,
+            float pathPrecision,
+            bool targetInLineOfSpellSight)
+        {
+            if (rawPathToTarget == null || rawPathToTarget.Count < 2)
+                return WoWPoint.Zero;
+            if (rawPathToTarget[rawPathToTarget.Count - 1].Distance(targetLocation) > 3f)
+                return WoWPoint.Zero;
+
+            WoWPoint from = rawPathToTarget[0];
+            float minProgress = Math.Max(0.5f, pathPrecision);
+            float desiredRange = Math.Max(1f, approachRange - 2f);
+
+            if (from.Distance(targetLocation) > desiredRange || targetInLineOfSpellSight)
+            {
+                for (int i = 0; i < rawPathToTarget.Count - 1; i++)
+                {
+                    WoWPoint a = rawPathToTarget[i];
+                    WoWPoint b = rawPathToTarget[i + 1];
+                    float distA = a.Distance(targetLocation);
+                    float distB = b.Distance(targetLocation);
+                    if (distB <= desiredRange)
+                    {
+                        WoWPoint candidate = b;
+                        if (distA > desiredRange)
+                        {
+                            float segmentDist = a.Distance(b);
+                            if (segmentDist > 0.01f)
+                            {
+                                int steps = Math.Max(2, (int)MathF.Ceiling(segmentDist));
+                                for (int s = 1; s <= steps; s++)
+                                {
+                                    float t = (float)s / steps;
+                                    WoWPoint sample = new WoWPoint(
+                                        a.X + (b.X - a.X) * t,
+                                        a.Y + (b.Y - a.Y) * t,
+                                        a.Z + (b.Z - a.Z) * t);
+                                    if (sample.Distance(targetLocation) <= desiredRange)
+                                    {
+                                        candidate = sample;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (candidate.Distance(from) > minProgress)
+                            return candidate;
+                        break;
+                    }
+                }
+            }
+
+            for (int i = 1; i < rawPathToTarget.Count; i++)
+            {
+                if (rawPathToTarget[i].Distance(from) > minProgress)
+                    return rawPathToTarget[i];
+            }
+
+            return targetLocation.Distance(from) > minProgress ? targetLocation : WoWPoint.Zero;
+        }
+
+        internal static IReadOnlyList<WoWPoint> ResolvePathBackedPullApproachCandidates(
+            IReadOnlyList<WoWPoint>? rawPathToTarget,
+            WoWPoint targetLocation,
+            float approachRange,
+            float pathPrecision,
+            bool targetInLineOfSpellSight)
+        {
+            var candidates = new List<WoWPoint>();
+            if (rawPathToTarget == null || rawPathToTarget.Count < 2)
+                return candidates;
+            if (rawPathToTarget[rawPathToTarget.Count - 1].Distance(targetLocation) > 3f)
+                return candidates;
+
+            WoWPoint from = rawPathToTarget[0];
+            float minProgress = Math.Max(0.5f, pathPrecision);
+            float desiredRange = Math.Max(1f, approachRange - 2f);
+
+            void AddCandidate(WoWPoint pt)
+            {
+                if (pt == WoWPoint.Zero || pt.Distance(from) <= minProgress)
+                    return;
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    if (candidates[i].Distance(pt) <= 0.25f)
+                        return;
+                }
+                candidates.Add(pt);
+            }
+
+            AddCandidate(ResolvePathBackedPullApproachPoint(
+                rawPathToTarget,
+                targetLocation,
+                approachRange,
+                pathPrecision,
+                targetInLineOfSpellSight));
+
+            int firstInRangeIdx = -1;
+            for (int i = 1; i < rawPathToTarget.Count; i++)
+            {
+                if (rawPathToTarget[i].Distance(targetLocation) <= desiredRange)
+                {
+                    firstInRangeIdx = i;
+                    break;
+                }
+            }
+
+            if (firstInRangeIdx >= 1)
+            {
+                AddCandidate(rawPathToTarget[firstInRangeIdx]);
+                for (int i = firstInRangeIdx - 1; i >= 1; i--)
+                    AddCandidate(rawPathToTarget[i]);
+                for (int i = firstInRangeIdx + 1; i < rawPathToTarget.Count; i++)
+                    AddCandidate(rawPathToTarget[i]);
+            }
+            else
+            {
+                for (int i = rawPathToTarget.Count - 1; i >= 1; i--)
+                    AddCandidate(rawPathToTarget[i]);
+            }
+
+            AddCandidate(targetLocation);
+            return candidates;
+        }
+
+        internal const int BossClearLosAbandonFailureLimit = 4;
+
         internal static DungeonPullAction EvaluateDungeonPullStep(
             bool targetInRange,
             bool inLineOfSpellSight,
@@ -2431,9 +2771,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool losErrorAfterCast,
             int pullFailureCount,
             float distanceToTarget,
-            bool isCasting = false)
+            bool isCasting = false,
+            bool isBossInMeleeClearLos = false)
         {
-            if (pullFailureCount >= 2)
+            int abandonFailureLimit = isBossInMeleeClearLos ? BossClearLosAbandonFailureLimit : 2;
+            if (pullFailureCount >= abandonFailureLimit)
                 return DungeonPullAction.AbandonAndBlacklist;
 
             if (hasRecentCast)
@@ -2580,7 +2922,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 IsExcludedNexusFrayer(fromMapId, current.Entry) ||
                 IsRegeneratingNexusFrayer(fromMapId, current.Entry, ormorokDead);
             int currentPack = CountPullPackSize(current);
-            if (!currentBlacklisted && currentPack <= MaxComfortablePackSize)
+            if (!currentBlacklisted && (currentPack <= MaxComfortablePackSize || IsVioletHoldPriorityUnit(current)))
                 return current;
 
             WoWUnit? best = null;
@@ -2710,13 +3052,23 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
 
             if (target.Combat || target.IsTargetingMyPartyMember || target.IsTargetingMeOrPet)
+            {
+                if (_meleeFallbackTriedGuid == targetGuid)
+                    _meleeFallbackTriedGuid = 0;
+                if (_meleeFallbackActiveGuid == targetGuid)
+                    _meleeFallbackActiveGuid = 0;
                 return false;
+            }
 
             if (_pullApproachBlockedGuid != 0 && _pullApproachBlockedGuid != targetGuid)
             {
                 _pullApproachBlockedGuid = 0;
                 _pullApproachBlockedSinceMs = 0;
             }
+            if (_meleeFallbackTriedGuid != 0 && _meleeFallbackTriedGuid != targetGuid)
+                _meleeFallbackTriedGuid = 0;
+            if (_meleeFallbackActiveGuid != 0 && _meleeFallbackActiveGuid != targetGuid)
+                _meleeFallbackActiveGuid = 0;
 
             long now = Environment.TickCount64;
             bool isCastingAny = me.IsCasting || me.ChanneledCastingSpellId != 0;
@@ -2750,6 +3102,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     _pullFailureCountForTarget = 0;
                     _lastPullCastCountedFailure = false;
                     _pullLosErrorSinceLastCast = false;
+                    _meleeFallbackTriedGuid = 0;
+                    _meleeFallbackActiveGuid = 0;
                 }
 
                 isCastingOpener = isCastingAny && (_lastDungeonPullSpellId > 0
@@ -2795,6 +3149,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 maxRange = Math.Max(8f, chosenSpellInfo.MaxRange - 1.5f);
 
             float targetDistance = (float)target.Distance;
+            bool isBossInMeleeClearLos =
+                SquadDungeonService.IsKnownBossUnit(target) &&
+                targetDistance <= MeleePullFallbackRange &&
+                target.InLineOfSpellSight &&
+                !losError;
             DungeonPullAction action = EvaluateDungeonPullStep(
                 targetDistance <= maxRange,
                 target.InLineOfSpellSight,
@@ -2803,7 +3162,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 losError,
                 failureCount,
                 targetDistance,
-                isCastingOpener);
+                isCastingOpener,
+                isBossInMeleeClearLos);
 
             LogTankDecision("pull:" + action,
                 $"pull target={target.Name}:{targetGuid} action={action} chosen={chosenSpell ?? "none"} isolated={isolatedTarget} distance={targetDistance:F1} maxRange={maxRange:F1} los={target.InLineOfSpellSight} failures={failureCount} recentCast={hasRecentCast} castingOpener={isCastingOpener} elapsedAfterExpectedCastMs={elapsed} losError={losError}");
@@ -2819,7 +3179,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 case DungeonPullAction.AbandonAndBlacklist:
                     BlacklistPullTarget(targetGuid, now);
-                    SquadPartySyncService.LogAction("Skipping unreachable LoS pull target " + target.Name);
+                    SquadPartySyncService.LogAction((!target.InLineOfSpellSight || losError
+                        ? "Skipping unreachable LoS pull target "
+                        : "Skipping unresponsive pull target ") + target.Name);
                     return false;
 
                 case DungeonPullAction.HoldAfterCast:
@@ -2834,7 +3196,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         return false;
                     if (!global::Bots.DungeonBuddy.Helpers.ScriptHelpers.MovementEnabled)
                         return me.Class == WoWClass.Paladin && hasWaitablePullSpell;
-                    bool forceMeleeFallback = failureCount >= 1 && targetDistance > MeleePullFallbackRange;
+                    bool forceMeleeFallback = (failureCount >= 1 || _meleeFallbackActiveGuid == targetGuid) && targetDistance > MeleePullFallbackRange;
                     float approachRange = forceMeleeFallback ? MeleePullFallbackRange : maxRange;
                     bool inApproachRange = !forceMeleeFallback && targetDistance <= maxRange;
                     WoWPoint pullPoint = GetDungeonPullApproachDestination(
@@ -2851,7 +3213,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             WoWMovement.MoveStop();
                         if (ShouldAbandonBlockedPullApproach(targetGuid, now))
                         {
-                            BlacklistPullTarget(targetGuid, now, PullBlockedApproachBlacklistMs);
+                            BlacklistPullTarget(targetGuid, now, IsVioletHoldPriorityUnit(target) ? VioletHoldPortalRetryBlacklistMs : PullBlockedApproachBlacklistMs);
                             PullApproach.ResetTarget(targetGuid);
                             SquadPartySyncService.LogAction("Skipping unreachable pull target " + target.Name);
                             return false;
@@ -2861,6 +3223,43 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
                     if (!EvaluateSafeTankMove(pullPoint, target.Guid, "pull-approach", out var pullBlockReason, target))
                     {
+                        if (pullBlockReason == TankMoveBlockReason.PathUnavailable)
+                        {
+                            long pathCacheNowMs = Environment.TickCount64;
+                            if (!TryGetCachedRawPath(pathCacheNowMs, me.MapId, me.Location, target.Location, out WoWPoint[] targetPath, out bool targetPartial))
+                            {
+                                targetPath = Navigator.ComputeRawPath(me.Location, target.Location, out targetPartial);
+                                CacheRawPath(pathCacheNowMs, me.MapId, me.Location, target.Location, targetPath, targetPartial);
+                            }
+                            if (!targetPartial)
+                            {
+                                var pathPullCandidates = ResolvePathBackedPullApproachCandidates(
+                                    targetPath,
+                                    target.Location,
+                                    approachRange,
+                                    Navigator.PathPrecision,
+                                    target.InLineOfSpellSight);
+                                if (pathPullCandidates.Count > 0 &&
+                                    PullApproach.TryMoveCandidates(
+                                        target.Guid,
+                                        me.Location,
+                                        target.Location,
+                                        pathPullCandidates,
+                                        "Approaching dungeon pull " + target.Name,
+                                        out _,
+                                        isCandidateSafe: (idx, pathPullPoint) =>
+                                        {
+                                            if (EvaluateSafeTankMove(pathPullPoint, target.Guid, "pull-approach", out pullBlockReason, target))
+                                                return true;
+                                            LogTankDecision("pull-approach:fallback", $"move=skip-fallback source=pull-approach index={idx} reason={pullBlockReason} target={target.Name}:{targetGuid} destination={pathPullPoint}");
+                                            return false;
+                                        }))
+                                {
+                                    ClearPullApproachBlock(targetGuid);
+                                    return true;
+                                }
+                            }
+                        }
                         if (pullBlockReason == TankMoveBlockReason.IdleHostileOnPath && !target.InLineOfSpellSight)
                         {
                             WoWPoint[] approachPath = Navigator.GeneratePath(me.Location, pullPoint);
@@ -2890,7 +3289,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         }
                         if (ShouldAbandonBlockedPullApproach(targetGuid, now))
                         {
-                            BlacklistPullTarget(targetGuid, now, PullBlockedApproachBlacklistMs);
+                            BlacklistPullTarget(targetGuid, now, IsVioletHoldPriorityUnit(target) ? VioletHoldPortalRetryBlacklistMs : PullBlockedApproachBlacklistMs);
                             PullApproach.ResetTarget(targetGuid);
                             SquadPartySyncService.LogAction("Skipping blocked pull target " + target.Name);
                             return false;
@@ -2908,7 +3307,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             target.InLineOfSpellSight && !losError && targetDistance <= maxRange + 5f &&
                             ShouldAbandonBlockedPullApproach(targetGuid, now))
                         {
-                            BlacklistPullTarget(targetGuid, now);
+                            BlacklistPullTarget(targetGuid, now, IsVioletHoldPriorityUnit(target) ? VioletHoldPortalRetryBlacklistMs : PullTempBlacklistMs);
                             PullApproach.ResetTarget(targetGuid);
                             SquadPartySyncService.LogAction("Skipping unreachable pull target " + target.Name);
                             return false;
@@ -2917,12 +3316,82 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
                     if (failureCount == 0 && targetDistance <= maxRange && target.InLineOfSpellSight && !losError)
                         break;
+                    if (!forceMeleeFallback && _meleeFallbackTriedGuid != targetGuid && !target.InLineOfSpellSight && failureCount == 0 && targetDistance <= maxRange + 5f)
+                    {
+                        WoWPoint meleePullPoint = GetDungeonPullApproachDestination(
+                            me.Location,
+                            target.Location,
+                            MeleePullFallbackRange,
+                            inApproachRange: false,
+                            forceMeleeFallback: true,
+                            inLineOfSpellSight: false,
+                            Navigator.PathPrecision);
+                        IReadOnlyList<WoWPoint> meleeCandidatesToTry = Array.Empty<WoWPoint>();
+                        bool firstMeleeCandidatePrevalidated = false;
+                        if (meleePullPoint.Distance(me.Location) > Navigator.PathPrecision &&
+                            EvaluateSafeTankMove(meleePullPoint, target.Guid, "pull-approach", out _, target))
+                        {
+                            meleeCandidatesToTry = new[] { meleePullPoint };
+                            firstMeleeCandidatePrevalidated = true;
+                        }
+                        else if (meleePullPoint.Distance(me.Location) > Navigator.PathPrecision)
+                        {
+                            long meleePathNowMs = Environment.TickCount64;
+                            if (!TryGetCachedRawPath(meleePathNowMs, me.MapId, me.Location, target.Location, out WoWPoint[] meleePath, out bool meleePartial))
+                            {
+                                meleePath = Navigator.ComputeRawPath(me.Location, target.Location, out meleePartial);
+                                CacheRawPath(meleePathNowMs, me.MapId, me.Location, target.Location, meleePath, meleePartial);
+                            }
+                            if (!meleePartial)
+                            {
+                                var pathMeleeCandidates = ResolvePathBackedPullApproachCandidates(
+                                    meleePath, target.Location, MeleePullFallbackRange, Navigator.PathPrecision, false);
+                                for (int i = 0; i < pathMeleeCandidates.Count; i++)
+                                {
+                                    WoWPoint pathMeleePoint = pathMeleeCandidates[i];
+                                    if (EvaluateSafeTankMove(pathMeleePoint, target.Guid, "pull-approach", out TankMoveBlockReason meleeFallbackReason, target))
+                                    {
+                                        meleeCandidatesToTry = pathMeleeCandidates.Skip(i).ToArray();
+                                        firstMeleeCandidatePrevalidated = true;
+                                        break;
+                                    }
+                                    LogTankDecision("pull-approach:melee-fallback", $"move=skip-fallback source=pull-approach-melee index={i} reason={meleeFallbackReason} target={target.Name}:{targetGuid} destination={pathMeleePoint}");
+                                }
+                            }
+                        }
+                        if (meleeCandidatesToTry.Count > 0)
+                        {
+                            _meleeFallbackTriedGuid = targetGuid;
+                            _meleeFallbackActiveGuid = targetGuid;
+                            PullApproach.ResetTarget(targetGuid);
+                            if (PullApproach.TryMoveCandidates(
+                                target.Guid,
+                                me.Location,
+                                target.Location,
+                                meleeCandidatesToTry,
+                                "Approaching dungeon pull " + target.Name,
+                                out _,
+                                isCandidateSafe: (idx, pathMeleePoint) =>
+                                {
+                                    if (firstMeleeCandidatePrevalidated && idx == 0)
+                                        return true;
+                                    if (EvaluateSafeTankMove(pathMeleePoint, target.Guid, "pull-approach", out TankMoveBlockReason meleeFallbackReason, target))
+                                        return true;
+                                    LogTankDecision("pull-approach:melee-fallback", $"move=skip-fallback source=pull-approach-melee index={idx} reason={meleeFallbackReason} target={target.Name}:{targetGuid} destination={pathMeleePoint}");
+                                    return false;
+                                }))
+                            {
+                                ClearPullApproachBlock(targetGuid);
+                                return true;
+                            }
+                        }
+                    }
                     if (failureCount == 0 && SquadDungeonService.IsKnownBossUnit(target) && target.InLineOfSpellSight && !losError &&
                         targetDistance <= maxRange + 5f && !ShouldAbandonBlockedPullApproach(targetGuid, now))
                     {
                         return true;
                     }
-                    BlacklistPullTarget(targetGuid, now);
+                    BlacklistPullTarget(targetGuid, now, IsVioletHoldPriorityUnit(target) ? VioletHoldPortalRetryBlacklistMs : PullTempBlacklistMs);
                     PullApproach.ResetTarget(targetGuid);
                     SquadPartySyncService.LogAction("Skipping unreachable pull target " + target.Name);
                     return false;
@@ -2980,6 +3449,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     _lastDungeonPullSpellName = chosenSpell;
                     _lastPullCastCountedFailure = false;
                     _pullLosErrorSinceLastCast = false;
+                    if (_meleeFallbackTriedGuid == targetGuid)
+                        _meleeFallbackTriedGuid = 0;
+                    if (_meleeFallbackActiveGuid == targetGuid)
+                        _meleeFallbackActiveGuid = 0;
                 }
                 SquadPartySyncService.LogAction("Pulling " + target.Name + " with " + chosenSpell);
                 return true;

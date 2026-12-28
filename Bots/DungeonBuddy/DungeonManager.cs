@@ -48,7 +48,7 @@ namespace Bots.DungeonBuddy
         internal static Composite? LastActiveObjectComposite { get; private set; }
         internal static bool LastActiveObjectIsContinuousEvent { get; private set; }
 
-        internal static void MarkContinuousObjectEvent()
+        public static void MarkContinuousObjectEvent()
         {
             ObjectTrackingDecorator? tracker = _activeObjectTracker;
             if (tracker != null)

@@ -40,6 +40,22 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void IsRefreshmentTableObjectEntry_RecognizesRank1AndRank2Tables()
+        {
+            Assert.True(SquadProvisioningService.IsRefreshmentTableObjectEntry(186812U));
+            Assert.True(SquadProvisioningService.IsRefreshmentTableObjectEntry(193061U));
+            Assert.False(SquadProvisioningService.IsRefreshmentTableObjectEntry(181621U));
+            Assert.False(SquadProvisioningService.IsRefreshmentTableObjectEntry(0U));
+
+            Assert.True(SquadProvisioningService.CanMemberUseRefreshmentTable(186812U, 70));
+            Assert.False(SquadProvisioningService.CanMemberUseRefreshmentTable(186812U, 64));
+            Assert.True(SquadProvisioningService.CanMemberUseRefreshmentTable(193061U, 80));
+            Assert.False(SquadProvisioningService.CanMemberUseRefreshmentTable(193061U, 79));
+            Assert.False(SquadProvisioningService.CanMemberUseRefreshmentTable(193061U, 70));
+            Assert.False(SquadProvisioningService.CanMemberUseRefreshmentTable(181621U, 80));
+        }
+
+        [Fact]
         public void ResolveTankCombatMoveGuard_UsesMeleeClearanceAndSkipsEngagedTarget()
         {
             Assert.Equal(SquadTankBridge.TankChaseClearance, SquadTankBridge.GetTankMoveClearance("combat"));

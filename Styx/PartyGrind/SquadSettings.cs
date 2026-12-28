@@ -363,6 +363,10 @@ namespace Styx.PartyGrind
 
         [Setting]
         [Styx.Helpers.DefaultValueAttribute(true)]
+        public bool EnableDungeonCc { get; set; } = true;
+
+        [Setting]
+        [Styx.Helpers.DefaultValueAttribute(true)]
         public bool EnableDungeonCombatCc { get; set; } = true;
 
         [Setting]

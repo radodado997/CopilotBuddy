@@ -465,6 +465,20 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void IsSafeDungeonNavigatedPath_RejectsSteepUpwardJump_AllowsGradualUpwardStairs()
+        {
+            var floorOrigin = new WoWPoint(1899.85f, 784.72f, 38.65f);
+            var floatingDest = new WoWPoint(1899.92f, 784.99f, 45.67f);
+            Assert.False(PartyGrindBot.IsSafeDungeonNavigatedPath(
+                floorOrigin, floatingDest, floatingDest, new[] { floatingDest }, partial: false));
+
+            var stairBottom = new WoWPoint(1901.93f, 770.50f, 40.50f);
+            var stairMid = new WoWPoint(1898.72f, 766.75f, 43.65f);
+            Assert.True(PartyGrindBot.IsSafeDungeonNavigatedPath(
+                stairBottom, stairMid, stairMid, new[] { stairMid }, partial: false));
+        }
+
+        [Fact]
         public void ResolveFollowRouteReferencePos_UsesCandidateForBreadcrumbsAndLeaderForOffset()
         {
             var leaderPos = new WoWPoint(1626.84f, 815.02f, 122.10f);

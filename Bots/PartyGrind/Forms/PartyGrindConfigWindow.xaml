@@ -212,6 +212,33 @@
                                            Text="Dungeon Mode reuses DungeonBuddy's 60+ Classic/TBC/WotLK profiles, encounter scripts, and ground-hazard avoidance while keeping PartyGrind's IPC focus target, tank peels, healer priority, indoor corridor formation, synchronized rests, and TownRuns between runs."/>
                             </Grid>
                         </GroupBox>
+
+                        <GroupBox Header="Crowd Control (Dungeon Mode)">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="240"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <CheckBox x:Name="ChkEnableDungeonCc" Grid.Row="0" Grid.ColumnSpan="2"
+                                          Content="CC Mode (enable Pre-Pull &amp; Combat CC)"
+                                          ToolTip="On the Coordinator, takes effect immediately across the whole squad without restart. On a follower, applies when running standalone or as Coordinator."/>
+
+                                <CheckBox x:Name="ChkEnableDungeonCombatCc" Grid.Row="1" Grid.ColumnSpan="2"
+                                          Content="Enable Combat CC (when active mobs &gt;= threshold)"
+                                          IsEnabled="{Binding ElementName=ChkEnableDungeonCc, Path=IsChecked}"/>
+
+                                <Label x:Name="LblTxtDungeonCombatCcThreshold" Grid.Row="2" Grid.Column="0" Content="Combat CC Active Mob Threshold:"
+                                       IsEnabled="{Binding ElementName=ChkEnableDungeonCc, Path=IsChecked}"/>
+                                <TextBox x:Name="TxtDungeonCombatCcThreshold" AutomationProperties.LabeledBy="{Binding ElementName=LblTxtDungeonCombatCcThreshold}" Grid.Row="2" Grid.Column="1"
+                                         IsEnabled="{Binding ElementName=ChkEnableDungeonCc, Path=IsChecked}"/>
+                            </Grid>
+                        </GroupBox>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

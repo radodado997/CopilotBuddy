@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Styx.Helpers;
 using Styx.PartyGrind.IPC;
 
 namespace Styx.PartyGrind
@@ -12,6 +13,7 @@ namespace Styx.PartyGrind
     public static class SquadContext
     {
         private static readonly object _sync = new object();
+        private static readonly object _saveSync = new object();
 
         public static bool IsActive { get; internal set; }
         public static bool IsManuallyPaused { get; internal set; }
@@ -40,6 +42,80 @@ namespace Styx.PartyGrind
         public static bool ActiveKillOptionalBosses =>
             IsActive &&
             (LatestLeaderState?.KillOptionalBosses ?? ActiveSettings?.KillOptionalBosses ?? false);
+
+        internal static bool ResolveDungeonCcEnabled(SquadLeaderState? leader, SquadSettings? settings)
+        {
+            if (settings?.IsCoordinator == true)
+                return settings.EnableDungeonCc;
+            return leader?.EnableDungeonCc ?? settings?.EnableDungeonCc ?? true;
+        }
+
+        internal static bool ResolveDungeonCombatCcEnabled(SquadLeaderState? leader, SquadSettings? settings)
+        {
+            if (!ResolveDungeonCcEnabled(leader, settings))
+                return false;
+            if (settings?.IsCoordinator == true)
+                return settings.EnableDungeonCombatCc;
+            return leader?.EnableDungeonCombatCc ?? settings?.EnableDungeonCombatCc ?? true;
+        }
+
+        internal static int ResolveDungeonCombatCcThreshold(SquadLeaderState? leader, SquadSettings? settings)
+        {
+            if (settings?.IsCoordinator == true)
+                return Math.Max(2, settings.DungeonCombatCcActiveMobThreshold);
+            return Math.Max(2, leader?.DungeonCombatCcActiveMobThreshold ?? settings?.DungeonCombatCcActiveMobThreshold ?? 2);
+        }
+
+        public static bool ActiveDungeonCcEnabled =>
+            IsActive && ResolveDungeonCcEnabled(LatestLeaderState, ActiveSettings);
+
+        public static bool ActiveDungeonCombatCcEnabled =>
+            IsActive && ResolveDungeonCombatCcEnabled(LatestLeaderState, ActiveSettings);
+
+        public static int ActiveDungeonCombatCcThreshold =>
+            ResolveDungeonCombatCcThreshold(LatestLeaderState, ActiveSettings);
+
+        public static void ApplyLiveCcSettings(bool enableDungeonCc, bool enableDungeonCombatCc, int combatCcThreshold)
+        {
+            int clampedThreshold = Math.Clamp(combatCcThreshold, 2, 10);
+            lock (_sync)
+            {
+                if (ActiveSettings != null)
+                {
+                    ActiveSettings.EnableDungeonCc = enableDungeonCc;
+                    ActiveSettings.EnableDungeonCombatCc = enableDungeonCombatCc;
+                    ActiveSettings.DungeonCombatCcActiveMobThreshold = clampedThreshold;
+                }
+            }
+        }
+
+        public static bool ToggleDungeonCcMode()
+        {
+            SquadSettings settings = SquadSettings.Instance;
+            bool next;
+            lock (_sync)
+            {
+                bool current = ActiveSettings?.EnableDungeonCc ?? settings.EnableDungeonCc;
+                next = !current;
+                settings.EnableDungeonCc = next;
+                if (ActiveSettings != null)
+                    ActiveSettings.EnableDungeonCc = next;
+            }
+
+            Logging.Write("[PartyGrind CC] CC Mode toggled: {0}", next ? "ON" : "OFF");
+            try
+            {
+                lock (_saveSync)
+                {
+                    settings.GetXML().Save(settings.SettingsPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logging.WriteDebug("[PartyGrind CC] Could not persist CC Mode to {0}: {1}", settings.SettingsPath, ex.Message);
+            }
+            return next;
+        }
 
         /// <summary>
         /// Returns the effective level used by <c>ProfileManager.LevelOverrideSelector</c>.

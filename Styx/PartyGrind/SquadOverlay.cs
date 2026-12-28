@@ -24,8 +24,14 @@ namespace Styx.PartyGrind
     /// </summary>
     public sealed class SquadOverlayComponent : OverlayUIComponent
     {
+        private static readonly SolidColorBrush CcOnBackground = CreateFrozenBrush(220, 38, 118, 60);
+        private static readonly SolidColorBrush CcOnBorder = CreateFrozenBrush(255, 85, 195, 110);
+        private static readonly SolidColorBrush CcOffBackground = CreateFrozenBrush(220, 120, 72, 32);
+        private static readonly SolidColorBrush CcOffBorder = CreateFrozenBrush(255, 220, 145, 70);
+
         private readonly OverlayControl _control;
         private readonly TextBlock _headerText;
+        private readonly System.Windows.Controls.Button _ccToggleButton;
         private readonly StackPanel _rowsPanel;
         private readonly TextBlock _footerText;
 
@@ -40,8 +46,36 @@ namespace Styx.PartyGrind
                 Foreground = new SolidColorBrush(WpfColor.FromRgb(120, 200, 255)),
                 FontWeight = FontWeights.Bold,
                 FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            _ccToggleButton = new System.Windows.Controls.Button
+            {
+                Content = "CC: ON",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = WpfBrushes.White,
+                Background = CcOnBackground,
+                BorderBrush = CcOnBorder,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 1, 8, 1),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Visibility = Visibility.Collapsed
+            };
+            _ccToggleButton.Click += OnCcToggleButtonClick;
+
+            var headerGrid = new Grid
+            {
                 Margin = new Thickness(0, 0, 0, 6)
             };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(_headerText, 0);
+            Grid.SetColumn(_ccToggleButton, 1);
+            headerGrid.Children.Add(_headerText);
+            headerGrid.Children.Add(_ccToggleButton);
 
             _rowsPanel = new StackPanel
             {
@@ -70,7 +104,7 @@ namespace Styx.PartyGrind
             {
                 Orientation = WpfOrientation.Vertical
             };
-            rootPanel.Children.Add(_headerText);
+            rootPanel.Children.Add(headerGrid);
             rootPanel.Children.Add(BuildColumnHeaderRow());
             rootPanel.Children.Add(_rowsPanel);
             rootPanel.Children.Add(footerBorder);
@@ -108,6 +142,26 @@ namespace Styx.PartyGrind
                 phaseText += " (" + leader.TownRunRequestedByName + ")";
             string ipcStatus = settings?.IsCoordinator == true ? "Host" : (SquadContext.IsIpcConnected ? "IPC OK" : "Reconnecting");
             _headerText.Text = $"PartyGrind HUD  |  {team} ({ipcStatus})  |  Faza: {phaseText}";
+
+            bool isDungeonMode = (leader?.BotMode ?? settings?.BotMode) == SquadBotMode.Dungeon;
+            if (isDungeonMode)
+            {
+                bool isCoordinator = settings?.IsCoordinator == true;
+                bool ccEnabled = SquadContext.ResolveDungeonCcEnabled(leader, settings);
+                _ccToggleButton.Visibility = Visibility.Visible;
+                _ccToggleButton.Content = ccEnabled ? "CC: ON" : "CC: OFF";
+                _ccToggleButton.Background = ccEnabled ? CcOnBackground : CcOffBackground;
+                _ccToggleButton.BorderBrush = ccEnabled ? CcOnBorder : CcOffBorder;
+                _ccToggleButton.IsEnabled = isCoordinator;
+                _ccToggleButton.Opacity = isCoordinator ? 1.0 : 0.85;
+                _ccToggleButton.ToolTip = isCoordinator
+                    ? "Click to toggle Dungeon CC Mode (Pre-Pull & Combat CC) for the entire squad"
+                    : "Controlled by Coordinator";
+            }
+            else
+            {
+                _ccToggleButton.Visibility = Visibility.Collapsed;
+            }
 
             List<SquadMemberSummary> rows;
             if (leader != null && leader.Members != null && leader.Members.Count > 0)
@@ -191,6 +245,22 @@ namespace Styx.PartyGrind
                 int lvl = SquadContext.GetEffectiveProfileLevel();
                 _footerText.Text = $"Aktualny SubProfile: -  |  Oczekiwanie na synchronizację (Lvl {lvl})";
             }
+        }
+
+        private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(WpfColor.FromArgb(a, r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        private void OnCcToggleButtonClick(object sender, RoutedEventArgs e)
+        {
+            if (SquadContext.ActiveSettings?.IsCoordinator != true)
+                return;
+
+            SquadContext.ToggleDungeonCcMode();
+            Update();
         }
 
         private static Grid BuildColumnHeaderRow()

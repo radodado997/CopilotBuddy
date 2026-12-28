@@ -62,7 +62,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
     public sealed class SquadProvisioningService
     {
         public const uint RefreshmentTableObjectEntry = 186812U;
+        public const uint RefreshmentTableRank2ObjectEntry = 193061U;
         public const uint SoulwellObjectEntry = 181621U;
+
+        public static bool IsRefreshmentTableObjectEntry(uint entry) =>
+            entry == RefreshmentTableObjectEntry || entry == RefreshmentTableRank2ObjectEntry;
+
+        public static bool CanMemberUseRefreshmentTable(uint tableEntry, int memberLevel)
+        {
+            if (!IsRefreshmentTableObjectEntry(tableEntry))
+                return false;
+            return tableEntry == RefreshmentTableRank2ObjectEntry
+                ? memberLevel >= 80
+                : memberLevel >= 65;
+        }
         public const uint ArcanePowderItemEntry = 17020U;
         public const int RitualTableTargetMinCount = 41;
         private const uint SoulShardItemEntry = 6265U;
@@ -671,13 +684,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         internal bool IsSoulwellPending(long now)
         {
-            UpdatePendingRitualWindow(StyxWoW.Me, now, SoulwellObjectEntry, _soulwellStartedUtcMs, ref _soulwellPendingUntilUtcMs);
+            UpdatePendingRitualWindow(StyxWoW.Me, now, entry => entry == SoulwellObjectEntry, _soulwellStartedUtcMs, ref _soulwellPendingUntilUtcMs);
             return now < _soulwellPendingUntilUtcMs;
         }
 
         internal bool IsRefreshmentRitualPending(long now)
         {
-            UpdatePendingRitualWindow(StyxWoW.Me, now, RefreshmentTableObjectEntry, _refreshmentStartedUtcMs, ref _refreshmentPendingUntilUtcMs);
+            UpdatePendingRitualWindow(StyxWoW.Me, now, IsRefreshmentTableObjectEntry, _refreshmentStartedUtcMs, ref _refreshmentPendingUntilUtcMs);
             return now < _refreshmentPendingUntilUtcMs;
         }
 
@@ -712,7 +725,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
 
             return ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
-                .Any(g => g != null && g.IsValid && g.Entry == RefreshmentTableObjectEntry &&
+                .Any(g => g != null && g.IsValid && CanMemberUseRefreshmentTable(g.Entry, me.Level) &&
                           g.Location.Distance(me.Location) <= 25f &&
                           (tableInteractCounts == null ||
                            !tableInteractCounts.TryGetValue(g.Guid, out int clicks) ||
@@ -739,7 +752,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static void UpdatePendingRitualWindow(
             LocalPlayer? me,
             long now,
-            uint spawnedObjectEntry,
+            Func<uint, bool> isSpawnedObject,
             long startedUtcMs,
             ref long pendingUntilUtcMs)
         {
@@ -752,7 +765,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var nearby = ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
                 .Where(g => g != null && g.IsValid && g.Location.Distance(me.Location) <= 25f)
                 .ToList();
-            if (nearby.Any(g => g.Entry == spawnedObjectEntry && g.CreatedByGuid == me.Guid))
+            if (nearby.Any(g => isSpawnedObject(g.Entry) && g.CreatedByGuid == me.Guid))
             {
                 pendingUntilUtcMs = 0;
                 return;
@@ -1251,11 +1264,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return true;
 
             var members = leader.Members ?? new List<SquadMemberSummary>();
+            string targetName = leader.ActiveTradeTargetName;
+            var targetSummary = !string.IsNullOrEmpty(targetName)
+                ? members.FirstOrDefault(m =>
+                    string.Equals(m.CharacterName, targetName, StringComparison.OrdinalIgnoreCase))
+                : null;
             bool preferRitual = IsRefreshmentRitualPreferredForMage(me, settings, leader);
             if (preferRitual)
             {
-                bool tableNearby = ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
-                    .Any(g => g != null && g.IsValid && g.Entry == RefreshmentTableObjectEntry && g.Location.Distance(me.Location) <= 25f);
+                var nearbyTables = ObjectManager.GetObjectsOfType<WoWGameObject>(false, false)
+                    .Where(g => g != null && g.IsValid && IsRefreshmentTableObjectEntry(g.Entry) && g.Location.Distance(me.Location) <= 25f)
+                    .ToList();
+                bool tableNearby = nearbyTables.Count > 0;
                 if (!tableNearby)
                 {
                     if (SpellManager.CanCast("Ritual of Refreshment", me, false, false))
@@ -1280,16 +1300,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
                 else
                 {
-                    return false;
+                    bool targetCanUseNearbyTable = targetSummary == null ||
+                        targetSummary.Level <= 0 ||
+                        nearbyTables.Any(g => CanMemberUseRefreshmentTable(g.Entry, targetSummary.Level));
+                    if (targetCanUseNearbyTable)
+                        return false;
                 }
             }
 
-            string targetName = leader.ActiveTradeTargetName;
             if (string.IsNullOrEmpty(targetName) || IsOnCooldown(targetName))
                 return false;
-
-            var targetSummary = members.FirstOrDefault(m =>
-                string.Equals(m.CharacterName, targetName, StringComparison.OrdinalIgnoreCase));
             if (targetSummary == null || targetSummary.FreeBagSlots < 2)
                 return false;
 
@@ -1554,7 +1574,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (ShouldTakeFromRefreshmentTable(CountFoodInBags(), CountDrinksInBags(), usesMana, (int)me.FreeNormalBagSlots))
             {
                 var table = gameObjects.FirstOrDefault(g =>
-                    g.Entry == RefreshmentTableObjectEntry &&
+                    CanMemberUseRefreshmentTable(g.Entry, me.Level) &&
                     (!_tableInteractCounts.TryGetValue(g.Guid, out int clicks) || clicks < MaxTableClicksPerObject));
                 if (table != null)
                 {
