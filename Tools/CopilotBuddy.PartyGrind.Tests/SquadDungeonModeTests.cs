@@ -3641,5 +3641,429 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.InRange(PartyGrindBot.ComputeDungeonStepDistance(new WoWPoint(1332.5f, 185.5f, 53.7f), new WoWPoint(1332.5f, 185.0f, 50.2f), farBossObjective), 0.49f, 0.51f);
             Assert.True(PartyGrindBot.ComputeDungeonStepDistance(new WoWPoint(1332.5f, 185.5f, 53.7f), new WoWPoint(1332.5f, 185.0f, 47.0f), farBossObjective) > 6.5f);
         }
+
+        [Fact]
+        public void VioletHold_LockedPrisonBossesPortalPriorityAndBarrierRulesMatchContract()
+        {
+            foreach (uint entry in new[] { 29315U, 29395U, 29316U, 29313U, 29266U, 29312U, 29314U })
+            {
+                Assert.True(SquadTankBridge.IsLockedVioletHoldBoss(608U, entry, false, false, false, 0UL, false));
+                Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(608U, entry, true, false, false, 0UL, false));
+                Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(608U, entry, false, true, false, 0UL, false));
+                Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(608U, entry, false, false, true, 0UL, false));
+                Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(608U, entry, false, false, false, 123UL, false));
+                Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(608U, entry, false, false, false, 0UL, true));
+                Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(602U, entry, false, false, false, 0UL, false));
+            }
+            Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(602U, 29315U, false, false, false, 0UL, false));
+            Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(608U, 31134U, false, false, false, 0UL, false));
+            Assert.True(SquadTankBridge.IsLockedVioletHoldBoss(608U, 29314U, false, false, false, 0UL, false, isNonAttackable: true, hasAnyCellDoorNearby: true, nearestCellDoorWithinRange: true, nearestCellDoorOpen: true));
+            Assert.True(SquadTankBridge.IsLockedVioletHoldBoss(608U, 29314U, false, false, false, 0UL, false, canSelect: false, hasAnyCellDoorNearby: true, nearestCellDoorWithinRange: true, nearestCellDoorOpen: true));
+            Assert.True(SquadTankBridge.IsLockedVioletHoldBoss(608U, 29314U, false, false, false, 0UL, false, attackable: false, hasAnyCellDoorNearby: true, nearestCellDoorWithinRange: true, nearestCellDoorOpen: true));
+            Assert.True(SquadTankBridge.IsLockedVioletHoldBoss(608U, 29314U, false, false, false, 0UL, false, hasAnyCellDoorNearby: true, nearestCellDoorWithinRange: true, nearestCellDoorOpen: false));
+            Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(608U, 29314U, false, false, false, 0UL, false, hasAnyCellDoorNearby: true, nearestCellDoorWithinRange: true, nearestCellDoorOpen: true));
+            Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(608U, 29314U, false, false, false, 0UL, false, hasAnyCellDoorNearby: true, nearestCellDoorWithinRange: false, nearestCellDoorOpen: false));
+            Assert.True(SquadTankBridge.IsLockedVioletHoldBoss(608U, 29314U, false, false, false, 0UL, false, hasAnyCellDoorNearby: false, nearestCellDoorWithinRange: false, nearestCellDoorOpen: false));
+            Assert.True(PartyGrindBot.IsEligiblePullCandidateDistance(85.0, 608U));
+            Assert.False(PartyGrindBot.IsEligiblePullCandidateDistance(85.0, 602U));
+            Assert.False(PartyGrindBot.EvaluatePullCommitRelease(true, false, 85f, false, false, false, 1000L, 5000L, maxTargetDistance: 100f));
+            Assert.True(PartyGrindBot.EvaluatePullCommitRelease(true, false, 85f, false, false, false, 1000L, 5000L));
+
+            Assert.True(SquadTankBridge.IsVioletHoldPortalUnit(608U, 30893U));
+            Assert.True(SquadTankBridge.IsVioletHoldPortalUnit(608U, 30695U));
+            Assert.True(SquadTankBridge.IsVioletHoldPortalUnit(608U, 30660U));
+            Assert.False(SquadTankBridge.IsVioletHoldPortalUnit(608U, 30679U));
+            Assert.False(SquadTankBridge.IsVioletHoldPortalUnit(608U, 32174U));
+            Assert.False(SquadTankBridge.IsVioletHoldPortalUnit(602U, 30893U));
+
+            Assert.True(SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(608U, 30660U, false, true));
+            Assert.True(SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(608U, 30660U, true, false));
+            Assert.False(SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(608U, 30660U, false, false));
+            Assert.False(SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(608U, 30661U, true, true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(602U, 30660U, true, true));
+
+            foreach (uint entry in new[] { 30893U, 30695U, 30660U })
+            {
+                Assert.True(SquadTankBridge.ShouldBypassIdleHostileSafetyForVioletHoldPortal(608U, entry, "pull-approach"));
+                Assert.True(SquadTankBridge.ShouldBypassIdleHostileSafetyForVioletHoldPortal(608U, entry, "combat"));
+                Assert.True(SquadTankBridge.ShouldBypassIdleHostileSafetyForVioletHoldPortal(608U, entry, "combat-melee"));
+                Assert.False(SquadTankBridge.ShouldBypassIdleHostileSafetyForVioletHoldPortal(608U, entry, "follow"));
+                Assert.False(SquadTankBridge.ShouldBypassIdleHostileSafetyForVioletHoldPortal(608U, entry, "advance"));
+                Assert.False(SquadTankBridge.ShouldBypassIdleHostileSafetyForVioletHoldPortal(602U, entry, "combat"));
+            }
+            Assert.False(SquadTankBridge.ShouldBypassIdleHostileSafetyForVioletHoldPortal(608U, 30661U, "pull-approach"));
+
+            Assert.True(PartyGrindBot.ShouldSkipBossPrePullBarrier(608U));
+            Assert.False(PartyGrindBot.ShouldSkipBossPrePullBarrier(602U));
+            Assert.False(PartyGrindBot.ShouldSkipBossPrePullBarrier(599U));
+
+            Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 100UL,
+                candidateFocusGuid: 200UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs: 1000L,
+                nowUtcMs: 1500L,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: false,
+                candidateIsPriorityTarget: true,
+                currentIsPriorityTarget: false));
+            Assert.True(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 100UL,
+                candidateFocusGuid: 200UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs: 1000L,
+                nowUtcMs: 20000L,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: false,
+                candidateIsPriorityTarget: false,
+                currentIsPriorityTarget: true));
+            Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 100UL,
+                candidateFocusGuid: 200UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: true,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs: 1000L,
+                nowUtcMs: 20000L,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: false,
+                candidateIsPriorityTarget: false,
+                currentIsPriorityTarget: true));
+
+            string scriptDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "Wrath of the Lich King");
+            foreach (var fileName in new[] { "Violet Hold.cs", "Violet Hold Heroic.cs" })
+            {
+                string path = System.IO.Path.Combine(scriptDir, fileName);
+                string source = System.IO.File.ReadAllText(path);
+                Assert.Contains("IsLockedPrisonBoss", source);
+                Assert.Contains("30893", source);
+                Assert.Contains("30695", source);
+                Assert.Contains("30660", source);
+                Assert.Contains("IsLockedVioletHoldBossUnit", source);
+                Assert.Contains("u => !IsLockedPrisonBoss(u)", source);
+                Assert.Contains("u.Location.DistanceSqr(sealLoc) <= 45 * 45", source);
+                Assert.DoesNotContain("ScriptHelpers.CreateClearArea", source);
+                Assert.Contains("DungeonManager.MarkContinuousObjectEvent()", source);
+                Assert.Contains("RunStatus.Running", source);
+                Assert.Contains("sinclari.DistanceSqr > 5 * 5", source);
+                Assert.Contains("nowMs - lastSinclariProgressMs >= 10000L", source);
+                Assert.Contains("dist <= bestSinclariDistance - 1.5d", source);
+                Assert.True(source.IndexOf("sinclari.DistanceSqr > 5 * 5", StringComparison.Ordinal) <
+                            source.IndexOf("ScriptHelpers.CreateTalkToNpc(30658)", StringComparison.Ordinal));
+                Assert.DoesNotContain("new WaitContinue(15, ctx => false", source);
+
+                var loader = new global::Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(path, true);
+                Assert.Single(loader);
+            }
+        }
+
+        [Fact]
+        public void ResolvePathBackedPullApproachPoint_FollowsCurvedBalconyAndHandlesEdgeCases()
+        {
+            var balconyPath = new[]
+            {
+                new WoWPoint(1924.40f, 811.66f, 50.39f),
+                new WoWPoint(1929.20f, 794.36f, 51.68f),
+                new WoWPoint(1932.10f, 778.14f, 52.41f),
+                new WoWPoint(1928.57f, 757.67f, 51.08f)
+            };
+            var portalKeeperLoc = new WoWPoint(1928.57f, 757.67f, 51.08f);
+
+            WoWPoint approach = SquadTankBridge.ResolvePathBackedPullApproachPoint(
+                balconyPath, portalKeeperLoc, approachRange: 28.5f, pathPrecision: 2.0f, targetInLineOfSpellSight: false);
+            Assert.NotEqual(WoWPoint.Zero, approach);
+            Assert.True(approach.X > 1929.0f);
+            Assert.True(approach.Distance(portalKeeperLoc) <= 26.6f);
+            Assert.True(approach.Distance(balconyPath[0]) > 2.0f);
+
+            var closeNoLosPath = new[]
+            {
+                new WoWPoint(1931.0f, 778.0f, 52.4f),
+                new WoWPoint(1930.0f, 768.0f, 51.8f),
+                portalKeeperLoc
+            };
+            WoWPoint closerForLos = SquadTankBridge.ResolvePathBackedPullApproachPoint(
+                closeNoLosPath, portalKeeperLoc, approachRange: 28.5f, pathPrecision: 2.0f, targetInLineOfSpellSight: false);
+            Assert.Equal(closeNoLosPath[1], closerForLos);
+
+            var truncatedPath = new[]
+            {
+                new WoWPoint(1924.40f, 811.66f, 50.39f),
+                new WoWPoint(1929.20f, 794.36f, 51.68f)
+            };
+            Assert.Equal(WoWPoint.Zero, SquadTankBridge.ResolvePathBackedPullApproachPoint(
+                truncatedPath, portalKeeperLoc, approachRange: 28.5f, pathPrecision: 2.0f, targetInLineOfSpellSight: false));
+            Assert.Equal(WoWPoint.Zero, SquadTankBridge.ResolvePathBackedPullApproachPoint(
+                Array.Empty<WoWPoint>(), portalKeeperLoc, approachRange: 28.5f, pathPrecision: 2.0f, targetInLineOfSpellSight: false));
+        }
+
+        [Fact]
+        public void ResolvePathBackedPullApproachCandidates_ReturnsInterpolatedThenWaypointsAndTargetWithoutDuplicates()
+        {
+            var portalKeeperPath = new[]
+            {
+                new WoWPoint(1877.43f, 848.03f, 43.33f),
+                new WoWPoint(1879.26f, 830.15f, 38.65f),
+                new WoWPoint(1880.91f, 813.89f, 38.65f),
+                new WoWPoint(1887.31f, 780.30f, 38.65f),
+                new WoWPoint(1891.47f, 757.74f, 47.67f),
+                new WoWPoint(1892.14f, 754.53f, 47.67f)
+            };
+            var portalKeeperLoc = portalKeeperPath[^1];
+
+            var candidates = SquadTankBridge.ResolvePathBackedPullApproachCandidates(
+                portalKeeperPath, portalKeeperLoc, approachRange: 28.5f, pathPrecision: 2.0f, targetInLineOfSpellSight: true);
+
+            WoWPoint expectedPrimary = SquadTankBridge.ResolvePathBackedPullApproachPoint(
+                portalKeeperPath, portalKeeperLoc, approachRange: 28.5f, pathPrecision: 2.0f, targetInLineOfSpellSight: true);
+
+            Assert.True(candidates.Count >= 5);
+            Assert.Equal(expectedPrimary, candidates[0]);
+            Assert.Equal(portalKeeperPath[4], candidates[1]);
+            Assert.Equal(portalKeeperPath[3], candidates[2]);
+            Assert.Equal(portalKeeperPath[2], candidates[3]);
+            Assert.Equal(portalKeeperPath[1], candidates[4]);
+            Assert.Equal(portalKeeperLoc, candidates[^1]);
+
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                Assert.True(candidates[i].Distance(portalKeeperPath[0]) > 2.0f);
+                for (int j = i + 1; j < candidates.Count; j++)
+                    Assert.True(candidates[i].Distance(candidates[j]) > 0.25f);
+            }
+
+            var truncatedPath = new[] { portalKeeperPath[0], portalKeeperPath[1] };
+            Assert.Empty(SquadTankBridge.ResolvePathBackedPullApproachCandidates(
+                truncatedPath, portalKeeperLoc, approachRange: 28.5f, pathPrecision: 2.0f, targetInLineOfSpellSight: true));
+            Assert.Empty(SquadTankBridge.ResolvePathBackedPullApproachCandidates(
+                Array.Empty<WoWPoint>(), portalKeeperLoc, approachRange: 28.5f, pathPrecision: 2.0f, targetInLineOfSpellSight: true));
+        }
+
+        [Fact]
+        public void SquadApproach_TryMoveCandidates_TriesSecondDestinationWhenFirstFailsAndDefersOnlyExhausted()
+        {
+            var approach = new SquadApproach();
+            ulong targetGuid = 42UL;
+            var meLoc = new WoWPoint(1877.43f, 848.03f, 43.33f);
+            var targetLoc = new WoWPoint(1892.14f, 754.53f, 47.67f);
+            var first = new WoWPoint(1888.00f, 780.00f, 38.65f);
+            var second = new WoWPoint(1891.47f, 757.74f, 47.67f);
+            var attempted = new List<WoWPoint>();
+            long clock = 1000L;
+
+            bool moved = approach.TryMoveCandidates(
+                targetGuid,
+                meLoc,
+                targetLoc,
+                new[] { first, second },
+                "Approaching",
+                out bool allDeferred,
+                moveFunc: dest =>
+                {
+                    attempted.Add(dest);
+                    return dest == first ? Styx.Logic.Pathing.MoveResult.PathGenerationFailed : Styx.Logic.Pathing.MoveResult.Moved;
+                },
+                clearNavFunc: () => { },
+                logFunc: _ => { },
+                nowProvider: () => clock);
+
+            Assert.True(moved);
+            Assert.False(allDeferred);
+            Assert.Equal(new[] { first, second }, attempted);
+
+            attempted.Clear();
+            clock = 2000L;
+            bool bothFailed = approach.TryMoveCandidates(
+                targetGuid,
+                meLoc,
+                targetLoc,
+                new[] { first, second },
+                "Approaching",
+                out bool deferredOnFail,
+                moveFunc: dest =>
+                {
+                    attempted.Add(dest);
+                    return Styx.Logic.Pathing.MoveResult.Failed;
+                },
+                clearNavFunc: () => { },
+                logFunc: _ => { },
+                nowProvider: () => clock);
+
+            Assert.False(bothFailed);
+            Assert.False(deferredOnFail);
+            Assert.Equal(new[] { second }, attempted);
+
+            attempted.Clear();
+            clock = 3000L;
+            bool skippedWhileBackedOff = approach.TryMoveCandidates(
+                targetGuid,
+                meLoc,
+                targetLoc,
+                new[] { first, second },
+                "Approaching",
+                out bool deferredWhileBackedOff,
+                moveFunc: dest =>
+                {
+                    attempted.Add(dest);
+                    return Styx.Logic.Pathing.MoveResult.Moved;
+                },
+                clearNavFunc: () => { },
+                logFunc: _ => { },
+                nowProvider: () => clock);
+
+            Assert.False(skippedWhileBackedOff);
+            Assert.True(deferredWhileBackedOff);
+            Assert.Empty(attempted);
+
+            approach.ResetTarget(targetGuid);
+            clock = 3500L;
+            bool retriedAfterReset = approach.TryMoveCandidates(
+                targetGuid,
+                meLoc,
+                targetLoc,
+                new[] { first, second },
+                "Approaching",
+                out bool deferredAfterReset,
+                moveFunc: dest =>
+                {
+                    attempted.Add(dest);
+                    return Styx.Logic.Pathing.MoveResult.Moved;
+                },
+                clearNavFunc: () => { },
+                logFunc: _ => { },
+                nowProvider: () => clock);
+
+            Assert.True(retriedAfterReset);
+            Assert.False(deferredAfterReset);
+            Assert.Equal(new[] { first }, attempted);
+
+            attempted.Clear();
+            var safetyChecked = new List<WoWPoint>();
+            var third = new WoWPoint(1885.00f, 790.00f, 38.65f);
+            approach.ResetTarget(targetGuid);
+            bool lazyStopped = approach.TryMoveCandidates(
+                targetGuid,
+                meLoc,
+                targetLoc,
+                new[] { first, second, third },
+                "Approaching",
+                out bool deferredLazy,
+                moveFunc: dest =>
+                {
+                    attempted.Add(dest);
+                    return Styx.Logic.Pathing.MoveResult.Moved;
+                },
+                clearNavFunc: () => { },
+                logFunc: _ => { },
+                nowProvider: () => clock,
+                isCandidateSafe: (_, dest) =>
+                {
+                    safetyChecked.Add(dest);
+                    return dest != first;
+                });
+
+            Assert.True(lazyStopped);
+            Assert.False(deferredLazy);
+            Assert.Equal(new[] { first, second }, safetyChecked);
+            Assert.Equal(new[] { second }, attempted);
+        }
+
+        [Fact]
+        public void SquadApproach_TryMoveCandidates_ExtendsMovingChaseProgressUpTo15sCap()
+        {
+            var approach = new SquadApproach();
+            ulong targetGuid = 77UL;
+            var destination = new WoWPoint(1867.59f, 787.14f, 38.76f);
+            long clock = 1000L;
+
+            for (int tick = 0; tick <= 6; tick++)
+            {
+                clock = 1000L + tick * 1000L;
+                var meLoc = new WoWPoint(1920f - tick * 3f, 756f, 47.67f);
+                var targetLoc = new WoWPoint(1890f - tick * 3f, 756f, 47.67f);
+                bool moved = approach.TryMoveCandidates(
+                    targetGuid,
+                    meLoc,
+                    targetLoc,
+                    new[] { destination },
+                    "Approaching",
+                    out _,
+                    moveFunc: _ => Styx.Logic.Pathing.MoveResult.Moved,
+                    clearNavFunc: () => { },
+                    logFunc: _ => { },
+                    nowProvider: () => clock);
+                Assert.True(moved);
+            }
+
+            bool timedOutAfterCap = false;
+            for (int tick = 7; tick <= 22; tick++)
+            {
+                clock = 1000L + tick * 1000L;
+                var meLoc = new WoWPoint(1920f - tick * 3f, 756f, 47.67f);
+                var targetLoc = new WoWPoint(1890f - tick * 3f, 756f, 47.67f);
+                bool moved = approach.TryMoveCandidates(
+                    targetGuid,
+                    meLoc,
+                    targetLoc,
+                    new[] { destination },
+                    "Approaching",
+                    out _,
+                    moveFunc: _ => Styx.Logic.Pathing.MoveResult.Moved,
+                    clearNavFunc: () => { },
+                    logFunc: _ => { },
+                    nowProvider: () => clock);
+                if (!moved)
+                {
+                    timedOutAfterCap = true;
+                    break;
+                }
+            }
+            Assert.True(timedOutAfterCap);
+
+            approach.ResetTarget(targetGuid);
+            var fixedMe = new WoWPoint(1920f, 756f, 47.67f);
+            var fixedTarget = new WoWPoint(1890f, 756f, 47.67f);
+            bool stationaryTimedOut = false;
+            for (int tick = 0; tick <= 6; tick++)
+            {
+                clock = 50000L + tick * 1000L;
+                bool moved = approach.TryMoveCandidates(
+                    targetGuid,
+                    fixedMe,
+                    fixedTarget,
+                    new[] { destination },
+                    "Approaching",
+                    out _,
+                    moveFunc: _ => Styx.Logic.Pathing.MoveResult.Moved,
+                    clearNavFunc: () => { },
+                    logFunc: _ => { },
+                    nowProvider: () => clock);
+                if (!moved)
+                {
+                    stationaryTimedOut = true;
+                    Assert.True(tick <= 6);
+                    break;
+                }
+            }
+            Assert.True(stationaryTimedOut);
+        }
+
+        [Fact]
+        public void VioletHold_BlacklistedIdlePullTargetIsRejectedButEngagedIsRetained()
+        {
+            Assert.True(SquadTankBridge.ShouldRejectIdlePullTarget(isTemporarilyBlacklisted: true, targetEngaged: false));
+            Assert.False(SquadTankBridge.ShouldRejectIdlePullTarget(isTemporarilyBlacklisted: true, targetEngaged: true));
+            Assert.False(SquadTankBridge.ShouldRejectIdlePullTarget(isTemporarilyBlacklisted: false, targetEngaged: false));
+        }
     }
 }

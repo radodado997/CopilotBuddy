@@ -478,6 +478,18 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(
                 SquadTankBridge.DungeonPullAction.AbandonAndBlacklist,
                 SquadTankBridge.EvaluateDungeonPullStep(true, true, true, 50L, true, 2, 5.0f));
+            Assert.Equal(
+                SquadTankBridge.DungeonPullAction.HoldAfterCast,
+                SquadTankBridge.EvaluateDungeonPullStep(true, true, true, 300L, false, 2, 5.2f, isBossInMeleeClearLos: true));
+            Assert.Equal(
+                SquadTankBridge.DungeonPullAction.CastOpener,
+                SquadTankBridge.EvaluateDungeonPullStep(true, true, true, 1250L, false, 2, 5.2f, isBossInMeleeClearLos: true));
+            Assert.Equal(
+                SquadTankBridge.DungeonPullAction.CastOpener,
+                SquadTankBridge.EvaluateDungeonPullStep(true, true, true, 1250L, false, 3, 5.2f, isBossInMeleeClearLos: true));
+            Assert.Equal(
+                SquadTankBridge.DungeonPullAction.AbandonAndBlacklist,
+                SquadTankBridge.EvaluateDungeonPullStep(true, true, true, 1250L, false, 4, 5.2f, isBossInMeleeClearLos: true));
         }
 
         [Fact]
@@ -929,6 +941,9 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             Assert.True(SquadDungeonService.IsEventBoss(28234U));
             Assert.False(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(28234U));
+
+            Assert.True(SquadDungeonService.IsEventBoss(31134U));
+            Assert.False(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(31134U));
 
             Assert.False(SquadDungeonService.IsEventBoss(27978U));
             Assert.True(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(27978U));

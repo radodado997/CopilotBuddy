@@ -83,7 +83,7 @@ namespace Bots.DungeonBuddy
         private bool _soloFarmResetInstancesPending;
         private WoWPoint _outsideFlyPoint = WoWPoint.Zero;
         private readonly List<uint> _healthstoneEntries = new List<uint> { 51999U, 52000U, 52001U, 52002U, 52003U, 52004U, 52005U, 67248U, 67250U };
-        private readonly uint[] _mageTableEntries = { 186812U, 207386U, 207387U };
+        private readonly uint[] _mageTableEntries = { 186812U, 193061U, 207386U, 207387U };
 
         // Blacklist for vendors that don't exist or aren't real vendors — port of DungeonBot.hashSet_0
         private readonly HashSet<uint> _vendorBlacklist = new HashSet<uint>();

@@ -52,6 +52,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Forms
                 TxtDungeonIds.Text = s.SelectedDungeonIdsCsv;
                 CmbDungeonLootMode.SelectedItem = s.DungeonLootMode;
                 ChkKillOptionalBosses.IsChecked = s.KillOptionalBosses;
+                ChkEnableDungeonCc.IsChecked = s.EnableDungeonCc;
+                ChkEnableDungeonCombatCc.IsChecked = s.EnableDungeonCombatCc;
+                TxtDungeonCombatCcThreshold.Text = s.DungeonCombatCcActiveMobThreshold.ToString(CultureInfo.InvariantCulture);
                 ChkAllowPartialLfg.IsChecked = s.AllowPartialSquadLfg;
                 TxtMaxInstancesPerHour.Text = s.MaxInstancesPerHour.ToString(CultureInfo.InvariantCulture);
                 TxtCompletionLootGrace.Text = s.DungeonCompletionLootGraceSeconds.ToString(CultureInfo.InvariantCulture);
@@ -148,6 +151,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Forms
             if (CmbDungeonLootMode.SelectedItem is SquadDungeonLootMode dLoot)
                 s.DungeonLootMode = dLoot;
             s.KillOptionalBosses = ChkKillOptionalBosses.IsChecked == true;
+            s.EnableDungeonCc = ChkEnableDungeonCc.IsChecked == true;
+            s.EnableDungeonCombatCc = ChkEnableDungeonCombatCc.IsChecked == true;
+            s.DungeonCombatCcActiveMobThreshold = ParseInt(TxtDungeonCombatCcThreshold.Text, s.DungeonCombatCcActiveMobThreshold, 2, 10);
             s.AllowPartialSquadLfg = ChkAllowPartialLfg.IsChecked == true;
             s.MaxInstancesPerHour = ParseInt(TxtMaxInstancesPerHour.Text, s.MaxInstancesPerHour, 1, 20);
             s.DungeonCompletionLootGraceSeconds = ParseInt(TxtCompletionLootGrace.Text, s.DungeonCompletionLootGraceSeconds, 0, 30);
@@ -302,6 +308,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Forms
                 pending.LoadFromXML(current.GetXML());
                 SaveToSettings(pending);
                 SquadSettings.Instance = pending;
+                SquadContext.ApplyLiveCcSettings(
+                    pending.EnableDungeonCc,
+                    pending.EnableDungeonCombatCc,
+                    pending.DungeonCombatCcActiveMobThreshold);
                 DialogResult = true;
                 Close();
             }

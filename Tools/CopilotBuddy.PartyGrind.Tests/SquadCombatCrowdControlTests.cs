@@ -1,9 +1,13 @@
+using System;
+using System.IO;
 using CopilotBuddy.Bots.PartyGrind.Logic;
 using Styx.PartyGrind;
+using Styx.PartyGrind.IPC;
 using Xunit;
 
 namespace CopilotBuddy.PartyGrind.Tests
 {
+    [Collection("DungeonBossManager")]
     public sealed class SquadCombatCrowdControlTests
     {
         [Theory]
@@ -22,11 +26,21 @@ namespace CopilotBuddy.PartyGrind.Tests
         [Fact]
         public void DefaultSettingsEnableAggressiveTwoPlusCombatCc()
         {
-            var settings = new SquadSettings();
+            string tempDir = Path.Combine(Path.GetTempPath(), "cb_cc_defaults_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var settings = new SquadSettings(Path.Combine(tempDir, "SquadSettings_Fresh.xml"));
 
-            Assert.True(settings.EnableDungeonCombatCc);
-            Assert.Equal(2, settings.DungeonCombatCcActiveMobThreshold);
-            Assert.Equal(1, SquadCombatCrowdControl.ResolveMaxActiveTargetsAllowed(settings.DungeonCombatCcActiveMobThreshold));
+                Assert.True(settings.EnableDungeonCc);
+                Assert.True(settings.EnableDungeonCombatCc);
+                Assert.Equal(2, settings.DungeonCombatCcActiveMobThreshold);
+                Assert.Equal(1, SquadCombatCrowdControl.ResolveMaxActiveTargetsAllowed(settings.DungeonCombatCcActiveMobThreshold));
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
         }
 
         [Theory]
@@ -140,6 +154,117 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.True(SquadDungeonService.IsKnownBoss(unitIsBoss: false, entry: 24079U, knownInDungeonProfileOrManager: true));
             Assert.True(SquadDungeonService.IsKnownBoss(unitIsBoss: true, entry: 999999U, knownInDungeonProfileOrManager: false));
             Assert.False(SquadDungeonService.IsKnownBoss(unitIsBoss: false, entry: 31146U, knownInDungeonProfileOrManager: false));
+        }
+
+        [Fact]
+        public void CrowdControlModeResolutionFollowsCoordinatorAuthorityAndLegacyNullFallback()
+        {
+            var followerSettings = new SquadSettings { IsCoordinator = false, EnableDungeonCc = true, EnableDungeonCombatCc = true, DungeonCombatCcActiveMobThreshold = 2 };
+            var coordSettings = new SquadSettings { IsCoordinator = true, EnableDungeonCc = false, EnableDungeonCombatCc = true, DungeonCombatCcActiveMobThreshold = 4 };
+            var disabledLeader = new SquadLeaderState { EnableDungeonCc = false, EnableDungeonCombatCc = true, DungeonCombatCcActiveMobThreshold = 5 };
+            var combatOffLeader = new SquadLeaderState { EnableDungeonCc = true, EnableDungeonCombatCc = false, DungeonCombatCcActiveMobThreshold = 3 };
+            var legacyLeader = new SquadLeaderState();
+
+            Assert.False(SquadContext.ResolveDungeonCcEnabled(disabledLeader, followerSettings));
+            Assert.False(SquadContext.ResolveDungeonCombatCcEnabled(disabledLeader, followerSettings));
+            Assert.Equal(5, SquadContext.ResolveDungeonCombatCcThreshold(disabledLeader, followerSettings));
+
+            Assert.True(SquadContext.ResolveDungeonCcEnabled(combatOffLeader, followerSettings));
+            Assert.False(SquadContext.ResolveDungeonCombatCcEnabled(combatOffLeader, followerSettings));
+            Assert.Equal(3, SquadContext.ResolveDungeonCombatCcThreshold(combatOffLeader, followerSettings));
+
+            Assert.True(SquadContext.ResolveDungeonCcEnabled(legacyLeader, followerSettings));
+            Assert.True(SquadContext.ResolveDungeonCombatCcEnabled(legacyLeader, followerSettings));
+            Assert.Equal(2, SquadContext.ResolveDungeonCombatCcThreshold(legacyLeader, followerSettings));
+
+            Assert.False(SquadContext.ResolveDungeonCcEnabled(combatOffLeader, coordSettings));
+            Assert.False(SquadContext.ResolveDungeonCombatCcEnabled(combatOffLeader, coordSettings));
+            Assert.Equal(4, SquadContext.ResolveDungeonCombatCcThreshold(combatOffLeader, coordSettings));
+        }
+
+        [Fact]
+        public void ApplyLiveCcSettingsAndToggleUpdateActiveStateAndPersist()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "cb_cc_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            SquadSettings previousInstance = SquadSettings.Instance;
+            try
+            {
+                string settingsPath = Path.Combine(tempDir, "SquadSettings_Test.xml");
+                var settings = new SquadSettings(settingsPath)
+                {
+                    IsCoordinator = true,
+                    EnableDungeonCc = true,
+                    EnableDungeonCombatCc = true,
+                    DungeonCombatCcActiveMobThreshold = 2
+                };
+                SquadSettings.Instance = settings;
+                SquadContext.IsActive = true;
+                SquadContext.ActiveSettings = settings;
+
+                SquadContext.ApplyLiveCcSettings(enableDungeonCc: true, enableDungeonCombatCc: false, combatCcThreshold: 1);
+                Assert.True(SquadContext.ActiveDungeonCcEnabled);
+                Assert.False(SquadContext.ActiveDungeonCombatCcEnabled);
+                Assert.Equal(2, SquadContext.ActiveDungeonCombatCcThreshold);
+
+                SquadContext.ApplyLiveCcSettings(enableDungeonCc: true, enableDungeonCombatCc: true, combatCcThreshold: 25);
+                Assert.Equal(10, SquadContext.ActiveDungeonCombatCcThreshold);
+
+                bool toggledOff = SquadContext.ToggleDungeonCcMode();
+                Assert.False(toggledOff);
+                Assert.False(SquadContext.ActiveDungeonCcEnabled);
+                Assert.False(SquadContext.ActiveDungeonCombatCcEnabled);
+                Assert.False(SquadSettings.Instance.EnableDungeonCc);
+
+                var reloaded = new SquadSettings(settingsPath);
+                Assert.False(reloaded.EnableDungeonCc);
+
+                bool toggledOn = SquadContext.ToggleDungeonCcMode();
+                Assert.True(toggledOn);
+                Assert.True(SquadContext.ActiveDungeonCcEnabled);
+                Assert.True(SquadSettings.Instance.EnableDungeonCc);
+            }
+            finally
+            {
+                SquadSettings.Instance = previousInstance;
+                SquadContext.Reset();
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void LeaderStateJsonRoundTripsCcFieldsAndKeepsNullForLegacyPackets()
+        {
+            string envelopeJson = SquadJson.SerializeEnvelope(
+                SquadMessageTypes.LeaderState,
+                "Squad1",
+                1L,
+                new SquadLeaderState
+                {
+                    EnableDungeonCc = false,
+                    EnableDungeonCombatCc = true,
+                    DungeonCombatCcActiveMobThreshold = 4
+                });
+            SquadEnvelope? envelope = SquadJson.DeserializeEnvelope(envelopeJson);
+            Assert.NotNull(envelope);
+            SquadLeaderState? decoded = SquadJson.DeserializePayload<SquadLeaderState>(envelope!);
+            Assert.NotNull(decoded);
+            Assert.False(decoded!.EnableDungeonCc);
+            Assert.True(decoded.EnableDungeonCombatCc);
+            Assert.Equal(4, decoded.DungeonCombatCcActiveMobThreshold);
+
+            string legacyJson = SquadJson.SerializeEnvelope(
+                SquadMessageTypes.LeaderState,
+                "Squad1",
+                2L,
+                new SquadLeaderState());
+            SquadEnvelope? legacyEnvelope = SquadJson.DeserializeEnvelope(legacyJson);
+            Assert.NotNull(legacyEnvelope);
+            SquadLeaderState? legacyDecoded = SquadJson.DeserializePayload<SquadLeaderState>(legacyEnvelope!);
+            Assert.NotNull(legacyDecoded);
+            Assert.Null(legacyDecoded!.EnableDungeonCc);
+            Assert.Null(legacyDecoded.EnableDungeonCombatCc);
+            Assert.Null(legacyDecoded.DungeonCombatCcActiveMobThreshold);
         }
     }
 }

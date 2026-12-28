@@ -144,15 +144,16 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Theory]
-        [InlineData(true, true, SquadPhase.DungeonClearing, true)]
-        [InlineData(true, false, SquadPhase.Grinding, false)]
-        [InlineData(true, true, SquadPhase.Grinding, false)]
-        [InlineData(false, true, SquadPhase.DungeonClearing, false)]
-        [InlineData(true, true, null, false)]
+        [InlineData(true, true, SquadPhase.DungeonClearing, true, true)]
+        [InlineData(true, true, SquadPhase.DungeonClearing, false, false)]
+        [InlineData(true, false, SquadPhase.Grinding, true, false)]
+        [InlineData(true, true, SquadPhase.Grinding, true, false)]
+        [InlineData(false, true, SquadPhase.DungeonClearing, true, false)]
+        [InlineData(true, true, null, true, false)]
         public void PrePullCcIsRestrictedToDungeonClearingMode(
-            bool squadActive, bool dungeonModeActive, SquadPhase? phase, bool expected)
+            bool squadActive, bool dungeonModeActive, SquadPhase? phase, bool ccEnabled, bool expected)
         {
-            Assert.Equal(expected, SquadPrePullCrowdControl.IsFeatureActive(squadActive, dungeonModeActive, phase));
+            Assert.Equal(expected, SquadPrePullCrowdControl.IsFeatureActive(squadActive, dungeonModeActive, phase, ccEnabled));
         }
 
         [Theory]

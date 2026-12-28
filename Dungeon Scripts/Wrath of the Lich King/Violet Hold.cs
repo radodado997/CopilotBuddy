@@ -7,6 +7,7 @@ using Styx;
 using Styx.Helpers;
 using Styx.Logic;
 using Styx.Logic.Pathing;
+using Styx.Logic.POI;
 using Styx.WoWInternals;
 using Styx.WoWInternals.WoWObjects;
 using TreeSharp;
@@ -40,12 +41,19 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
 
         public override void OnExit() { ScriptHelpers.EventInProcess = false; }
 
+        private static bool IsLockedPrisonBoss(WoWUnit unit)
+        {
+            return CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsLockedVioletHoldBossUnit(unit);
+        }
+
         public override void RemoveTargetsFilter(List<WoWObject> units)
         {
             units.RemoveAll(
                 ret =>
                     {
                         if (ret.Entry == 29271) // Ethereal Sphere
+                            return true;
+                        if (ret is WoWUnit unit && IsLockedPrisonBoss(unit))
                             return true;
                         return false;
                     });
@@ -58,7 +66,7 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                 var unit = obj as WoWUnit;
                 if (unit != null)
                 {
-                    if (StyxWoW.Me.IsTank() && unit.IsHostile && !unit.IsCritter)
+                    if (StyxWoW.Me.IsTank() && unit.IsHostile && !unit.IsCritter && !IsLockedPrisonBoss(unit))
                         outgoingunits.Add(unit);
                     if (unit.Entry == 29364 && unit.CanSelect && unit.Attackable) // Void Sentry
                         outgoingunits.Add(unit);
@@ -73,6 +81,9 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                 var unit = priority.Object as WoWUnit;
                 if (unit != null)
                 {
+                    if (unit.Entry == 30893 || unit.Entry == 30695 || unit.Entry == 30660)
+                        priority.Score += 600;
+
                     if (unit.Entry == 29364) // Void Sentry
                         priority.Score += 500;
 
@@ -91,6 +102,9 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
             var sinclariStartingLoc = new WoWPoint(1830.95, 799.463, 44.33469);
             WoWGameObject seal = null;
             WoWUnit portal = null, sinclari = null;
+            long lastSinclariTickMs = 0;
+            long lastSinclariProgressMs = 0;
+            double bestSinclariDistance = double.MaxValue;
             ;
 
             return new PrioritySelector(
@@ -112,11 +126,16 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                         new Decorator(
                             ctx => StyxWoW.Me.X < 1822,
                             new Action(
-                                ctx => // step inside the room to not get locked out.
+                                ctx =>
                                     {
                                         var loc = StyxWoW.Me.Location;
                                         loc.X = 1830;
-                                        WoWMovement.ClickToMove(loc);
+                                        var moveResult = Navigator.MoveTo(loc);
+                                        return moveResult == MoveResult.Failed ||
+                                               moveResult == MoveResult.PathGenerationFailed ||
+                                               moveResult == MoveResult.ReachedDestination
+                                            ? RunStatus.Failure
+                                            : RunStatus.Running;
                                     })),
                         new Decorator(
                             ctx => StyxWoW.Me.IsTank(),
@@ -124,26 +143,115 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                                 new Decorator(
                                     ctx => ScriptHelpers.PartyIncludingMe.Count() == 5 || DungeonBuddySettings.Instance.QueueType == QueueType.SoloFarm,
                                     new Sequence(
+                                        new DecoratorContinue(
+                                            ctx => sinclari != null && sinclari.IsValid && sinclari.DistanceSqr > 5 * 5,
+                                            new Action(ctx =>
+                                            {
+                                                long nowMs = Environment.TickCount64;
+                                                if (lastSinclariTickMs == 0 || nowMs - lastSinclariTickMs > 1500L)
+                                                {
+                                                    bestSinclariDistance = double.MaxValue;
+                                                    lastSinclariProgressMs = nowMs;
+                                                }
+                                                lastSinclariTickMs = nowMs;
+                                                if (sinclari == null || !sinclari.IsValid || sinclari.Location.DistanceSqr(sinclariStartingLoc) > 3 * 3)
+                                                {
+                                                    lastSinclariTickMs = 0;
+                                                    return RunStatus.Failure;
+                                                }
+                                                double dist = sinclari.Distance;
+                                                if (dist <= 5d)
+                                                {
+                                                    lastSinclariTickMs = 0;
+                                                    return RunStatus.Success;
+                                                }
+                                                if (dist <= bestSinclariDistance - 1.5d)
+                                                {
+                                                    bestSinclariDistance = dist;
+                                                    lastSinclariProgressMs = nowMs;
+                                                }
+                                                if (nowMs - lastSinclariProgressMs >= 10000L)
+                                                {
+                                                    lastSinclariTickMs = 0;
+                                                    return RunStatus.Failure;
+                                                }
+                                                DungeonManager.MarkContinuousObjectEvent();
+                                                var moveResult = Navigator.MoveTo(
+                                                    sinclari.Location,
+                                                    Math.Min(Navigator.PathPrecision, 3.0f),
+                                                    "Moving to " + sinclari.Name);
+                                                if (moveResult == MoveResult.Failed || moveResult == MoveResult.PathGenerationFailed)
+                                                {
+                                                    lastSinclariTickMs = 0;
+                                                    return RunStatus.Failure;
+                                                }
+                                                if (moveResult == MoveResult.ReachedDestination)
+                                                {
+                                                    lastSinclariTickMs = 0;
+                                                    return RunStatus.Success;
+                                                }
+                                                return RunStatus.Running;
+                                            })),
                                         ScriptHelpers.CreateTalkToNpc(30658),
                                         new WaitContinue(2, ctx => false, new ActionAlwaysSucceed()),
                                         ScriptHelpers.CreateTalkToNpc(30658),
-                                        new WaitContinue(15, ctx => false, new ActionAlwaysSucceed()))))))),
+                                        new WaitContinue(15,
+                                            ctx =>
+                                                {
+                                                    bool eventStarted = (seal != null && seal.IsValid && seal.State == WoWGameObjectState.Ready) ||
+                                                                        (sinclari != null && (!sinclari.IsValid || sinclari.Location.DistanceSqr(sinclariStartingLoc) > 3 * 3));
+                                                    DungeonManager.MarkContinuousObjectEvent();
+                                                    return eventStarted;
+                                                },
+                                            new ActionAlwaysSucceed()))))))),
                 new Decorator(
                     ctx =>
                     ScriptHelpers.IsBossAlive("Cyanigosa") &&
                     (seal.State == WoWGameObjectState.Ready ||
                      (sinclari != null && sinclari.Location.DistanceSqr(sinclariStartingLoc) > 3*3)),
                     new PrioritySelector(
+                        new Action(ctx =>
+                            {
+                                DungeonManager.MarkContinuousObjectEvent();
+                                return RunStatus.Failure;
+                            }),
                         new Decorator(
                             ctx => !ScriptHelpers.EventInProcess,
                             new Action(ctx => ScriptHelpers.EventInProcess = true)),
                         new Decorator(
-                            ctx => ScriptHelpers.GetUnfriendlyNpsAtLocation(() => roomCenterLoc, 200, u => true).Any(),
-                            ScriptHelpers.CreateClearArea(() => roomCenterLoc, 200, u => true)),
+                            ctx => ScriptHelpers.GetUnfriendlyNpsAtLocation(() => roomCenterLoc, 200, u => !IsLockedPrisonBoss(u)).Any(),
+                            new Action(ctx =>
+                            {
+                                var enemies = ScriptHelpers.GetUnfriendlyNpsAtLocation(() => roomCenterLoc, 200, u => !IsLockedPrisonBoss(u));
+                                if (!enemies.Any())
+                                    return RunStatus.Failure;
+                                WoWPoint sealLoc = seal != null && seal.IsValid ? seal.Location : sinclariStartingLoc;
+                                var nearSeal = enemies
+                                    .Where(u => u.Location.DistanceSqr(sealLoc) <= 45 * 45)
+                                    .OrderBy(u => u.Location.DistanceSqr(sealLoc))
+                                    .FirstOrDefault();
+                                var portalMob = enemies
+                                    .Where(u => u.Entry == 30893 || u.Entry == 30695 || u.Entry == 30660)
+                                    .OrderBy(u => u.DistanceSqr)
+                                    .FirstOrDefault();
+                                var chosen = nearSeal ?? portalMob ?? enemies.OrderBy(u => u.Location.DistanceSqr(sealLoc)).First();
+                                var firstUnit = Targeting.Instance.FirstUnit;
+                                bool shouldRedirect = firstUnit == null || !firstUnit.IsValid ||
+                                                      firstUnit.DistanceSqr > 30 * 30 ||
+                                                      (nearSeal != null && nearSeal.Guid != firstUnit.Guid &&
+                                                       nearSeal.Location.DistanceSqr(sealLoc) < firstUnit.Location.DistanceSqr(sealLoc));
+                                if (shouldRedirect &&
+                                    (BotPoi.Current == null || BotPoi.Current.Type != PoiType.Hotspot ||
+                                     BotPoi.Current.Location.DistanceSqr(chosen.Location) > 8 * 8))
+                                {
+                                    return ScriptHelpers.MoveTankTo(chosen.Location);
+                                }
+                                return RunStatus.Failure;
+                            })),
                         new Decorator(
                             ctx =>
                             Targeting.Instance.FirstUnit == null &&
-                            !ScriptHelpers.GetUnfriendlyNpsAtLocation(() => roomCenterLoc, 200, u => true).Any(),
+                            !ScriptHelpers.GetUnfriendlyNpsAtLocation(() => roomCenterLoc, 200, u => !IsLockedPrisonBoss(u)).Any(),
                             new PrioritySelector(
                                 new Decorator(
                                     ctx => portal != null && StyxWoW.Me.Location.DistanceSqr(portal.Location) > 10*10,

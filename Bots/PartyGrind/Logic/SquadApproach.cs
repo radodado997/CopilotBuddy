@@ -9,10 +9,64 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 {
     internal sealed class SquadApproach
     {
-        private readonly Dictionary<ulong, (float Distance, long Progress, long Retry, long Attempt)> _progress = new();
+        private const float MinSelfProgressDistance = 2.0f;
+        private const long MaxMovingChaseWithoutClosingMs = 15000L;
+
+        private readonly record struct ApproachProgress(
+            float Distance,
+            long Progress,
+            long Retry,
+            long Attempt,
+            WoWPoint LastDestination,
+            WoWPoint LastProgressPosition,
+            long StartedMs);
+
+        private readonly Dictionary<ulong, ApproachProgress> _progress = new();
+        private readonly Dictionary<ulong, Dictionary<(int X, int Y, int Z), long>> _failedDestinations = new();
         public void ResetTarget(ulong guid)
         {
             _progress.Remove(guid);
+            _failedDestinations.Remove(guid);
+        }
+
+        private static (int X, int Y, int Z) DestinationKey(WoWPoint destination) =>
+            ((int)MathF.Round(destination.X * 2f), (int)MathF.Round(destination.Y * 2f), (int)MathF.Round(destination.Z * 2f));
+
+        private static ApproachProgress UpdateProgressState(
+            ApproachProgress state,
+            float distance,
+            WoWPoint myLocation,
+            WoWPoint destination,
+            long now,
+            bool destinationChanged)
+        {
+            if (now - state.Attempt > 1000 || state.Retry != 0 || distance < state.Distance - 1f)
+                return new ApproachProgress(distance, now, 0L, now, destination, myLocation, now);
+
+            if (destinationChanged)
+                return state with { Progress = now, LastDestination = destination, LastProgressPosition = myLocation };
+
+            if (myLocation.Distance(state.LastProgressPosition) >= MinSelfProgressDistance &&
+                now - state.StartedMs < MaxMovingChaseWithoutClosingMs)
+            {
+                return state with { Progress = now, LastDestination = destination, LastProgressPosition = myLocation };
+            }
+
+            return state with { LastDestination = destination };
+        }
+
+        private void PruneStaleEntries(ulong keepGuid, long now)
+        {
+            foreach (var stale in _progress.Where(p => p.Key != keepGuid && now >= p.Value.Retry && now - p.Value.Attempt > 15000).Select(p => p.Key).ToList())
+                _progress.Remove(stale);
+            foreach (var targetKey in _failedDestinations.Keys.Where(k => k != keepGuid).ToList())
+            {
+                var destMap = _failedDestinations[targetKey];
+                foreach (var expired in destMap.Where(p => now >= p.Value).Select(p => p.Key).ToList())
+                    destMap.Remove(expired);
+                if (destMap.Count == 0)
+                    _failedDestinations.Remove(targetKey);
+            }
         }
 
         public bool TryMove(WoWUnit target, string reason)
@@ -29,16 +83,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         {
             retryDeferred = false;
             long now = Environment.TickCount64;
-            foreach (var stale in _progress.Where(p => p.Key != target.Guid && now >= p.Value.Retry && now - p.Value.Attempt > 15000).Select(p => p.Key).ToList())
-                _progress.Remove(stale);
-            float distance = StyxWoW.Me.Location.Distance(target.Location);
-            if (!_progress.TryGetValue(target.Guid, out var state)) state = (distance, now, 0, now);
+            PruneStaleEntries(target.Guid, now);
+            var meLocation = StyxWoW.Me.Location;
+            float distance = meLocation.Distance(target.Location);
+            if (!_progress.TryGetValue(target.Guid, out var state))
+                state = new ApproachProgress(distance, now, 0L, now, WoWPoint.Zero, meLocation, now);
             if (now < state.Retry)
             {
                 retryDeferred = true;
                 return false;
             }
-            if (now - state.Attempt > 1000 || state.Retry != 0 || distance < state.Distance - 1f) state = (distance, now, 0, now);
 
             // A target inside navigation tolerance can still be unreachable for spell
             // casting (e.g. behind geometry). Aim at a nearby navigable casting point
@@ -46,7 +100,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             WoWPoint destination = requestedDestination ?? target.Location;
             if (!requestedDestination.HasValue && distance <= Navigator.PathPrecision)
             {
-                var meLocation = StyxWoW.Me.Location;
                 float dx = meLocation.X - target.Location.X;
                 float dy = meLocation.Y - target.Location.Y;
                 float length = (float)Math.Sqrt(dx * dx + dy * dy);
@@ -68,18 +121,107 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
             }
 
+            state = UpdateProgressState(state, distance, meLocation, destination, now, destinationChanged: false);
+
             var result = Navigator.MoveTo(destination, reason);
             if (result is MoveResult.Failed or MoveResult.PathGenerationFailed or MoveResult.ReachedDestination || now - state.Progress > 5000)
             {
                 // Release any partial navigation order before abandoning this target;
                 // the retry bookkeeping below is unchanged.
                 Navigator.Clear();
-                _progress[target.Guid] = (distance, now, now + 15000, now);
+                _progress[target.Guid] = new ApproachProgress(distance, now, now + 15000, now, destination, meLocation, now);
                 return false;
             }
             SquadPartySyncService.LogAction(reason);
-            _progress[target.Guid] = (state.Distance, state.Progress, state.Retry, now);
+            _progress[target.Guid] = state with { Attempt = now, LastDestination = destination };
             return true;
+        }
+
+        internal bool TryMoveCandidates(
+            ulong targetGuid,
+            WoWPoint myLocation,
+            WoWPoint targetLocation,
+            IReadOnlyList<WoWPoint> candidates,
+            string reason,
+            out bool allDeferred,
+            Func<WoWPoint, MoveResult>? moveFunc = null,
+            Action? clearNavFunc = null,
+            Action<string>? logFunc = null,
+            Func<long>? nowProvider = null,
+            Func<int, WoWPoint, bool>? isCandidateSafe = null)
+        {
+            allDeferred = false;
+            if (candidates == null || candidates.Count == 0)
+                return false;
+
+            long now = nowProvider?.Invoke() ?? Environment.TickCount64;
+            float distance = myLocation.Distance(targetLocation);
+            PruneStaleEntries(targetGuid, now);
+
+            if (!_progress.TryGetValue(targetGuid, out var state))
+                state = new ApproachProgress(distance, now, 0L, now, WoWPoint.Zero, myLocation, now);
+            if (now < state.Retry)
+            {
+                allDeferred = true;
+                return false;
+            }
+
+            var move = moveFunc ?? (dest => Navigator.MoveTo(dest, reason));
+            var clearNav = clearNavFunc ?? Navigator.Clear;
+            var log = logFunc ?? SquadPartySyncService.LogAction;
+
+            if (_failedDestinations.TryGetValue(targetGuid, out var failedForTarget))
+            {
+                foreach (var expired in failedForTarget.Where(p => now >= p.Value).Select(p => p.Key).ToList())
+                    failedForTarget.Remove(expired);
+                if (failedForTarget.Count == 0)
+                {
+                    _failedDestinations.Remove(targetGuid);
+                    failedForTarget = null;
+                }
+            }
+
+            bool attemptedAny = false;
+            bool deferredAny = false;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                WoWPoint destination = candidates[i];
+                if (destination == WoWPoint.Zero)
+                    continue;
+                var destKey = DestinationKey(destination);
+                if (failedForTarget != null && failedForTarget.TryGetValue(destKey, out long retryUntil) && now < retryUntil)
+                {
+                    deferredAny = true;
+                    continue;
+                }
+                if (isCandidateSafe != null && !isCandidateSafe(i, destination))
+                    continue;
+
+                attemptedAny = true;
+                bool destinationChanged = state.LastDestination == WoWPoint.Zero || state.LastDestination.Distance(destination) > 0.25f;
+                var activeState = UpdateProgressState(state, distance, myLocation, destination, now, destinationChanged);
+
+                MoveResult result = move(destination);
+                if (result is MoveResult.Failed or MoveResult.PathGenerationFailed or MoveResult.ReachedDestination || now - activeState.Progress > 5000)
+                {
+                    clearNav();
+                    if (failedForTarget == null)
+                    {
+                        failedForTarget = new Dictionary<(int X, int Y, int Z), long>();
+                        _failedDestinations[targetGuid] = failedForTarget;
+                    }
+                    failedForTarget[destKey] = now + 15000;
+                    state = activeState;
+                    continue;
+                }
+
+                log(reason);
+                _progress[targetGuid] = activeState with { Retry = 0L, Attempt = now, LastDestination = destination };
+                return true;
+            }
+
+            allDeferred = !attemptedAny && deferredAny;
+            return false;
         }
     }
 }

@@ -104,6 +104,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         internal static ulong GetLocalControlledTargetGuid()
         {
+            if (!SquadContext.ActiveDungeonCombatCcEnabled)
+            {
+                var currentMe = StyxWoW.Me;
+                if (currentMe != null)
+                    StopLocalCcCastIfActive(currentMe);
+                ClearLocalCastState();
+                return 0UL;
+            }
+
             if (_localCcCastUtcMs <= 0 || _localCcTargetGuid == 0UL)
                 return 0UL;
 
@@ -126,7 +135,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ulong excludedFocusGuid = 0UL,
             bool aoeBreakableOnly = false)
         {
-            if (targetGuid == 0 || targetGuid == excludedFocusGuid)
+            if (!SquadContext.ActiveDungeonCombatCcEnabled || targetGuid == 0 || targetGuid == excludedFocusGuid)
                 return false;
             if (SquadTankBridge.IsExcludedNexusFrayerUnit(ObjectManager.GetObjectByGuid<WoWUnit>(targetGuid)))
                 return false;
@@ -178,15 +187,22 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
             }
 
+            var leader = SquadContext.GetLeaderStateSnapshot();
+            bool combatCcEnabled = SquadContext.ResolveDungeonCombatCcEnabled(leader, settings);
+            int combatCcThreshold = SquadContext.ResolveDungeonCombatCcThreshold(leader, settings);
             if (!IsFeatureActive(
                     SquadContext.IsActive,
                     SquadContext.IsDungeonModeActive,
-                    settings.EnableDungeonCombatCc,
-                    settings.DungeonCombatCcActiveMobThreshold) ||
+                    combatCcEnabled,
+                    combatCcThreshold) ||
                 !SquadDungeonService.IsInDungeonMap(me) ||
                 !CanActAsCombatCcCaster(settings.Role))
             {
+                if (!combatCcEnabled)
+                    StopLocalCcCastIfActive(me);
                 LastReservedTargetGuids.Clear();
+                LastReservedBreakableTargetGuids.Clear();
+                _lastReservedUpdatedUtcMs = 0;
                 ClearLocalCastState();
                 return false;
             }
@@ -194,7 +210,6 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             CleanupExpiredEntries(now);
 
-            var leader = SquadContext.GetLeaderStateSnapshot();
             if (leader == null || leader.Members == null || leader.Members.Count == 0)
             {
                 ClearLocalCastState();
@@ -210,7 +225,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                                        activeEnemies.Any(SquadDungeonService.IsKnownBossUnit);
             int excessNeeded = ComputeEffectiveExcessCcCount(
                 activeEnemies.Count,
-                settings.DungeonCombatCcActiveMobThreshold,
+                combatCcThreshold,
                 bossEncounterActive);
             if (excessNeeded <= 0)
             {
@@ -276,7 +291,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
             }
 
-            List<CombatAssignment> plan = BuildCombatPlan(me, leader, focusGuid, activeEnemies, settings.DungeonCombatCcActiveMobThreshold, now);
+            List<CombatAssignment> plan = BuildCombatPlan(me, leader, focusGuid, activeEnemies, combatCcThreshold, now);
             LastReservedTargetGuids.Clear();
             LastReservedBreakableTargetGuids.Clear();
             foreach (CombatAssignment item in plan)
@@ -408,7 +423,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _localCcCastObservedActive = false;
             Trace("combat-cc-cast:" + target.Guid,
                 "member={0} action=combat-cc spell={1} target={2}:{3} activeCount={4} threshold={5}",
-                me.Name, local.SpellName, target.Name, target.Guid, activeEnemies.Count, settings.DungeonCombatCcActiveMobThreshold);
+                me.Name, local.SpellName, target.Name, target.Guid, activeEnemies.Count, combatCcThreshold);
             return true;
         }
 
@@ -704,6 +719,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static void StopLocalCcCastIfActive(LocalPlayer me)
         {
             if (_localCcTargetGuid != 0 &&
+                !string.IsNullOrEmpty(_localCcSpellName) &&
                 me.IsCasting &&
                 (me.CastingSpell == null ||
                  string.Equals(me.CastingSpell.Name, _localCcSpellName, StringComparison.OrdinalIgnoreCase)))

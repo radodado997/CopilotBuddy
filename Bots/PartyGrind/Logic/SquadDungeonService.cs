@@ -243,7 +243,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const long EmptyBossArrivalGraceMs = 4000L;
         private static readonly HashSet<uint> EventBossEntries = new()
         {
-            28234U
+            28234U,
+            31134U
         };
         private uint _emptyBossArrivalEntry;
         private long _emptyBossArrivalSinceUtcMs;
@@ -4269,6 +4270,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         .FirstOrDefault(u => u != null && u.IsValid && u.IsAlive && u.Entry == profileBoss.Entry);
                     WoWPoint? rawLiveBossLocation = liveCurrentBoss?.Location;
                     WoWPoint? eligibleLiveBossLocation = liveCurrentBoss != null &&
+                        !SquadTankBridge.IsUnitTemporarilyUnattackable(liveCurrentBoss) &&
                         !IsDungeonNavigationPointBlacklisted(me.MapId, liveCurrentBoss.Location, nowUtcMs)
                         ? liveCurrentBoss.Location
                         : null;

@@ -87,6 +87,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         private long _latchedBacklineUntilMs;
         private bool _latchedBacklineHasLos;
         private long _backlineComputeBlockedUntilMs;
+        private static long _lastBacklineSnapDiagMs;
         private long _reachedBacklineAtMs;
         private bool _wasMovingToBackline;
         private bool _wasRetreatingFromCloseTarget;
@@ -105,7 +106,9 @@ namespace CopilotBuddy.Bots.PartyGrind
         private const long PullGatherMinimumHoldMs = 3000L;
         private long _pullGatherReadySinceUtcMs;
         private const float PullCommitMaxTargetDistance = 60.0f;
+        private const float VioletHoldPullCommitMaxTargetDistance = 100.0f;
         private const float PullCandidateMaxDistance = 55.0f;
+        private const float VioletHoldPullCandidateMaxDistance = 95.0f;
         private const long CombatFocusStickyMs = 2500L;
         internal const float DungeonTrashScanRadius = 35f;
         internal const long DungeonAdvanceBlockMaxMs = 8000L;
@@ -1053,12 +1056,16 @@ namespace CopilotBuddy.Bots.PartyGrind
         }
 
         private static bool IsEligiblePullTarget(WoWUnit? unit) =>
+            IsEligiblePullTarget(unit, Environment.TickCount64);
+
+        private static bool IsEligiblePullTarget(WoWUnit? unit, long monotonicNowMs) =>
             unit != null && unit.IsValid && !unit.Dead && unit.Attackable && !unit.IsFriendly &&
             !unit.IsPlayer && !unit.IsPet && !unit.IsNonCombatPet && !unit.IsCritter &&
             unit.ControllingPlayer == null &&
             !SquadTankBridge.IsExcludedNexusFrayerUnit(unit) &&
             !SquadTankBridge.IsTrivialDungeonSwarmUnit(unit) &&
             !(SquadTankBridge.IsRespawningGauntletMobUnit(unit) && !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet) &&
+            !(SquadTankBridge.IsTemporarilyPullBlacklisted(unit.Guid, monotonicNowMs) && !unit.Combat && !unit.IsTargetingMyPartyMember && !unit.IsTargetingMeOrPet) &&
             !SquadTankBridge.IsUnitTemporarilyUnattackable(unit);
 
         private void UpdateCoordinatorTargets(long now, SquadLeaderState decision)
@@ -1112,24 +1119,29 @@ namespace CopilotBuddy.Bots.PartyGrind
                 Targeting.Instance.TargetList.Where(u => u != null && u.IsValid).Select(u => u.Guid));
 
             WoWUnit? engagedTrap = Targeting.Instance.TargetList.FirstOrDefault(unit =>
-                IsEligiblePullTarget(unit) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
+                IsEligiblePullTarget(unit, monotonicNowMs) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
                 !IsTargetProtectedForPullFocus(unit!.Guid, _currentFocusGuid) &&
                 unit.Combat &&
                 SquadTankBridge.IsPriorityEncounterTrapUnit(unit));
 
             WoWUnit? engagedBoss = Targeting.Instance.TargetList.FirstOrDefault(unit =>
-                IsEligiblePullTarget(unit) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
+                IsEligiblePullTarget(unit, monotonicNowMs) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
                 !IsTargetProtectedForPullFocus(unit!.Guid, _currentFocusGuid) &&
                 unit.Combat &&
                 SquadDungeonService.IsKnownBossUnit(unit));
 
+            WoWUnit? engagedPortalMob = Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                IsEligiblePullTarget(unit, monotonicNowMs) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
+                !IsTargetProtectedForPullFocus(unit!.Guid, _currentFocusGuid) &&
+                SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(mapId, unit.Entry, unit.Combat, me.Combat || allyInCombat));
+
             WoWUnit? engagedNonFrayer = Targeting.Instance.TargetList.FirstOrDefault(unit =>
-                IsEligiblePullTarget(unit) &&
+                IsEligiblePullTarget(unit, monotonicNowMs) &&
                 !IsTargetProtectedForPullFocus(unit!.Guid, _currentFocusGuid) &&
                 SquadTankBridge.IsEngagedNonFrayerUnit(unit, mapId))
                 ?? ObjectManager.CachedUnits
                     .Where(unit =>
-                        IsEligiblePullTarget(unit) &&
+                        IsEligiblePullTarget(unit, monotonicNowMs) &&
                         !Blacklist.Contains(unit!.Guid) &&
                         !global::Bots.DungeonBuddy.Profiles.ProfileManager.IsNpcInPullBlackspot(unit) &&
                         !IsTargetProtectedForPullFocus(unit.Guid, _currentFocusGuid) &&
@@ -1138,14 +1150,14 @@ namespace CopilotBuddy.Bots.PartyGrind
                     .FirstOrDefault();
 
             WoWUnit? focus = me.CurrentTarget;
-            if (!IsEligiblePullTarget(focus) || SquadCcSafety.IsCrowdControlDisqualifyingTarget(focus) ||
+            if (!IsEligiblePullTarget(focus, monotonicNowMs) || SquadCcSafety.IsCrowdControlDisqualifyingTarget(focus) ||
                 IsTargetProtectedForPullFocus(focus!.Guid, _currentFocusGuid) ||
                 SquadTankBridge.IsIdleDeprioritizedFrayerUnit(focus, monotonicNowMs) ||
                 SquadTankBridge.ShouldSkipRegeneratingNexusFrayerUnit(focus) ||
                 !IsUnitAllowedByTargetingFilter(focus.Guid, me.Combat || focus.Combat, targetListGuids))
             {
-                focus = engagedBoss ?? engagedTrap ?? engagedNonFrayer ?? Targeting.Instance.TargetList.FirstOrDefault(unit =>
-                    IsEligiblePullTarget(unit) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
+                focus = engagedBoss ?? engagedTrap ?? engagedPortalMob ?? engagedNonFrayer ?? Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                    IsEligiblePullTarget(unit, monotonicNowMs) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
                     !IsTargetProtectedForPullFocus(unit!.Guid, _currentFocusGuid) &&
                     !SquadTankBridge.IsIdleDeprioritizedFrayerUnit(unit, monotonicNowMs) &&
                     !SquadTankBridge.ShouldSkipRegeneratingNexusFrayerUnit(unit));
@@ -1158,32 +1170,42 @@ namespace CopilotBuddy.Bots.PartyGrind
             {
                 focus = engagedTrap;
             }
+            else if (engagedBoss == null && engagedTrap == null && engagedPortalMob != null &&
+                     !SquadTankBridge.IsVioletHoldPriorityUnit(focus) &&
+                     (!(focus != null && focus.CurrentTargetGuid != 0 &&
+                        SquadContext.IsMemberRole(focus.CurrentTargetGuid, SquadRole.Healer)) ||
+                      (engagedPortalMob.CurrentTargetGuid != 0 &&
+                       SquadContext.IsMemberRole(engagedPortalMob.CurrentTargetGuid, SquadRole.Healer))))
+            {
+                focus = engagedPortalMob;
+            }
             else if (engagedNonFrayer != null && SquadTankBridge.IsRegeneratingNexusFrayerUnit(focus))
             {
                 focus = engagedNonFrayer;
             }
 
             if (focus != null && !focus.Combat && !focus.IsTargetingMyPartyMember &&
-                !IsEligiblePullCandidateDistance(me.Location.Distance(focus.Location)))
+                !SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(mapId, focus.Entry, focus.Combat, me.Combat || allyInCombat) &&
+                !IsEligiblePullCandidateDistance(me.Location.Distance(focus.Location), mapId))
             {
                 focus = Targeting.Instance.TargetList.FirstOrDefault(u =>
-                    IsEligiblePullTarget(u) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(u) &&
+                    IsEligiblePullTarget(u, monotonicNowMs) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(u) &&
                     !IsTargetProtectedForPullFocus(u!.Guid, _currentFocusGuid) &&
                     !SquadTankBridge.IsIdleDeprioritizedFrayerUnit(u, monotonicNowMs) &&
                     !SquadTankBridge.ShouldSkipRegeneratingNexusFrayerUnit(u) &&
-                    (u.Combat || u.IsTargetingMyPartyMember || IsEligiblePullCandidateDistance(me.Location.Distance(u.Location))));
+                    (u.Combat || u.IsTargetingMyPartyMember || IsEligiblePullCandidateDistance(me.Location.Distance(u.Location), mapId)));
             }
 
             if (focus == null && (me.Combat || allyInCombat))
             {
-                focus = engagedBoss ?? engagedTrap ?? engagedNonFrayer ?? Targeting.Instance.TargetList.FirstOrDefault(unit =>
-                    IsEligiblePullTarget(unit) &&
+                focus = engagedBoss ?? engagedTrap ?? engagedPortalMob ?? engagedNonFrayer ?? Targeting.Instance.TargetList.FirstOrDefault(unit =>
+                    IsEligiblePullTarget(unit, monotonicNowMs) &&
                     !SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit) &&
                     !IsTargetProtectedForPullFocus(unit!.Guid, _currentFocusGuid) &&
                     (unit.Combat || unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet));
             }
 
-            ulong resolvedFocusGuid = IsEligiblePullTarget(focus) ? focus!.Guid : 0UL;
+            ulong resolvedFocusGuid = IsEligiblePullTarget(focus, monotonicNowMs) ? focus!.Guid : 0UL;
             var local = SquadContext.GetLocalMemberStateSnapshot();
             bool localCannotPull = local == null || local.IsDead || local.IsGhost ||
                                    SquadPrePullCrowdControl.CountsAsActiveCombat(local.IsInCombat, local.PrePullCcTargetGuid) ||
@@ -1192,6 +1214,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool canInitiatePull = !bossPullBlocked && !anotherTankDrives && !allyInCombat &&
                 SquadTankBridge.CanInitiatePull(decision, settings.MaxPullGatherDistance);
             bool focusIdle = focus != null && !focus.Combat && !focus.IsTargetingMyPartyMember && !focus.IsTargetingMeOrPet;
+            bool focusIsPriorityPortalMob = focus != null &&
+                SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(mapId, focus.Entry, focus.Combat, me.Combat || allyInCombat);
 
             ulong newFocusGuid = ResolveCoordinatorFocusGuid(
                 resolvedFocusGuid,
@@ -1201,10 +1225,11 @@ namespace CopilotBuddy.Bots.PartyGrind
                 _coordinator.IsWaitingForFollowerDebounced,
                 canInitiatePull,
                 _pullCommittedGuid,
-                commitActive);
+                commitActive,
+                focusIsPriorityPortalMob);
 
             var prevUnitForHold = _currentFocusGuid != 0 ? ObjectManager.GetObjectByGuid<WoWUnit>(_currentFocusGuid) : null;
-            bool prevHoldEligible = IsEligiblePullTarget(prevUnitForHold) &&
+            bool prevHoldEligible = IsEligiblePullTarget(prevUnitForHold, monotonicNowMs) &&
                 !SquadCcSafety.IsCrowdControlDisqualifyingTarget(prevUnitForHold) &&
                 !IsTargetProtectedForPullFocus(prevUnitForHold!.Guid) &&
                 !SquadTankBridge.IsIdleDeprioritizedFrayerUnit(prevUnitForHold, monotonicNowMs);
@@ -1224,7 +1249,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             else if (newFocusGuid != 0 && _currentFocusGuid != 0 && newFocusGuid != _currentFocusGuid && !commitActive)
             {
                 var prevUnit = prevUnitForHold;
-                bool prevStillActiveInCombat = IsEligiblePullTarget(prevUnit) &&
+                bool prevStillActiveInCombat = IsEligiblePullTarget(prevUnit, monotonicNowMs) &&
                                                !SquadCcSafety.IsCrowdControlDisqualifyingTarget(prevUnit) &&
                                                (prevUnit!.Combat || prevUnit.IsTargetingMyPartyMember || prevUnit.IsTargetingMeOrPet) &&
                                                IsUnitAllowedByTargetingFilter(prevUnit.Guid, me.Combat || prevUnit.Combat, targetListGuids);
@@ -1237,6 +1262,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                 bool prevIsBoss = SquadDungeonService.IsKnownBossUnit(prevUnit) && !candidateIsTrap;
                 bool candidateIsDeprioritizedFrayer = SquadTankBridge.IsRegeneratingNexusFrayerUnit(focus);
                 bool prevIsDeprioritizedFrayer = SquadTankBridge.IsRegeneratingNexusFrayerUnit(prevUnit);
+                bool candidateIsPriorityTarget = focus != null &&
+                    SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(mapId, focus.Entry, focus.Combat, me.Combat || allyInCombat);
+                bool prevIsPriorityTarget = prevUnit != null &&
+                    SquadTankBridge.ShouldPrioritizeVioletHoldPortalMob(mapId, prevUnit.Entry, prevUnit.Combat, me.Combat || allyInCombat);
                 bool retainFocus = ShouldRetainCombatFocus(
                         _currentFocusGuid,
                         newFocusGuid,
@@ -1248,7 +1277,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                         _focusChangedUtcMs,
                         now,
                         candidateIsDeprioritizedFrayer,
-                        prevIsDeprioritizedFrayer);
+                        prevIsDeprioritizedFrayer,
+                        candidateIsPriorityTarget,
+                        prevIsPriorityTarget);
                 if (decision.BotMode == SquadBotMode.Dungeon &&
                     (!retainFocus || now - _lastFocusRetainDiagnosticUtcMs >= 2000L))
                 {
@@ -1264,7 +1295,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             {
                 _pullStartedUtcMs = now;
                 if (focus != null && focus.Guid == newFocusGuid && focusIdle &&
-                    IsEligiblePullCandidateDistance(me.Location.Distance(focus.Location)))
+                    IsEligiblePullCandidateDistance(me.Location.Distance(focus.Location), mapId))
                 {
                     bool prepullCcHold = decision.BotMode == SquadBotMode.Dungeon &&
                         SquadPrePullCrowdControl.ShouldHoldPull(newFocusGuid, now);
@@ -1294,7 +1325,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
             var memberGuids = SquadContext.GetKnownMemberGuids();
             WoWUnit? secondary = Targeting.Instance.TargetList
-                .Where(u => IsEligiblePullTarget(u) && u!.CanSelect && u.Guid != _currentFocusGuid &&
+                .Where(u => IsEligiblePullTarget(u, monotonicNowMs) && u!.CanSelect && u.Guid != _currentFocusGuid &&
                     !SquadCcSafety.IsCrowdControlDisqualifyingTarget(u) &&
                     !IsTargetProtectedForPullFocus(u.Guid, _currentFocusGuid) &&
                     u.Combat &&
@@ -1303,6 +1334,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                      (u.CurrentTargetGuid != 0 && memberGuids.Contains(u.CurrentTargetGuid))))
                 .OrderByDescending(u => SquadTankBridge.IsPriorityEncounterTrapUnit(u) ? 1 : 0)
                 .ThenByDescending(u => SquadDungeonService.IsKnownBossUnit(u) ? 1 : 0)
+                .ThenByDescending(u => SquadTankBridge.IsVioletHoldPriorityUnit(u) ? 1 : 0)
                 .ThenBy(u => SquadTankBridge.IsRegeneratingNexusFrayerUnit(u) ? 1 : 0)
                 .FirstOrDefault();
             _currentSecondaryGuid = secondary?.Guid ?? 0UL;
@@ -2897,9 +2929,13 @@ namespace CopilotBuddy.Bots.PartyGrind
             return true;
         }
 
+        internal static bool ShouldSkipBossPrePullBarrier(uint mapId) =>
+            mapId == SquadTankBridge.VioletHoldMapId;
+
         private static bool IsBossPullBlocked(SquadSettings settings, SquadLeaderState? leader, LocalPlayer me)
         {
-            if (leader?.BotMode != SquadBotMode.Dungeon || !SquadDungeonService.IsInDungeonMap(me))
+            if (leader?.BotMode != SquadBotMode.Dungeon || !SquadDungeonService.IsInDungeonMap(me) ||
+                ShouldSkipBossPrePullBarrier(me.MapId))
                 return false;
 
             var currentBoss = global::Bots.DungeonBuddy.BossManager.CurrentBoss;
@@ -2948,6 +2984,14 @@ namespace CopilotBuddy.Bots.PartyGrind
         internal static bool IsEligiblePullCandidateDistance(double distance)
         {
             return distance <= PullCandidateMaxDistance;
+        }
+
+        internal static bool IsEligiblePullCandidateDistance(double distance, uint mapId)
+        {
+            float limit = mapId == SquadTankBridge.VioletHoldMapId
+                ? VioletHoldPullCandidateMaxDistance
+                : PullCandidateMaxDistance;
+            return distance <= limit;
         }
 
         internal static bool ShouldRetainCombatFocus(
@@ -3005,7 +3049,36 @@ namespace CopilotBuddy.Bots.PartyGrind
             long focusChangedUtcMs,
             long nowUtcMs,
             bool candidateIsDeprioritizedFrayer,
-            bool currentIsDeprioritizedFrayer)
+            bool currentIsDeprioritizedFrayer) =>
+            ShouldRetainCombatFocus(
+                currentFocusGuid,
+                candidateFocusGuid,
+                currentFocusActiveInCombat,
+                candidateTargetsHealer,
+                currentTargetsHealer,
+                candidateIsBoss,
+                currentIsBoss,
+                focusChangedUtcMs,
+                nowUtcMs,
+                candidateIsDeprioritizedFrayer,
+                currentIsDeprioritizedFrayer,
+                candidateIsPriorityTarget: false,
+                currentIsPriorityTarget: false);
+
+        internal static bool ShouldRetainCombatFocus(
+            ulong currentFocusGuid,
+            ulong candidateFocusGuid,
+            bool currentFocusActiveInCombat,
+            bool candidateTargetsHealer,
+            bool currentTargetsHealer,
+            bool candidateIsBoss,
+            bool currentIsBoss,
+            long focusChangedUtcMs,
+            long nowUtcMs,
+            bool candidateIsDeprioritizedFrayer,
+            bool currentIsDeprioritizedFrayer,
+            bool candidateIsPriorityTarget,
+            bool currentIsPriorityTarget)
         {
             if (currentFocusGuid == 0 || candidateFocusGuid == 0 || currentFocusGuid == candidateFocusGuid)
                 return false;
@@ -3021,6 +3094,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                 return true;
             if (candidateTargetsHealer && !currentTargetsHealer)
                 return false;
+            if (candidateIsPriorityTarget && !currentIsPriorityTarget)
+                return false;
+            if (currentIsPriorityTarget && !candidateIsPriorityTarget)
+                return true;
             return focusChangedUtcMs > 0 && (nowUtcMs - focusChangedUtcMs) < CombatFocusStickyMs;
         }
 
@@ -3176,8 +3253,11 @@ namespace CopilotBuddy.Bots.PartyGrind
                                   _coordinator.IsHardBacktracking &&
                                   _coordinator.MaxFollowerDistance > settings.HardBacktrackDistance + 10f;
 
+            float maxTargetDistance = me?.MapId == SquadTankBridge.VioletHoldMapId
+                ? VioletHoldPullCommitMaxTargetDistance
+                : PullCommitMaxTargetDistance;
             return EvaluatePullCommitRelease(resolvable, deadOrFriendly, tankToTarget,
-                pullEngaged, thirdPartyEngaged, followerTooFar, nowUtcMs, _pullCommittedUntilMs);
+                pullEngaged, thirdPartyEngaged, followerTooFar, nowUtcMs, _pullCommittedUntilMs, maxTargetDistance);
         }
 
         internal static bool EvaluatePullCommitRelease(
@@ -3188,13 +3268,14 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool thirdPartyEngaged,
             bool followerTooFar,
             long nowUtcMs,
-            long committedUntilUtcMs)
+            long committedUntilUtcMs,
+            float maxTargetDistance = PullCommitMaxTargetDistance)
         {
             if (!targetResolvable || targetDeadOrFriendly)
                 return true;
             if (nowUtcMs >= committedUntilUtcMs)
                 return true;
-            if (tankToTargetDistance > PullCommitMaxTargetDistance)
+            if (tankToTargetDistance > maxTargetDistance)
                 return true;
             if (pullEngaged || thirdPartyEngaged || followerTooFar)
                 return true;
@@ -3209,17 +3290,18 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool waitingForFollower,
             bool canInitiatePull,
             ulong committedGuid,
-            bool commitActive)
+            bool commitActive,
+            bool focusIsPriorityPortalMob = false)
         {
             if (commitActive && committedGuid != 0)
             {
                 bool hostileThreatTakesPrecedence = resolvedFocusGuid != 0 &&
                                                     resolvedFocusGuid != committedGuid &&
-                                                    !focusIdle;
+                                                    (!focusIdle || focusIsPriorityPortalMob);
                 if (!hostileThreatTakesPrecedence)
                     return committedGuid;
             }
-            if (resolvedFocusGuid != 0 && focusIdle &&
+            if (resolvedFocusGuid != 0 && focusIdle && !focusIsPriorityPortalMob &&
                 (localCannotPull || !phaseGrinding || waitingForFollower || !canInitiatePull))
                 return 0UL;
             return resolvedFocusGuid;
@@ -5608,8 +5690,11 @@ namespace CopilotBuddy.Bots.PartyGrind
             {
                 WoWPoint step = path[i];
                 float dropZ = prev.Z - step.Z;
+                float riseZ = step.Z - prev.Z;
                 float horizontalDist = prev.Distance2D(step);
                 if (dropZ > 12.0f || (dropZ > maxStepDropZ && (horizontalDist < 0.5f || dropZ / horizontalDist > 0.85f)))
+                    return false;
+                if (riseZ > 12.0f || (riseZ > maxStepDropZ && (horizontalDist < 0.5f || riseZ / horizontalDist > 0.85f)))
                     return false;
                 if (step.Z < minAllowedZ || step.Z > maxAllowedZ)
                     return false;
@@ -5634,6 +5719,51 @@ namespace CopilotBuddy.Bots.PartyGrind
             }
 
             return true;
+        }
+
+        private static WoWPoint? ResolveGroundedBacklineCandidate(
+            WoWPoint origin,
+            WoWPoint candidate,
+            WoWPoint referencePos,
+            float maxHeightDiff,
+            Func<WoWPoint, bool> isPointSafe,
+            Func<WoWPoint, bool> canNavigate)
+        {
+            if (candidate == WoWPoint.Zero)
+                return null;
+
+            WoWPoint target = candidate;
+            bool snapped = false;
+            if (Navigator.IsNavigatorLoaded)
+            {
+                WoWPoint nearest = Navigator.FindNearestPoint(candidate);
+                if (nearest == WoWPoint.Zero || nearest.Distance2D(candidate) > 1.75f)
+                    return null;
+                target = nearest;
+                snapped = true;
+            }
+
+            if (!canNavigate(target) || !isPointSafe(target))
+                return null;
+            if (!TryValidateDungeonNavigatedPath(origin, target, referencePos, out WoWPoint[]? routeWaypoints, maxHeightDiff: maxHeightDiff))
+                return null;
+
+            WoWPoint routeEnd = routeWaypoints is { Length: > 0 } ? routeWaypoints[^1] : target;
+            if (snapped && (MathF.Abs(candidate.Z - target.Z) > 1.5f || MathF.Abs(routeEnd.Z - target.Z) > 1.5f))
+            {
+                long nowMs = Environment.TickCount64;
+                if (nowMs - _lastBacklineSnapDiagMs >= 5000L)
+                {
+                    _lastBacklineSnapDiagMs = nowMs;
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                        "[Dungeon Diagnostic] backline-snap: origin={0} candidate={1} nearest={2} routeEnd={3} ref={4}",
+                        origin, candidate, target, routeEnd, referencePos));
+                }
+            }
+
+            if (routeEnd != WoWPoint.Zero && MathF.Abs(routeEnd.Z - target.Z) <= 1.5f && isPointSafe(routeEnd))
+                return routeEnd;
+            return target;
         }
 
         private static bool TryValidateDungeonNavigatedPath(
@@ -5843,13 +5973,17 @@ namespace CopilotBuddy.Bots.PartyGrind
                             new WoWPoint(from.X, from.Y, from.Z + 1.5f),
                             new WoWPoint(to.X, to.Y, to.Z + 1.5f))
                         : null;
-                    Func<WoWPoint, bool>? reachableCheck = ObjectManager.Executor != null && Navigator.NavigationProvider != null
-                        ? candidate => Navigator.NavigationProvider != null &&
-                                       Navigator.CanNavigateFully(me.Location, candidate) &&
-                                       TryValidateDungeonNavigatedPath(me.Location, candidate, tankPos, out _)
+                    Func<WoWPoint, WoWPoint?>? resolveReachablePoint = ObjectManager.Executor != null && Navigator.NavigationProvider != null
+                        ? candidate => ResolveGroundedBacklineCandidate(
+                            me.Location,
+                            candidate,
+                            tankPos,
+                            maxHeightDiff: 6.0f,
+                            IsBacklineCandidateSafe,
+                            pt => Navigator.NavigationProvider != null && Navigator.CanNavigateFully(me.Location, pt))
                         : null;
-                    slotPos = SquadFormationService.ComputeDungeonStandoffPosition(
-                        tankPos, leader.Facing, focusPos, leader.Breadcrumbs, leader.MapId, standoffDistance, slotIdx, slotCount, losCheck, reachableCheck, IsBacklineCandidateSafe);
+                    slotPos = SquadFormationService.ComputeDungeonStandoffPositionResolved(
+                        tankPos, leader.Facing, focusPos, leader.Breadcrumbs, leader.MapId, standoffDistance, slotIdx, slotCount, losCheck, null, IsBacklineCandidateSafe, resolveReachablePoint);
                 }
                 else
                 {
@@ -8044,7 +8178,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                             dungeonTarget = null;
                         }
 
-                        if (dungeonTarget != null)
+                        if (dungeonTarget != null && IsEligiblePullCandidateDistance(me.Location.Distance(dungeonTarget.Location), me.MapId))
                         {
                             bool startingPackHold = _packPullHoldSinceUtcMs == 0;
                             if (startingPackHold)
@@ -8113,7 +8247,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                             me.MapId,
                             leader.Members,
                             settings.MaxPullGatherDistance + PullGatherDistanceHysteresis);
+                    bool bypassGatherHoldForVioletHoldWave =
+                        canInitiateAfterGather &&
+                        me.MapId == SquadTankBridge.VioletHoldMapId &&
+                        !bossPullBlocked &&
+                        Targeting.Instance.FirstUnit != null;
                     if (!bypassGatherHoldForGauntlet &&
+                        !bypassGatherHoldForVioletHoldWave &&
                         ShouldHoldPullGatherRelease(canInitiateAfterGather, ref _pullGatherReadySinceUtcMs, now))
                     {
                         _diagnosticBranch = "travel-wait-gather";
@@ -8660,8 +8800,23 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 float? backlineFollowStandoff = isRangedBacklineFollow
                                     ? ResolveDungeonFollowStandoffDistance(standoff, effectiveGatherLimit)
                                     : null;
+                                Func<WoWPoint, WoWPoint?>? followResolve = followReachable != null
+                                    ? candidate => ResolveGroundedBacklineCandidate(
+                                        me.Location,
+                                        candidate,
+                                        tank.Location,
+                                        maxHeightDiff: 4.0f,
+                                        pt => isTankPointSafe(pt) &&
+                                              IsSafeDungeonBacklinePoint(
+                                                  pt,
+                                                  tank.Location,
+                                                  Navigator.IsNavigatorLoaded ? Navigator.FindDistanceToWall(pt, 5f) : 5f,
+                                                  Navigator.IsNavigatorLoaded,
+                                                  maxHeightDiff: 4.0f),
+                                        followReachable)
+                                    : null;
                                 WoWPoint computedBackGoal = backlineFollowStandoff.HasValue
-                                    ? SquadFormationService.ComputeDungeonStandoffPosition(
+                                    ? SquadFormationService.ComputeDungeonStandoffPositionResolved(
                                         tank.Location,
                                         tank.Rotation,
                                         null,
@@ -8671,8 +8826,9 @@ namespace CopilotBuddy.Bots.PartyGrind
                                         followSlotIdx,
                                         followSlotCount,
                                         null,
-                                        followReachable,
-                                        isTankPointSafe)
+                                        null,
+                                        isTankPointSafe,
+                                        followResolve)
                                     : WoWPoint.Zero;
                                 if (computedBackGoal != WoWPoint.Zero &&
                                     (!IsSafeDungeonBacklinePoint(
