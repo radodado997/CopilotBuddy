@@ -87,53 +87,23 @@ namespace CopilotBuddy.UI
             _processes.Clear();
             cbProcesses.Items.Clear();
 
-            Process[] wowProcesses = Process.GetProcessesByName("Wow");
-            if (wowProcesses.Length == 0)
-                wowProcesses = Process.GetProcessesByName("WoW");
-
-            for (int i = 0; i < wowProcesses.Length; i++)
+            foreach (DiscoveredWoWProcess proc in WoWProcessDiscovery.EnumerateLoggedInProcesses())
             {
                 try
                 {
-                    // HB 6.2.3: check HasExited before reading memory
-                    if (wowProcesses[i].HasExited)
-                        continue;
-
-                    // Verify build matches 3.3.5a (12340)
-                    int build = wowProcesses[i].MainModule?.FileVersionInfo.FilePrivatePart ?? 0;
-                    // build == 0 means no version resource (custom/private server client)
-                    if (build != ObjectManager.SupportedBuild && build != 0)
-                        continue;
-
-                    using var memory = new Memory(wowProcesses[i].Id);
-
-                    // Check if player is logged in (InGame offset)
-                    bool isLoggedIn = memory.Read<byte>(GlobalOffsets.InGame) != 0;
-                    if (!isLoggedIn)
-                        continue;
-
-                    // Read character name
-                    string characterName = memory.ReadString(GlobalOffsets.PlayerName);
-                    if (string.IsNullOrEmpty(characterName))
-                        characterName = "Unknown";
-
-                    // Try to acquire the process mutex
-                    Mutex mutex = ProcessMutex.Create(wowProcesses[i].Id, out bool createdNew);
+                    Mutex mutex = ProcessMutex.Create(proc.ProcessId, out bool createdNew);
                     if (!createdNew)
                     {
-                        // Another CopilotBuddy already owns this process — skip
                         mutex.Close();
                         continue;
                     }
 
-                    // Available! Add to list (keep mutex held so another instance can't grab it)
-                    var entry = new ProcessEntry(characterName, wowProcesses[i].Id, mutex);
+                    var entry = new ProcessEntry(proc.DisplayName, proc.ProcessId, mutex);
                     _processes.Add(entry);
                     cbProcesses.Items.Add(entry);
                 }
                 catch
                 {
-                    // Process may have exited or access denied — skip
                 }
             }
 

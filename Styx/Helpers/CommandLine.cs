@@ -26,6 +26,8 @@ namespace Styx.Helpers
         /// <summary>Process ID to attach to automatically (-pid).</summary>
         public static int AutoAttachProcessId => Arguments.GetInt("pid");
 
+        public static string? AutoAttachCharacterName => ParseCharacterName();
+
         /// <summary>Name of the custom class to select automatically (-customclass).</summary>
         public static string AutoSelectCustomClass => Arguments.GetString("customclass");
 
@@ -74,6 +76,21 @@ namespace Styx.Helpers
                 return int.TryParse(raw, out int pid) && pid > 0 ? pid : 0;
             }
             catch (ArgumentException) { return 0; }
+        }
+
+        public static string? ParseCharacterName(string[]? args = null)
+        {
+            try
+            {
+                var parsedArguments = args == null ? Arguments : new Arguments(args);
+                if (!parsedArguments.Exists("character")) return null;
+                if (!parsedArguments.HasOperand("character")) return string.Empty;
+                var values = parsedArguments["character"];
+                if (values == null || values.Count != 1) return string.Empty;
+                string raw = (values[0] ?? string.Empty).Trim();
+                return raw.Length == 0 || raw.Contains(',') ? string.Empty : raw;
+            }
+            catch (ArgumentException) { return string.Empty; }
         }
 
         private static string? GetSingleValue(string key)

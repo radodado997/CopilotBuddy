@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using CopilotBuddy.Bots.PartyGrind.Forms;
 using CopilotBuddy.Bots.PartyGrind.Logic;
+using CopilotBuddy.UI;
 using Styx.Combat.CombatRoutine;
 using Styx.Helpers;
 using Styx.Logic.Pathing;
@@ -281,6 +282,63 @@ namespace CopilotBuddy.PartyGrind.Tests
                 hasSpell: allPriestHeals.Contains,
                 canCastSpell: spell => spell == "Lesser Heal");
             Assert.Equal("Lesser Heal", lowManaFallback.SpellName);
+        }
+
+        [Fact]
+        public void CommandLine_ParseCharacterName_HandlesValidMissingAndInvalidValues()
+        {
+            Assert.Null(CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe" }));
+            Assert.Equal("Bedogie", CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "-character=Bedogie" }));
+            Assert.Equal("Bedogie", CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "/character=Bedogie" }));
+            Assert.Equal("Bedogie", CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "--character=Bedogie" }));
+            Assert.Equal("Bedogie", CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "-character=\"Bedogie\"" }));
+            Assert.Equal("Bedogie", CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "-character", "Bedogie" }));
+            Assert.Equal(string.Empty, CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "-character" }));
+            Assert.Equal(string.Empty, CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "-character=" }));
+            Assert.Equal(string.Empty, CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "-character=\"\"" }));
+            Assert.Equal(string.Empty, CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "-character=Bedogie,Ksionc" }));
+            Assert.Equal(string.Empty, CommandLine.ParseCharacterName(new[] { "CopilotBuddy.exe", "-character=Bedogie", "-character=Ksionc" }));
+        }
+
+        [Fact]
+        public void WoWProcessDiscovery_SelectByCharacterName_HandlesMatchedNotFoundClaimedAndAmbiguous()
+        {
+            var processes = new[]
+            {
+                new DiscoveredWoWProcess(101, "Bedogie"),
+                new DiscoveredWoWProcess(102, "Ksionc"),
+                new DiscoveredWoWProcess(103, "Sentino"),
+                new DiscoveredWoWProcess(104, "sentino"),
+                new DiscoveredWoWProcess(105, string.Empty),
+                new DiscoveredWoWProcess(106, "Unknown")
+            };
+
+            var matched = WoWProcessDiscovery.SelectByCharacterName(processes, "bedogie", _ => false);
+            Assert.Equal(CharacterMatchStatus.Matched, matched.Status);
+            Assert.Equal(101, matched.ProcessId);
+
+            var unknownFallback = WoWProcessDiscovery.SelectByCharacterName(processes, "Unknown", _ => false);
+            Assert.Equal(CharacterMatchStatus.Matched, unknownFallback.Status);
+            Assert.Equal(106, unknownFallback.ProcessId);
+            Assert.Equal("Unknown", processes[4].DisplayName);
+
+            var notFound = WoWProcessDiscovery.SelectByCharacterName(processes, "Belmondo", _ => false);
+            Assert.Equal(CharacterMatchStatus.NotFound, notFound.Status);
+            Assert.Equal(0, notFound.ProcessId);
+            Assert.Empty(notFound.Matches);
+
+            var claimed = WoWProcessDiscovery.SelectByCharacterName(processes, "Ksionc", pid => pid == 102);
+            Assert.Equal(CharacterMatchStatus.AlreadyClaimed, claimed.Status);
+            Assert.Single(claimed.Matches);
+            Assert.Equal(102, claimed.Matches[0].ProcessId);
+
+            var ambiguous = WoWProcessDiscovery.SelectByCharacterName(processes, "Sentino", _ => false);
+            Assert.Equal(CharacterMatchStatus.Ambiguous, ambiguous.Status);
+            Assert.Equal(2, ambiguous.Matches.Count);
+
+            var skippedClaimed = WoWProcessDiscovery.SelectByCharacterName(processes, "Sentino", pid => pid == 103);
+            Assert.Equal(CharacterMatchStatus.Matched, skippedClaimed.Status);
+            Assert.Equal(104, skippedClaimed.ProcessId);
         }
 
         [Fact]

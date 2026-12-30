@@ -420,136 +420,173 @@ namespace CopilotBuddy.UI
                 return false;
             }
 
-            _selectedWoWProc = null;
-            var candidates = new List<Process>();
-
-            if (!explicitPid.HasValue)
+            string? explicitCharacter = CommandLine.ParseCharacterName();
+            if (explicitCharacter != null && explicitCharacter.Length == 0)
             {
-                // Find ALL Wow processes (covers the standard client, the WoW.exe spelling,
-                // and the Luacct.exe variant used by some private-server clients)
-                string[] wowProcessNames = { "Wow", "WoW", "Luacct" };
-                var wowProcesses = wowProcessNames.SelectMany(n => Process.GetProcessesByName(n)).ToArray();
+                Logging.Write("Invalid -character option: supply a single nonempty character name.");
+                Dispatcher.Invoke(() => { if (!_isClosing) SetStatus("Invalid character name"); });
+                return false;
+            }
 
-                foreach (var proc in wowProcesses)
+            _selectedWoWProc = null;
+
+            if (!explicitPid.HasValue && explicitCharacter != null)
+            {
+                var discovered = WoWProcessDiscovery.EnumerateLoggedInProcesses();
+                var claimedMutexes = new Dictionary<int, Mutex>();
+                try
                 {
+                    var match = WoWProcessDiscovery.SelectByCharacterName(
+                        discovered,
+                        explicitCharacter,
+                        procId =>
+                        {
+                            var mutex = ProcessMutex.Create(procId, out bool createdNew);
+                            if (!createdNew)
+                            {
+                                mutex.Close();
+                                return true;
+                            }
+
+                            claimedMutexes[procId] = mutex;
+                            return false;
+                        });
+
+                    if (match.Status == CharacterMatchStatus.NotFound)
+                    {
+                        string availableList = discovered.Count > 0
+                            ? string.Join(", ", discovered.Select(p => $"{p.DisplayName} (PID: {p.ProcessId})"))
+                            : "none";
+                        Logging.WriteQuiet(Colors.Red, "Character '{0}' was not found among logged-in WoW processes (found: {1}).", explicitCharacter, availableList);
+                        Dispatcher.Invoke(() => { if (!_isClosing) SetStatus("Character not found"); });
+                        return false;
+                    }
+
+                    if (match.Status == CharacterMatchStatus.AlreadyClaimed)
+                    {
+                        string claimedPids = string.Join(", ", match.Matches.Select(p => p.ProcessId));
+                        Logging.WriteQuiet(Colors.Red, "Character '{0}' (PID: {1}) is already attached by another CopilotBuddy.", explicitCharacter, claimedPids);
+                        Dispatcher.Invoke(() => { if (!_isClosing) SetStatus("Character in use"); });
+                        return false;
+                    }
+
+                    if (match.Status == CharacterMatchStatus.Ambiguous)
+                    {
+                        string matchingPids = string.Join(", ", match.Matches.Select(p => p.ProcessId));
+                        Logging.WriteQuiet(Colors.Red, "Multiple available WoW processes matched character '{0}' (PIDs: {1}).", explicitCharacter, matchingPids);
+                        Dispatcher.Invoke(() => { if (!_isClosing) SetStatus("Ambiguous character"); });
+                        return false;
+                    }
+
+                    _selectedWoWProc = match.ProcessId;
+                    _processMutex = claimedMutexes[match.ProcessId];
+                    claimedMutexes.Remove(match.ProcessId);
+                }
+                finally
+                {
+                    foreach (var mutex in claimedMutexes.Values)
+                        mutex.Close();
+                }
+            }
+            else
+            {
+                var candidates = new List<int>();
+
+                if (!explicitPid.HasValue)
+                {
+                    foreach (var proc in WoWProcessDiscovery.EnumerateLoggedInProcesses())
+                        candidates.Add(proc.ProcessId);
+                }
+                else
+                {
+                    int pid = explicitPid.Value;
                     try
                     {
-                        if (proc.HasExited) continue;
-                        int build = proc.MainModule?.FileVersionInfo.FilePrivatePart ?? 0;
-                        // build == 0 means no version resource (custom/private server client)
-                        if (build == ObjectManager.SupportedBuild || build == 0)
-                            candidates.Add(proc);
+                        using var proc = Process.GetProcessById(pid);
+                        if (WoWProcessDiscovery.IsSupportedProcess(proc))
+                            candidates.Add(pid);
                     }
-                    catch { /* Access denied or process exited */ }
-                }
-            }
-            else
-            {
-                // Explicit PID from command line (/pid= or -pid=)
-                int pid = explicitPid.Value;
-                try
-                {
-                    var proc = Process.GetProcessById(pid);
-                    if (!proc.HasExited)
+                    catch
                     {
-                        int build = proc.MainModule?.FileVersionInfo.FilePrivatePart ?? 0;
-                        // Same rule as the enumeration path above: build == 0 means the
-                        // client has no version resource (private-server Wow.exe), which
-                        // is still a valid 3.3.5a client.  Requiring the exact build here
-                        // made HBRelog-style "/pid=<id>" attach fail on those clients.
-                        if (build == ObjectManager.SupportedBuild || build == 0)
-                            candidates.Add(proc);
+                        Logging.Write(Colors.Red, "Process with PID {0} not found or inaccessible.", pid);
                     }
                 }
-                catch
+
+                if (candidates.Count == 0)
                 {
-                    Logging.Write(Colors.Red, "Process with PID {0} not found or inaccessible.", pid);
-                }
-            }
-
-            if (candidates.Count == 0)
-            {
-                Logging.WriteQuiet(Colors.Red, "WoW.exe not found! Please launch WoW 3.3.5a first.");
-                Dispatcher.Invoke(() => SetStatus("WoW not found"));
-                return false;
-            }
-
-            // Step 2: Filter by logged-in state + mutex availability
-            var available = new List<KeyValuePair<int, Mutex>>();
-            foreach (var proc in candidates)
-            {
-                try
-                {
-                    using var tempMemory = new Memory(proc.Id);
-
-                    // Check if player is logged in
-                    bool isLoggedIn = tempMemory.Read<byte>(Styx.Offsets.GlobalOffsets.InGame) != 0;
-                    if (!isLoggedIn)
-                        continue;
-
-                    // Try to claim the process via mutex
-                    var mutex = ProcessMutex.Create(proc.Id, out bool createdNew);
-                    if (!createdNew)
-                    {
-                        // Another CopilotBuddy already owns this process
-                        mutex.Close();
-                        continue;
-                    }
-
-                    available.Add(new KeyValuePair<int, Mutex>(proc.Id, mutex));
-                }
-                catch { /* Process exited or memory read failed */ }
-            }
-
-            if (available.Count == 0)
-            {
-                Logging.WriteQuiet(Colors.Red, "No available WoW processes. They may not be logged in or already attached by another CopilotBuddy.");
-                Dispatcher.Invoke(() => SetStatus("No available WoW"));
-                return false;
-            }
-
-            // Step 3: Auto-attach if only one, otherwise show selector
-            if (available.Count == 1)
-            {
-                _selectedWoWProc = available[0].Key;
-                _processMutex = available[0].Value;
-            }
-            else
-            {
-                // Release all mutexes — ProcessSelectorWindow will acquire its own
-                foreach (var kvp in available)
-                    kvp.Value.Close();
-
-                // Show selector on UI thread (HB 4.3.4 pattern)
-                _selectedWoWProc = null;
-                ProcessSelectorWindow.ProcessEntry? selectedEntry = null;
-
-                Dispatcher.Invoke(() =>
-                {
-                    var psw = new ProcessSelectorWindow { Owner = this };
-                    if (psw.ShowDialog() == true && psw.Entry != null)
-                    {
-                        selectedEntry = psw.Entry;
-                        _selectedWoWProc = psw.Entry.ProcessId;
-                    }
-                    else
-                    {
-                        _selectedWoWProc = 0; // Cancelled
-                    }
-                });
-
-                if (_selectedWoWProc == null || _selectedWoWProc == 0)
-                {
-                    Dispatcher.Invoke(() =>
-                    {
-                        SetStatus("Cancelled");
-                        Close();
-                    });
+                    Logging.WriteQuiet(Colors.Red, "WoW.exe not found! Please launch WoW 3.3.5a first.");
+                    Dispatcher.Invoke(() => SetStatus("WoW not found"));
                     return false;
                 }
 
-                // Use the mutex from the dialog directly — it's already acquired
-                _processMutex = selectedEntry!.Mutex;
+                var available = new List<KeyValuePair<int, Mutex>>();
+                foreach (var pid in candidates)
+                {
+                    try
+                    {
+                        using var tempMemory = new Memory(pid);
+                        bool isLoggedIn = tempMemory.Read<byte>(Styx.Offsets.GlobalOffsets.InGame) != 0;
+                        if (!isLoggedIn)
+                            continue;
+
+                        var mutex = ProcessMutex.Create(pid, out bool createdNew);
+                        if (!createdNew)
+                        {
+                            mutex.Close();
+                            continue;
+                        }
+
+                        available.Add(new KeyValuePair<int, Mutex>(pid, mutex));
+                    }
+                    catch { /* Process exited or memory read failed */ }
+                }
+
+                if (available.Count == 0)
+                {
+                    Logging.WriteQuiet(Colors.Red, "No available WoW processes. They may not be logged in or already attached by another CopilotBuddy.");
+                    Dispatcher.Invoke(() => SetStatus("No available WoW"));
+                    return false;
+                }
+
+                if (available.Count == 1)
+                {
+                    _selectedWoWProc = available[0].Key;
+                    _processMutex = available[0].Value;
+                }
+                else
+                {
+                    foreach (var kvp in available)
+                        kvp.Value.Close();
+
+                    _selectedWoWProc = null;
+                    ProcessSelectorWindow.ProcessEntry? selectedEntry = null;
+
+                    Dispatcher.Invoke(() =>
+                    {
+                        var psw = new ProcessSelectorWindow { Owner = this };
+                        if (psw.ShowDialog() == true && psw.Entry != null)
+                        {
+                            selectedEntry = psw.Entry;
+                            _selectedWoWProc = psw.Entry.ProcessId;
+                        }
+                        else
+                        {
+                            _selectedWoWProc = 0;
+                        }
+                    });
+
+                    if (_selectedWoWProc == null || _selectedWoWProc == 0)
+                    {
+                        Dispatcher.Invoke(() =>
+                        {
+                            SetStatus("Cancelled");
+                            Close();
+                        });
+                        return false;
+                    }
+
+                    _processMutex = selectedEntry!.Mutex;
+                }
             }
 
             // Step 4: Attach to selected process
@@ -569,9 +606,25 @@ namespace CopilotBuddy.UI
                 if (memory.Read<byte>(Styx.Offsets.GlobalOffsets.InGame) == 0)
                 {
                     memory.Dispose();
+                    try { _processMutex?.Dispose(); } catch { }
+                    _processMutex = null;
                     Logging.Write(Colors.Red, "Process ID {0} is not logged in game!", wowPid);
                     Dispatcher.Invoke(() => SetStatus("Not logged in"));
                     return false;
+                }
+
+                if (explicitCharacter != null)
+                {
+                    string actualCharacter = (memory.ReadString(Styx.Offsets.GlobalOffsets.PlayerName) ?? string.Empty).Trim();
+                    if (!string.Equals(actualCharacter, explicitCharacter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        memory.Dispose();
+                        try { _processMutex?.Dispose(); } catch { }
+                        _processMutex = null;
+                        Logging.Write(Colors.Red, "Process ID {0} is logged in as '{1}', expected '{2}'.", wowPid, actualCharacter, explicitCharacter);
+                        Dispatcher.Invoke(() => { if (!_isClosing) SetStatus("Character mismatch"); });
+                        return false;
+                    }
                 }
 
                 // Coordinate startup ObjectManager.Initialize, _memory/_executor publication,
