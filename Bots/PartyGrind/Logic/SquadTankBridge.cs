@@ -335,6 +335,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private const uint DarkwebVictimEntry = 27909U;
         internal const uint GundrakMapId = 604U;
         internal const uint FangedPitViperEntry = 29630U;
+        internal const uint AzjolNerubMapId = 601U;
+        internal const uint SkitteringSwarmerEntry = 28735U;
+        internal const uint SkitteringSwarmerGauntletEntry = 32593U;
         private const uint HallsOfStoneMapId = 599U;
         internal const uint VioletHoldMapId = 608U;
         internal const double VioletHoldPortalTankBonus = 8000.0;
@@ -400,6 +403,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
 
             if (mapId == GundrakMapId && entry == FangedPitViperEntry)
+                return true;
+
+            if (mapId == AzjolNerubMapId &&
+                (entry == SkitteringSwarmerEntry || entry == SkitteringSwarmerGauntletEntry))
                 return true;
 
             return unitLevel == 1 && playerLevel >= 20 && rank == WoWUnitClassificationType.Normal;
@@ -998,6 +1005,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
         private static bool TrySafePeelMove(WoWUnit target, string reason)
         {
+            if (StyxWoW.Me?.IsFalling == true)
+                return false;
             if (!IsSafeTankMove(target.Location, 0UL, "peel"))
                 return false;
             return PeelApproach.TryMove(target, reason);
@@ -1655,7 +1664,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                                            (unit.Combat && unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid)) ||
                                            IsBossOrTrapEngagedWithSquad(unit, squadEngaged);
 
-                        if (partyThreat && unit.Location.Distance(meLoc) <= 60f)
+                        if (ShouldIncludePartyThreatUnit(
+                                Blacklist.Contains(unit.Guid),
+                                IsTrivialDungeonSwarmUnit(unit),
+                                MathF.Abs(unit.Location.Z - meLoc.Z),
+                                unit.Location.Distance(meLoc)) &&
+                            partyThreat)
                         {
                             if (unit.Combat && IsRegeneratingNexusFrayer(meMapId, unit.Entry, ormorokDead))
                                 ObserveActiveNexusFrayer(unit.Guid);
@@ -1665,7 +1679,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                         if (committedGuid != 0 && unit.Guid == committedGuid)
                         {
-                            if (!IsTemporarilyPullBlacklisted(unit.Guid, filterNowMs) &&
+                            if (!IsTrivialDungeonSwarmUnit(unit) &&
+                                !IsTemporarilyPullBlacklisted(unit.Guid, filterNowMs) &&
                                 !ShouldSkipRegeneratingNexusFrayerUnit(unit))
                                 outgoingUnits.Add(unit);
                             continue;
@@ -1673,6 +1688,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                         if (!StyxWoW.Me.Combat && canPull)
                         {
+                            if (IsTrivialDungeonSwarmUnit(unit))
+                                continue;
                             if (!unit.IsHostile || unit.IsNonAttackable || unit.DistanceSqr > 1225.0)
                                 continue;
                             if (unit.HasAura("Frozen Prison"))
@@ -1980,6 +1997,27 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             };
         }
 
+        internal const float MaxTauntVerticalDelta = 15.0f;
+
+        internal static bool ShouldConsiderLooseMobForTaunt(
+            bool isBlacklisted,
+            bool isTrivialSwarm,
+            float verticalDelta,
+            float mobDistance,
+            bool requireAllyProxyReach) =>
+            !isBlacklisted &&
+            !isTrivialSwarm &&
+            (!requireAllyProxyReach || (mobDistance <= 60f && verticalDelta <= MaxTauntVerticalDelta));
+
+        internal static bool ShouldIncludePartyThreatUnit(
+            bool isBlacklisted,
+            bool isTrivialSwarm,
+            float verticalDelta,
+            float mobDistance) =>
+            !isBlacklisted &&
+            mobDistance <= 60f &&
+            (!isTrivialSwarm || (verticalDelta <= MaxTauntVerticalDelta && mobDistance <= 40f));
+
         private static long _lastGlobalTauntUtcMs;
         private static readonly Dictionary<ulong, long> LastMobTauntUtcMs = new();
 
@@ -2052,6 +2090,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             var looseMobs = ObjectManager.CachedUnits
                 .Where(u => u != null && u.IsValid && !u.Dead && u.Combat && u.Attackable && !u.IsFriendly && !u.IsPlayer &&
+                            ShouldConsiderLooseMobForTaunt(
+                                Blacklist.Contains(u.Guid),
+                                IsTrivialDungeonSwarmUnit(u),
+                                MathF.Abs(u.Location.Z - me.Location.Z),
+                                u.Location.Distance(me.Location),
+                                requireAllyProxyReach: false) &&
                             !IsExcludedNexusFrayerUnit(u) &&
                             !IsUnitTemporarilyUnattackable(u) && !SquadCcSafety.IsCrowdControlDisqualifyingTarget(u))
                 .Where(u => u.CurrentTargetGuid != 0 && u.CurrentTargetGuid != myGuid &&
@@ -2077,6 +2121,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
 
                 bool attackingHealer = IsSquadOrPartyHealer(me, loose.CurrentTargetGuid);
+                float verticalDelta = MathF.Abs(loose.Location.Z - me.Location.Z);
+                float mobDistance = loose.Location.Distance(me.Location);
+                bool mobInAllyProxyReach = ShouldConsiderLooseMobForTaunt(
+                    isBlacklisted: false,
+                    isTrivialSwarm: false,
+                    verticalDelta,
+                    mobDistance,
+                    requireAllyProxyReach: true);
 
                 if (me.Class == WoWClass.Paladin)
                 {
@@ -2095,7 +2147,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
 
                     WoWUnit? paladinAlly = ObjectManager.GetObjectByGuid<WoWUnit>(loose.CurrentTargetGuid);
-                    if (paladinAlly != null && paladinAlly.IsValid && !paladinAlly.Dead &&
+                    if (mobInAllyProxyReach && paladinAlly != null && paladinAlly.IsValid && !paladinAlly.Dead &&
                         SpellManager.CanCast("Righteous Defense", paladinAlly, false, false))
                     {
                         if (paladinAlly.Distance <= 38f && paladinAlly.InLineOfSpellSight)
@@ -2112,7 +2164,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         }
                     }
 
-                    if (!mobInHandRange && (!me.Combat || attackingHealer) && TrySafePeelMove(loose, "Peeling " + loose.Name))
+                    if (!mobInHandRange && verticalDelta <= MaxTauntVerticalDelta && (!me.Combat || attackingHealer) && TrySafePeelMove(loose, "Peeling " + loose.Name))
                         return true;
                     continue;
                 }
@@ -2128,7 +2180,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         SpellManager.CanCast("Growl", loose, false, false),
                     WoWClass.Paladin =>
                         SpellManager.CanCast("Hand of Reckoning", loose, false, false) ||
-                        (ObjectManager.GetObjectByGuid<WoWUnit>(loose.CurrentTargetGuid) is WoWUnit ally &&
+                        (mobInAllyProxyReach &&
+                         ObjectManager.GetObjectByGuid<WoWUnit>(loose.CurrentTargetGuid) is WoWUnit ally &&
                          ally.IsValid && !ally.Dead && SpellManager.CanCast("Righteous Defense", ally, true, false)),
                     WoWClass.DeathKnight =>
                         SpellManager.CanCast("Dark Command", loose, false, false) ||
@@ -2141,7 +2194,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                 if (loose.Distance > 30f || !loose.InLineOfSpellSight)
                 {
-                    if ((!me.Combat || attackingHealer) && TrySafePeelMove(loose, "Peeling " + loose.Name))
+                    if (verticalDelta <= MaxTauntVerticalDelta && (!me.Combat || attackingHealer) && TrySafePeelMove(loose, "Peeling " + loose.Name))
                         return true;
                     continue;
                 }
@@ -2196,7 +2249,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             return RecordTauntCast(loose.Guid, nowMs);
                         }
                         WoWUnit? attackedAlly = ObjectManager.GetObjectByGuid<WoWUnit>(loose.CurrentTargetGuid);
-                        if (attackedAlly != null && attackedAlly.IsValid && !attackedAlly.Dead &&
+                        if (mobInAllyProxyReach && attackedAlly != null && attackedAlly.IsValid && !attackedAlly.Dead &&
                             SpellManager.CanCast("Righteous Defense", attackedAlly, true, false) &&
                             SpellManager.Cast("Righteous Defense", attackedAlly))
                         {
@@ -2942,6 +2995,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     unit.IsNonCombatPet || unit.IsCrowdControlled)
                     continue;
                 if (unit.ControllingPlayer != null || unit.Combat)
+                    continue;
+                if (IsTrivialDungeonSwarmUnit(unit))
                     continue;
                 if (SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(unit.Guid, current.Guid) ||
                     SquadCombatCrowdControl.IsTargetReservedForCombatCc(unit.Guid, current.Guid))

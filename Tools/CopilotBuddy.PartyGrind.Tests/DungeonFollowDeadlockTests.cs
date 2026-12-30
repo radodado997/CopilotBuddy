@@ -137,6 +137,165 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void EvaluateTick_EscalatesGatherHoldDeadZoneToHardBacktrack_WithoutExceedingSoftWait()
+        {
+            var coord = new SquadCoordinatorService();
+            var settings = CreateDungeonSettings();
+            var profile = new SquadProfileSnapshot { HasProfile = true, MapId = 601U };
+            var dungeon = new SquadDungeonSnapshot { IsInsideDungeon = true, ActiveDungeonId = 204U, ActiveDungeonMapId = 601U };
+
+            var leader = new SquadMemberState
+            {
+                CharacterName = "Bedogie",
+                Guid = 1UL,
+                Role = SquadRole.TankLeader,
+                Class = WoWClass.Paladin,
+                Level = 80,
+                MapId = 601U,
+                HasValidMap = true,
+                IsInsideDungeon = true,
+                X = 536.25f,
+                Y = 503.19f,
+                Z = 290.15f,
+                HealthPercent = 100f,
+                PowerPercent = 100f,
+                PowerType = WoWPowerType.Mana
+            };
+
+            var ksionc = MakeClient("Ksionc", 2UL, SquadRole.Healer, WoWClass.Priest, 537.38f, 535.07f, 286.71f, mapId: 601U);
+            var clients = new[] { ksionc };
+
+            long t = 100_000L;
+            coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon);
+            Assert.False(coord.IsWaitingForFollowerDebounced);
+            Assert.False(coord.IsHardBacktracking);
+
+            t += 2_000L;
+            coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon);
+            Assert.False(coord.IsWaitingForFollowerDebounced);
+            Assert.False(coord.IsHardBacktracking);
+
+            t += SquadCoordinatorService.SoftWaitToBacktrackEscalationMs - 1_000L;
+            coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon);
+            Assert.False(coord.IsHardBacktracking);
+
+            t += 1_000L;
+            coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon);
+            Assert.True(coord.IsHardBacktracking);
+
+            Assert.False(SquadCoordinatorService.ShouldEscalateDungeonGatherHoldToBacktrack(
+                true, true, false, false, true, false, false, true, true, 32.1f, settings.ResumeDistance));
+            Assert.False(SquadCoordinatorService.ShouldEscalateDungeonGatherHoldToBacktrack(
+                true, true, false, false, false, true, false, true, true, 32.1f, settings.ResumeDistance));
+            Assert.False(SquadCoordinatorService.ShouldEscalateDungeonGatherHoldToBacktrack(
+                true, true, false, true, false, false, false, true, true, 32.1f, settings.ResumeDistance));
+            Assert.False(SquadCoordinatorService.ShouldEscalateDungeonGatherHoldToBacktrack(
+                true, true, true, false, false, false, false, true, true, 32.1f, settings.ResumeDistance));
+            Assert.False(SquadCoordinatorService.ShouldEscalateDungeonGatherHoldToBacktrack(
+                false, true, false, false, false, false, false, true, true, 32.1f, settings.ResumeDistance));
+            Assert.False(SquadCoordinatorService.ShouldEscalateDungeonGatherHoldToBacktrack(
+                true, true, false, false, false, false, false, false, false, 28.0f, settings.ResumeDistance));
+            Assert.False(SquadCoordinatorService.ShouldEscalateDungeonGatherHoldToBacktrack(
+                true, true, false, false, false, false, false, true, false, 26.0f, settings.ResumeDistance));
+            Assert.False(SquadCoordinatorService.ShouldEscalateDungeonGatherHoldToBacktrack(
+                true, true, false, false, false, false, false, true, true, 20.0f, settings.ResumeDistance));
+        }
+
+        [Fact]
+        public void EvaluateTick_DoesNotEscalateGatherHold_AfterFollowerEntersHysteresisBandBelowGatherLimit()
+        {
+            var coord = new SquadCoordinatorService();
+            var settings = CreateDungeonSettings();
+            var profile = new SquadProfileSnapshot { HasProfile = true, MapId = 601U };
+            var dungeon = new SquadDungeonSnapshot { IsInsideDungeon = true, ActiveDungeonId = 204U, ActiveDungeonMapId = 601U };
+
+            var leader = new SquadMemberState
+            {
+                CharacterName = "Bedogie",
+                Guid = 1UL,
+                Role = SquadRole.TankLeader,
+                Class = WoWClass.Paladin,
+                Level = 80,
+                MapId = 601U,
+                HasValidMap = true,
+                IsInsideDungeon = true,
+                X = 536.0f,
+                Y = 500.0f,
+                Z = 290.0f,
+                HealthPercent = 100f,
+                PowerPercent = 100f,
+                PowerType = WoWPowerType.Mana
+            };
+
+            var ksionc = MakeClient("Ksionc", 2UL, SquadRole.Healer, WoWClass.Priest, 536.0f, 532.0f, 290.0f, mapId: 601U);
+            var clients = new[] { ksionc };
+
+            long t = 100_000L;
+            coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon);
+            t += 2_000L;
+            coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon);
+            Assert.False(coord.IsHardBacktracking);
+
+            ksionc.LatestState!.Y = 526.0f;
+            t += SquadCoordinatorService.SoftWaitToBacktrackEscalationMs + 5_000L;
+            coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon);
+            Assert.False(coord.IsHardBacktracking);
+        }
+
+        [Fact]
+        public void EvaluateTick_DoesNotRecordBreadcrumbs_WhileLeaderIsFalling()
+        {
+            var coord = new SquadCoordinatorService();
+            var settings = CreateDungeonSettings();
+            var profile = new SquadProfileSnapshot { HasProfile = true, MapId = 601U };
+            var dungeon = new SquadDungeonSnapshot { IsInsideDungeon = true, ActiveDungeonId = 204U, ActiveDungeonMapId = 601U };
+
+            var leader = new SquadMemberState
+            {
+                CharacterName = "Bedogie",
+                Guid = 1UL,
+                Role = SquadRole.TankLeader,
+                Class = WoWClass.Paladin,
+                Level = 80,
+                MapId = 601U,
+                HasValidMap = true,
+                IsInsideDungeon = true,
+                X = 529.34f,
+                Y = 546.57f,
+                Z = 645.27f,
+                HealthPercent = 100f,
+                PowerPercent = 100f,
+                PowerType = WoWPowerType.Mana
+            };
+
+            var ksionc = MakeClient("Ksionc", 2UL, SquadRole.Healer, WoWClass.Priest, 529.34f, 546.57f, 645.27f, mapId: 601U);
+            var clients = new[] { ksionc };
+
+            long t = 100_000L;
+            SquadLeaderState s1 = coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon, leaderIsFalling: false);
+            Assert.Single(s1.Breadcrumbs);
+
+            foreach (float fallingZ in new[] { 590.55f, 520.0f, 450.0f, 380.0f, 320.0f })
+            {
+                leader.X = 539.58f;
+                leader.Y = 555.87f;
+                leader.Z = fallingZ;
+                t += 500L;
+                SquadLeaderState fallingState = coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon, leaderIsFalling: true);
+                Assert.Single(fallingState.Breadcrumbs);
+                Assert.Equal(645.27f, fallingState.Breadcrumbs[0].Z, 2);
+            }
+
+            leader.X = 531.22f;
+            leader.Y = 552.65f;
+            leader.Z = 285.69f;
+            t += 500L;
+            SquadLeaderState landedState = coord.EvaluateTick(settings, leader, clients, profile, 0, 0, 0, 0f, t, dungeon: dungeon, leaderIsFalling: false);
+            Assert.Single(landedState.Breadcrumbs);
+            Assert.Equal(645.27f, landedState.Breadcrumbs[0].Z, 2);
+        }
+
+        [Fact]
         public void CanClearBacktrackPathBlocker_AllowsClearingSingleBlocker_WhenTwoFollowersAreBlockedBehindIt()
         {
             var leader = new SquadLeaderState

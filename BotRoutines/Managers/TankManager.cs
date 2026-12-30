@@ -131,6 +131,7 @@ namespace Singular.Managers
                 }
 
                 if (u.IsFriendly || u.Dead || u.IsPet || !u.Combat ||
+                    Blacklist.Contains(u) ||
                     CopilotBuddy.Bots.PartyGrind.Logic.SquadCcSafety.IsCrowdControlDisqualifyingTarget(u) ||
                     CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsUnitTemporarilyUnattackable(u))
                 {

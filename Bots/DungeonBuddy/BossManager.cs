@@ -288,6 +288,26 @@ namespace Bots.DungeonBuddy
             }
         }
 
+        internal static void RestoreAliveBosses(IEnumerable<uint> aliveBossIds)
+        {
+            if (aliveBossIds == null)
+                return;
+
+            foreach (uint entryId in aliveBossIds)
+            {
+                _killedBossIds.Remove(entryId);
+                _deadBossFirstSeenUtcMs.Remove(entryId);
+                var boss = _bosses.FirstOrDefault(b => b.EntryId == entryId);
+                if (boss != null)
+                {
+                    boss.IsDead = false;
+                }
+                ProfileManager.CurrentProfile?.BossEncounters
+                    .FirstOrDefault(b => b.Entry == entryId)
+                    ?.Reset();
+            }
+        }
+
         public static bool IsMultiPhaseBoss(uint entryId) => _multiPhaseBossEntries.Contains(entryId);
 
         internal static bool ShouldMarkObservedDeadBoss(

@@ -298,6 +298,7 @@ namespace Styx.PartyGrind.IPC
         public uint CurrentBossEntry { get; set; }
         public string CurrentBossName { get; set; } = string.Empty;
         public int KilledBossCount { get; set; }
+        public List<uint> KilledBossEntries { get; set; } = new List<uint>();
         public int TotalBossCount { get; set; }
         public bool IsDungeonComplete { get; set; }
         public bool AwaitingCompletionLoot { get; set; }
