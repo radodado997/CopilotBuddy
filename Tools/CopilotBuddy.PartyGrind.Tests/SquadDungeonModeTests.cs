@@ -3035,6 +3035,61 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 604U, 29630U, 1, 78, WoWUnitClassificationType.Normal, true, false));
             Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 604U, 29630U, 1, 78, WoWUnitClassificationType.Normal, false, true));
             Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(false, 604U, 29630U, 1, 78, WoWUnitClassificationType.Normal, false, false));
+            Assert.True(SquadTankBridge.IsTrivialDungeonSwarm(true, 601U, 28735U, 72, 80, WoWUnitClassificationType.Normal, false, false));
+            Assert.True(SquadTankBridge.IsTrivialDungeonSwarm(true, 601U, 32593U, 72, 80, WoWUnitClassificationType.Normal, false, false));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 601U, 28735U, 72, 80, WoWUnitClassificationType.Normal, true, false));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 601U, 32593U, 72, 80, WoWUnitClassificationType.Normal, false, true));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(true, 604U, 32593U, 72, 80, WoWUnitClassificationType.Normal, false, false));
+            Assert.False(SquadTankBridge.IsTrivialDungeonSwarm(false, 601U, 32593U, 72, 80, WoWUnitClassificationType.Normal, false, false));
+        }
+
+        [Fact]
+        public void ShouldConsiderLooseMobForTaunt_ExcludesBlacklistedSwarmAndHighVerticalDelta()
+        {
+            Assert.False(SquadTankBridge.ShouldConsiderLooseMobForTaunt(true, false, 2f, 15f, false));
+            Assert.False(SquadTankBridge.ShouldConsiderLooseMobForTaunt(false, true, 2f, 10f, false));
+            Assert.False(SquadTankBridge.ShouldConsiderLooseMobForTaunt(false, false, 61f, 62f, true));
+            Assert.False(SquadTankBridge.ShouldConsiderLooseMobForTaunt(false, false, 4f, 65f, true));
+            Assert.True(SquadTankBridge.ShouldConsiderLooseMobForTaunt(false, false, 3f, 45f, true));
+            Assert.True(SquadTankBridge.ShouldConsiderLooseMobForTaunt(false, false, 3f, 18f, true));
+            Assert.True(SquadTankBridge.ShouldConsiderLooseMobForTaunt(false, false, 20f, 45f, false));
+        }
+
+        [Fact]
+        public void ShouldIncludePartyThreatUnit_FiltersBlacklistedAndElevatedSwarmButKeepsNearbySwarm()
+        {
+            Assert.False(SquadTankBridge.ShouldIncludePartyThreatUnit(true, false, 2f, 10f));
+            Assert.False(SquadTankBridge.ShouldIncludePartyThreatUnit(false, true, 61f, 59f));
+            Assert.False(SquadTankBridge.ShouldIncludePartyThreatUnit(false, true, 5f, 45f));
+            Assert.True(SquadTankBridge.ShouldIncludePartyThreatUnit(false, true, 2f, 10f));
+            Assert.True(SquadTankBridge.ShouldIncludePartyThreatUnit(false, false, 25f, 55f));
+            Assert.False(SquadTankBridge.ShouldIncludePartyThreatUnit(false, false, 10f, 65f));
+        }
+
+        [Fact]
+        public void ReconcileLeaderKilledBosses_ImportsMissingAndRevivesOnlyLeaderRetractedEntries()
+        {
+            var local = new HashSet<uint> { 28921U, 28684U };
+            var imported = new HashSet<uint> { 28684U };
+            var leader = new uint[] { 0U, 29120U };
+
+            var (toMarkDead, toRevive) = SquadDungeonService.ReconcileLeaderKilledBosses(leader, local, imported);
+
+            Assert.Equal(new uint[] { 29120U }, toMarkDead);
+            Assert.Equal(new uint[] { 28684U }, toRevive);
+
+            var (nullAdd, nullRevive) = SquadDungeonService.ReconcileLeaderKilledBosses(null, local, imported);
+            Assert.Empty(nullAdd);
+            Assert.Equal(new uint[] { 28684U }, nullRevive);
+        }
+
+        [Fact]
+        public void ShouldAllowEmptyBossArrivalMarkDead_ReturnsFalseForHadronox()
+        {
+            Assert.False(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(28921U));
+            Assert.False(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(28234U));
+            Assert.False(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(31134U));
+            Assert.True(SquadDungeonService.ShouldAllowEmptyBossArrivalMarkDead(28684U));
         }
 
         [Fact]
@@ -3100,6 +3155,276 @@ namespace CopilotBuddy.PartyGrind.Tests
                 PartyGrindBot.TrySelectUnreachableRecoveryPoint(me, origins, 0L, 14000L, pt => pt.X >= 125f, 8000L, minDistanceYards: 10f, failedLocation: me));
             Assert.Equal(WoWPoint.Zero,
                 PartyGrindBot.TrySelectUnreachableRecoveryPoint(me, origins, 0L, 14000L, _ => false, 8000L, failedLocation: me));
+            Assert.Equal(new WoWPoint(115f, 0f, 0f),
+                PartyGrindBot.TrySelectUnreachableRecoveryPoint(me, origins, 0L, 14000L, _ => true, 8000L, failedLocation: me, preferClosest: true));
+            Assert.Equal(new WoWPoint(100f, 0f, 0f),
+                PartyGrindBot.TrySelectUnreachableRecoveryPoint(me, origins, 0L, 14000L, pt => pt.X <= 105f, 8000L, failedLocation: me, preferClosest: true));
+        }
+
+        [Fact]
+        public void ShouldAllowForcedStepPathUnavailableMidDrop_AllowsValidSteepDropAndRejectsFlatOrTooFar()
+        {
+            var midDrop = new WoWPoint(500.21f, 551.99f, 664.37f);
+            var step = new WoWPoint(507.48f, 551.03f, 656.27f);
+            Assert.True(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                midDrop, step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                midDrop, step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: false));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                midDrop, step, SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath, hasActivePath: true, remainingPathSafeFromIdleHostiles: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                midDrop, step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: false, remainingPathSafeFromIdleHostiles: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                new WoWPoint(500.21f, 551.99f, 658.0f), step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                new WoWPoint(500.21f, 551.99f, 675.0f), step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                new WoWPoint(480.0f, 551.99f, 664.37f), step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true));
+        }
+
+        [Fact]
+        public void CanAttemptStrandedDownhillStepRecovery_EnforcesSlopeWindowAgeObjectiveAndCooldown()
+        {
+            var stranded = new WoWPoint(503.27f, 551.70f, 659.34f);
+            var step = new WoWPoint(507.48f, 551.03f, 656.27f);
+            var objective = new WoWPoint(551.86f, 251.20f, 223.89f);
+
+            Assert.True(PartyGrindBot.CanAttemptStrandedDownhillStepRecovery(
+                601U, stranded, 601U, step, objective, objective, 10000L, 40000L, 0L));
+            Assert.True(PartyGrindBot.CanFallBackToClickToMoveDownhill(stranded.Z - step.Z));
+            Assert.False(PartyGrindBot.CanFallBackToClickToMoveDownhill(1.4f));
+            Assert.False(PartyGrindBot.CanFallBackToClickToMoveDownhill(3.5f));
+            Assert.False(PartyGrindBot.CanAttemptStrandedDownhillStepRecovery(
+                601U, new WoWPoint(503.27f, 551.70f, 655.0f), 601U, step, objective, objective, 10000L, 40000L, 0L));
+            Assert.False(PartyGrindBot.CanAttemptStrandedDownhillStepRecovery(
+                601U, stranded, 601U, step, objective, objective, 10000L, 71000L, 0L));
+            Assert.False(PartyGrindBot.CanAttemptStrandedDownhillStepRecovery(
+                601U, stranded, 604U, step, objective, objective, 10000L, 40000L, 0L));
+            Assert.False(PartyGrindBot.CanAttemptStrandedDownhillStepRecovery(
+                601U, stranded, 601U, step, objective, new WoWPoint(560f, 251.20f, 223.89f), 10000L, 40000L, 0L));
+            Assert.False(PartyGrindBot.CanAttemptStrandedDownhillStepRecovery(
+                601U, stranded, 601U, step, objective, objective, 10000L, 40000L, 35000L));
+            Assert.False(PartyGrindBot.CanAttemptStrandedDownhillStepRecovery(
+                601U, new WoWPoint(507.0f, 551.0f, 657.8f), 601U, step, objective, objective, 10000L, 40000L, 0L));
+        }
+
+        [Fact]
+        public void ShouldAllowForcedStepPathUnavailableMidDrop_AllowsLowerSlopeWhenFalling()
+        {
+            var fallingNearBottom = new WoWPoint(504.22f, 551.51f, 658.62f);
+            var step = new WoWPoint(507.83f, 551.03f, 655.91f);
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                fallingNearBottom, step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: false));
+            Assert.True(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                fallingNearBottom, step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                new WoWPoint(504.22f, 551.51f, 657.3f), step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                new WoWPoint(504.22f, 551.51f, 672.0f), step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: false));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                new WoWPoint(504.22f, 551.51f, 1150.0f), step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                new WoWPoint(480.0f, 551.51f, 658.62f), step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                fallingNearBottom, step, SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                fallingNearBottom, step, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: false, remainingPathSafeFromIdleHostiles: true, isFalling: true));
+        }
+
+        [Fact]
+        public void ShouldPreserveForcedStepObjectiveDuringUnreachableDrop_PreservesOnlyMatchingDownhillOrFallingStep()
+        {
+            var obj = new WoWPoint(551.86f, 251.20f, 223.89f);
+            var step = new WoWPoint(507.83f, 551.03f, 655.91f);
+            var midDrop = new WoWPoint(501.08f, 551.76f, 663.97f);
+            var flat = new WoWPoint(501.08f, 551.76f, 656.5f);
+
+            Assert.True(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                WoWPoint.Zero, step, obj, obj, midDrop, isFalling: true, hasRecentBlacklist: false));
+            Assert.True(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                WoWPoint.Zero, step, obj, obj, midDrop, isFalling: false, hasRecentBlacklist: false));
+            Assert.False(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                WoWPoint.Zero, step, obj, obj, flat, isFalling: false, hasRecentBlacklist: false));
+            Assert.True(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                WoWPoint.Zero, step, obj, obj, flat, isFalling: true, hasRecentBlacklist: false));
+            Assert.False(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                obj, step, obj, obj, midDrop, isFalling: true, hasRecentBlacklist: false));
+            Assert.False(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                WoWPoint.Zero, step, obj, obj, midDrop, isFalling: true, hasRecentBlacklist: true));
+            Assert.False(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                WoWPoint.Zero, step, obj, new WoWPoint(560f, 251.20f, 223.89f), midDrop, isFalling: true, hasRecentBlacklist: false));
+        }
+
+        [Fact]
+        public void IsDownhillSnapWithinBounds_EnforcesStrictHorizontalAndAsymmetricVerticalBounds()
+        {
+            var chordTarget = new WoWPoint(507.83f, 551.03f, 655.91f);
+            Assert.True(Styx.Logic.Pathing.DefaultStuckHandler.IsDownhillSnapWithinBounds(
+                chordTarget, new WoWPoint(507.83f, 551.03f, 654.05f)));
+            Assert.True(Styx.Logic.Pathing.DefaultStuckHandler.IsDownhillSnapWithinBounds(
+                chordTarget, new WoWPoint(508.23f, 551.03f, 657.40f)));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsDownhillSnapWithinBounds(
+                chordTarget, new WoWPoint(508.40f, 551.03f, 654.05f)));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsDownhillSnapWithinBounds(
+                chordTarget, new WoWPoint(507.83f, 551.03f, 610.30f)));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsDownhillSnapWithinBounds(
+                chordTarget, new WoWPoint(507.83f, 551.03f, 652.00f)));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsDownhillSnapWithinBounds(
+                chordTarget, new WoWPoint(507.83f, 551.03f, 657.50f)));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.IsDownhillSnapWithinBounds(
+                chordTarget, WoWPoint.Zero));
+        }
+
+        [Fact]
+        public void EvaluateStrandedDownhillEligibility_ReportsExactRejectionReason()
+        {
+            var stranded = new WoWPoint(504.22f, 551.51f, 658.62f);
+            var step = new WoWPoint(507.83f, 551.03f, 655.91f);
+            var obj = new WoWPoint(551.86f, 251.20f, 223.89f);
+
+            Assert.True(PartyGrindBot.EvaluateStrandedDownhillEligibility(
+                601U, stranded, 601U, step, obj, obj, 10000L, 40000L, 0L, out string okReason));
+            Assert.Equal("ok", okReason);
+
+            Assert.False(PartyGrindBot.EvaluateStrandedDownhillEligibility(
+                601U, stranded, 601U, WoWPoint.Zero, obj, obj, 10000L, 40000L, 0L, out string noStep));
+            Assert.Equal("no-last-step", noStep);
+
+            Assert.False(PartyGrindBot.EvaluateStrandedDownhillEligibility(
+                601U, stranded, 604U, step, obj, obj, 10000L, 40000L, 0L, out string wrongMap));
+            Assert.Equal("wrong-map", wrongMap);
+
+            Assert.False(PartyGrindBot.EvaluateStrandedDownhillEligibility(
+                601U, stranded, 601U, step, obj, new WoWPoint(560f, 251.20f, 223.89f), 10000L, 40000L, 0L, out string mismatch));
+            Assert.Equal("objective-mismatch", mismatch);
+
+            Assert.False(PartyGrindBot.EvaluateStrandedDownhillEligibility(
+                601U, stranded, 601U, step, obj, obj, 10000L, 71000L, 0L, out string expired));
+            Assert.Equal("expired", expired);
+
+            Assert.False(PartyGrindBot.EvaluateStrandedDownhillEligibility(
+                601U, stranded, 601U, step, obj, obj, 10000L, 40000L, 35000L, out string cooldown));
+            Assert.Equal("cooldown", cooldown);
+
+            Assert.False(PartyGrindBot.EvaluateStrandedDownhillEligibility(
+                601U, new WoWPoint(504.22f, 551.51f, 656.5f), 601U, step, obj, obj, 10000L, 40000L, 0L, out string dzRange));
+            Assert.Equal("dz-out-of-range", dzRange);
+
+            Assert.False(PartyGrindBot.EvaluateStrandedDownhillEligibility(
+                601U, new WoWPoint(480.0f, 551.51f, 658.62f), 601U, step, obj, obj, 10000L, 40000L, 0L, out string tooFar));
+            Assert.Equal("dist2d-too-far", tooFar);
+
+            Assert.False(PartyGrindBot.EvaluateStrandedDownhillEligibility(
+                601U, new WoWPoint(507.0f, 551.0f, 657.5f), 601U, step, obj, obj, 10000L, 40000L, 0L, out string tooClose));
+            Assert.Equal("too-close", tooClose);
+        }
+
+        [Fact]
+        public void TrySelectVerticalDropVertex_SelectsDeepShaftLandingAndRejectsFlatOrTooFar()
+        {
+            var rim = new WoWPoint(529.34f, 546.57f, 645.27f);
+            var bottom = new WoWPoint(530.72f, 553.19f, 286.60f);
+            var tooDeep = new WoWPoint(530.72f, 553.19f, 150.00f);
+            var tooFar2D = new WoWPoint(555.00f, 553.19f, 286.60f);
+            var flat = new WoWPoint(530.72f, 553.19f, 643.00f);
+
+            var path = new[] { rim, bottom };
+            Assert.Equal(bottom, PartyGrindBot.TrySelectVerticalDropVertex(rim, path, 1, _ => true));
+            Assert.Equal(WoWPoint.Zero, PartyGrindBot.TrySelectVerticalDropVertex(rim, path, 1, _ => false));
+            Assert.Equal(WoWPoint.Zero, PartyGrindBot.TrySelectVerticalDropVertex(rim, new[] { rim, tooDeep }, 1, _ => true));
+            Assert.Equal(WoWPoint.Zero, PartyGrindBot.TrySelectVerticalDropVertex(rim, new[] { rim, tooFar2D }, 1, _ => true));
+            Assert.Equal(WoWPoint.Zero, PartyGrindBot.TrySelectVerticalDropVertex(rim, new[] { rim, flat }, 1, _ => true));
+            Assert.Equal(WoWPoint.Zero, PartyGrindBot.TrySelectVerticalDropVertex(rim, path, -1, _ => true));
+        }
+
+        [Fact]
+        public void ShouldAllowAndPreserveDeepVerticalFall_OnlyWhenFalling()
+        {
+            var rim = new WoWPoint(529.34f, 546.57f, 645.27f);
+            var bottom = new WoWPoint(530.72f, 553.19f, 286.60f);
+            var obj = new WoWPoint(551.86f, 251.20f, 223.89f);
+
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                rim, bottom, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: false));
+            Assert.True(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                rim, bottom, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                new WoWPoint(529.34f, 546.57f, 800.0f), bottom, SquadTankBridge.TankMoveBlockReason.PathUnavailable, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: true));
+            Assert.False(PartyGrindBot.ShouldAllowForcedStepPathUnavailableMidDrop(
+                rim, bottom, SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath, hasActivePath: true, remainingPathSafeFromIdleHostiles: true, isFalling: true));
+
+            Assert.False(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                WoWPoint.Zero, bottom, obj, obj, rim, isFalling: false, hasRecentBlacklist: false));
+            Assert.True(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                WoWPoint.Zero, bottom, obj, obj, rim, isFalling: true, hasRecentBlacklist: false));
+            Assert.False(PartyGrindBot.ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                WoWPoint.Zero, bottom, obj, obj, new WoWPoint(529.34f, 546.57f, 800.0f), isFalling: true, hasRecentBlacklist: false));
+        }
+
+        [Fact]
+        public void SelectFollowerDownhillBreadcrumb_SelectsClosestFreshSameGenerationBreadcrumbTowardTank()
+        {
+            var belmondo = new WoWPoint(504.67f, 551.49f, 658.34f);
+            var tank = new WoWPoint(529.34f, 546.57f, 645.27f);
+            long now = 100000L;
+            var bcNear = new SquadBreadcrumb { MapId = 601U, RouteGeneration = 2, TimestampUtcMs = now - 5000L, X = 508.62f, Y = 550.60f, Z = 653.86f };
+            var bcFar = new SquadBreadcrumb { MapId = 601U, RouteGeneration = 2, TimestampUtcMs = now - 2000L, X = 511.64f, Y = 548.04f, Z = 651.77f };
+            var bcStale = new SquadBreadcrumb { MapId = 601U, RouteGeneration = 2, TimestampUtcMs = now - 70000L, X = 507.50f, Y = 550.90f, Z = 654.20f };
+            var bcOldGen = new SquadBreadcrumb { MapId = 601U, RouteGeneration = 1, TimestampUtcMs = now - 1000L, X = 507.20f, Y = 551.00f, Z = 654.50f };
+            var bcOtherMap = new SquadBreadcrumb { MapId = 604U, RouteGeneration = 2, TimestampUtcMs = now - 1000L, X = 507.10f, Y = 551.00f, Z = 654.60f };
+            var bcUphill = new SquadBreadcrumb { MapId = 601U, RouteGeneration = 2, TimestampUtcMs = now - 1000L, X = 508.00f, Y = 551.00f, Z = 660.00f };
+            var bcAway = new SquadBreadcrumb { MapId = 601U, RouteGeneration = 2, TimestampUtcMs = now - 1000L, X = 501.00f, Y = 551.00f, Z = 655.00f };
+
+            var list = new[] { bcFar, bcStale, bcOldGen, bcOtherMap, bcUphill, bcAway, bcNear };
+            WoWPoint chosen = PartyGrindBot.SelectFollowerDownhillBreadcrumb(belmondo, tank, list, 601U, now, _ => true);
+            Assert.Equal(new WoWPoint(bcNear.X, bcNear.Y, bcNear.Z), chosen);
+
+            WoWPoint fallback = PartyGrindBot.SelectFollowerDownhillBreadcrumb(
+                belmondo, tank, list, 601U, now, pt => Math.Abs(pt.X - bcFar.X) < 0.1f);
+            Assert.Equal(new WoWPoint(bcFar.X, bcFar.Y, bcFar.Z), fallback);
+        }
+
+        [Fact]
+        public void SelectSafePartialFollowDestination_MovesTowardTankWithinSafeClearanceOnly()
+        {
+            var ksionc = new WoWPoint(537.38f, 535.07f, 286.71f);
+            var bedogie = new WoWPoint(536.25f, 503.19f, 290.15f);
+            var broodKeeper = new WoWPoint(540.04f, 511.04f, 289.59f);
+            var path = new[]
+            {
+                ksionc,
+                new WoWPoint(534.8f, 525.0f, 289.8f),
+                new WoWPoint(534.0f, 521.5f, 290.3f),
+                bedogie
+            };
+            float clearance = SquadTankBridge.ResolveLevelAdjustedClearance(
+                SquadTankBridge.DungeonFollowPointClearance, playerLevel: 80, hostileLevel: 73);
+            bool IsSafe(WoWPoint candidate) =>
+                SquadTankBridge.IsPointSafeFromSingleHostile(candidate, broodKeeper, clearance, ksionc);
+
+            WoWPoint step = PartyGrindBot.SelectSafePartialFollowDestination(
+                ksionc, path, bedogie, distanceToTank: 32.1f, gatherLimit: 24.0f, IsSafe);
+            Assert.NotEqual(WoWPoint.Zero, step);
+            Assert.True(step.Distance(bedogie) < 32.1f);
+            Assert.True(step.Distance2D(broodKeeper) >= clearance);
+
+            Assert.Equal(
+                WoWPoint.Zero,
+                PartyGrindBot.SelectSafePartialFollowDestination(
+                    ksionc, path, bedogie, distanceToTank: 20.0f, gatherLimit: 24.0f, IsSafe));
+            Assert.Equal(
+                WoWPoint.Zero,
+                PartyGrindBot.SelectSafePartialFollowDestination(
+                    ksionc, path, bedogie, distanceToTank: 32.1f, gatherLimit: 24.0f, _ => false));
+        }
+
+        [Fact]
+        public void ShouldSkipHardBacktrackWhileFalling_SkipsOnlyInDungeonWhileFalling()
+        {
+            Assert.True(PartyGrindBot.ShouldSkipHardBacktrackWhileFalling(isDungeon: true, isFalling: true));
+            Assert.False(PartyGrindBot.ShouldSkipHardBacktrackWhileFalling(isDungeon: true, isFalling: false));
+            Assert.False(PartyGrindBot.ShouldSkipHardBacktrackWhileFalling(isDungeon: false, isFalling: true));
+            Assert.False(PartyGrindBot.ShouldSkipHardBacktrackWhileFalling(isDungeon: false, isFalling: false));
         }
 
         [Fact]
@@ -3162,6 +3487,23 @@ namespace CopilotBuddy.PartyGrind.Tests
 
             Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.TryVerifyDropLanding(origin, safeTarget, out string unloadedReason));
             Assert.Equal("navigator-not-loaded", unloadedReason);
+        }
+
+        [Fact]
+        public void TryPickMatchingHeight_RejectsDistantLowerFloorAndPicksMatchingLayer()
+        {
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.TryPickMatchingHeight(
+                new[] { 610.3f }, 655.26f, 1.5f, out _));
+            Assert.True(Styx.Logic.Pathing.DefaultStuckHandler.TryPickMatchingHeight(
+                new[] { 610.3f, 654.8f }, 655.26f, 1.5f, out float matchedZ));
+            Assert.Equal(654.8f, matchedZ);
+            Assert.True(Styx.Logic.Pathing.DefaultStuckHandler.TryPickMatchingHeight(
+                new[] { 610.3f }, 655.26f, null, out float legacyZ));
+            Assert.Equal(610.3f, legacyZ);
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.TryPickMatchingHeight(
+                null, 655.26f, 1.5f, out _));
+            Assert.False(Styx.Logic.Pathing.DefaultStuckHandler.TryPickMatchingHeight(
+                Array.Empty<float>(), 655.26f, 1.5f, out _));
         }
 
         [Fact]
@@ -3301,6 +3643,30 @@ namespace CopilotBuddy.PartyGrind.Tests
                     .Single();
                 Assert.Equal(28586, attr.BossEntry);
                 Assert.Equal(global::Bots.DungeonBuddy.Attributes.CallBehaviorMode.Combat, attr.Mode);
+            }
+        }
+
+        [Fact]
+        public void AzjolNerub_HadronoxEncounter_UsesCurrentBossModeAndGuardsNullAndKrikthir()
+        {
+            string scriptDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "Wrath of the Lich King");
+            foreach (var fileName in new[] { "Azjol-Nerub.cs", "Azjol-Nerub Heroic.cs" })
+            {
+                string path = System.IO.Path.Combine(scriptDir, fileName);
+                string source = System.IO.File.ReadAllText(path);
+                Assert.Contains("_hadronox != null && _hadronox.IsAlive && !_krikthirAlive", source);
+                Assert.Contains("u.Entry == 28684 && u.IsAlive", source);
+
+                var loader = new global::Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(path, true);
+                var dungeon = loader.First();
+                var method = dungeon.GetType().GetMethod("HadronoxEncounter");
+                Assert.NotNull(method);
+                var attr = method!.GetCustomAttributes(typeof(global::Bots.DungeonBuddy.Attributes.EncounterHandlerAttribute), false)
+                    .Cast<global::Bots.DungeonBuddy.Attributes.EncounterHandlerAttribute>()
+                    .Single();
+                Assert.Equal(28921, attr.BossEntry);
+                Assert.Equal(150, attr.BossRange);
+                Assert.Equal(global::Bots.DungeonBuddy.Attributes.CallBehaviorMode.CurrentBoss, attr.Mode);
             }
         }
 

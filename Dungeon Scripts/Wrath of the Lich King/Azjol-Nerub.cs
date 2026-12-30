@@ -98,8 +98,9 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
         }
 
         private WoWUnit _hadronox;
+        private bool _krikthirAlive;
 
-        [EncounterHandler(28921, "Hadronox", Mode = CallBehaviorMode.Proximity, BossRange = 150)]
+        [EncounterHandler(28921, "Hadronox", Mode = CallBehaviorMode.CurrentBoss, BossRange = 150)]
         public Composite HadronoxEncounter()
         {
             WoWUnit trash = null;
@@ -110,23 +111,38 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
             return new PrioritySelector(
                 ctx =>
                 {
-                    trash = ScriptHelpers.GetUnfriendlyNpsAtLocation(() => trashLoc, 17, u => u.Entry == 29117 || u.Entry == 28922 || u.Entry == 29118).FirstOrDefault();
-                    return _hadronox = ctx as WoWUnit;
+                    _hadronox = ctx as WoWUnit;
+                    _krikthirAlive = _hadronox != null && ObjectManager.GetObjectsOfType<WoWUnit>().Any(u => u.Entry == 28684 && u.IsAlive);
+                    trash = _hadronox != null && !_krikthirAlive
+                        ? ScriptHelpers.GetUnfriendlyNpsAtLocation(() => trashLoc, 17, u => u.Entry == 29117 || u.Entry == 28922 || u.Entry == 29118).FirstOrDefault()
+                        : null;
+                    return _hadronox;
                 },
                 ScriptHelpers.CreateRunAwayFromBad(ctx => true, 10, 53400),
                 new Decorator(
-                    ctx => !_hadronox.TaggedByMe,
+                    ctx => _hadronox != null && _hadronox.IsAlive && !_krikthirAlive,
                     new PrioritySelector(
-                        ScriptHelpers.CreatePullNpcToLocation(
-                            ctx => trash != null && trash != _hadronox, ctx => (Targeting.Instance.FirstUnit == null || Targeting.Instance.FirstUnit.DistanceSqr > 20 * 20) && trash != null, () => trash, () => trashTankSpot,
-                            () => trashTankSpot,
-                            10),
                         new Decorator(
-                            ctx => StyxWoW.Me.Location.DistanceSqr(trashTankSpot) > 25 * 25,
-                            new Action(ctx => ScriptHelpers.ControlledMoveTo(trashTankSpot)))
-                        )),
-                ScriptHelpers.CreatePullNpcToLocation(ctx => _hadronox != null, ctx => _hadronox.IsTargetingMeOrPet || _hadronox.IsTargetingMyPartyMember, () => _hadronox, () => StyxWoW.Me.Location, () => trashTankSpot, 10)
-                );
+                            ctx => !_hadronox.TaggedByMe,
+                            new PrioritySelector(
+                                ScriptHelpers.CreatePullNpcToLocation(
+                                    ctx => trash != null && trash != _hadronox,
+                                    ctx => (Targeting.Instance.FirstUnit == null || Targeting.Instance.FirstUnit.DistanceSqr > 20 * 20) && trash != null,
+                                    () => trash,
+                                    () => trashTankSpot,
+                                    () => trashTankSpot,
+                                    10),
+                                new Decorator(
+                                    ctx => StyxWoW.Me.Location.DistanceSqr(trashTankSpot) > 25 * 25,
+                                    new Action(ctx => ScriptHelpers.ControlledMoveTo(trashTankSpot)))
+                                )),
+                        ScriptHelpers.CreatePullNpcToLocation(
+                            ctx => _hadronox != null,
+                            ctx => _hadronox.IsTargetingMeOrPet || _hadronox.IsTargetingMyPartyMember,
+                            () => _hadronox,
+                            () => StyxWoW.Me.Location,
+                            () => trashTankSpot,
+                            10))));
         }
 
         WoWUnit _anubarak;

@@ -102,7 +102,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         private const float BacklineCombatRangeRanged = 34.0f;
         private const float BacklineCombatRangeHealer = 35.0f;
         private const long PullCommitTimeoutMs = 10000L;
-        private const float PullGatherDistanceHysteresis = 4.0f;
+        private const float PullGatherDistanceHysteresis = SquadCoordinatorService.PullGatherDistanceHysteresis;
         private const long PullGatherMinimumHoldMs = 3000L;
         private long _pullGatherReadySinceUtcMs;
         private const float PullCommitMaxTargetDistance = 60.0f;
@@ -114,6 +114,8 @@ namespace CopilotBuddy.Bots.PartyGrind
         internal const long DungeonAdvanceBlockMaxMs = 8000L;
         internal const long DungeonCorridorInactivityResetMs = 5000L;
         private const long DungeonForcedStepMaxMs = 8000L;
+        private const long DungeonForcedStepFallingMaxMs = 20000L;
+        internal const float DeepVerticalDropMaxDelta = 450f;
         private const long DungeonAdvancePathRefreshMs = 500L;
         private const float RestThreatRadius = 15f;
         private const float RestMeleeThreatRadius = 10f;
@@ -243,6 +245,22 @@ namespace CopilotBuddy.Bots.PartyGrind
         private uint _lastFailedAdvanceMapId;
         private long _lastFailedAdvanceUtcMs;
         private WoWPoint _lastFailedAdvanceLocation = WoWPoint.Zero;
+        private uint _lastIssuedDungeonStepMapId;
+        private WoWPoint _lastIssuedDungeonStep = WoWPoint.Zero;
+        private WoWPoint _lastIssuedDungeonStepObjective = WoWPoint.Zero;
+        private long _lastIssuedDungeonStepUtcMs;
+        private WoWPoint _activeDownhillRecoveryTarget = WoWPoint.Zero;
+        private long _activeDownhillRecoveryStartedUtcMs;
+        private long _activeDownhillRecoveryLastProgressUtcMs;
+        private float _activeDownhillRecoveryBestDist = float.MaxValue;
+        private long _lastDownhillRecoveryAttemptUtcMs;
+        private string _lastMidDropRejectLogReason = string.Empty;
+        private long _lastMidDropRejectLogUtcMs;
+        private string _lastDownhillRejectLogReason = string.Empty;
+        private long _lastDownhillRejectLogUtcMs;
+        private string _lastFollowerDownhillRejectLogReason = string.Empty;
+        private long _lastFollowerDownhillRejectLogUtcMs;
+        private long _lastPreserveDropStepLogUtcMs;
         private float? _previousCtmTurnSpeed;
         private bool _hasSavedCtmTurnSpeed;
         private static readonly DiagnosticThrottle DeadBossLootDiagnostic = new(10000L);
@@ -475,6 +493,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             _lastMapChangeUtcMs = 0;
             ResetDungeonCorridorBlock();
             ClearDungeonForcedStep();
+            ResetDungeonDownhillRecovery(clearLastStep: true);
             ResetDungeonStepFailures();
             ClearDungeonAdvanceCache();
             ResetDungeonFollowHold();
@@ -567,6 +586,7 @@ namespace CopilotBuddy.Bots.PartyGrind
             Cleanup(() => { _partySync.DetachEvents(); });
             Cleanup(() => { StopIpc(); });
             Cleanup(() => { StopActiveDropJump(); });
+            Cleanup(() => { ResetDungeonDownhillRecovery(clearLastStep: true); });
             Cleanup(() => { SquadOverlay.Detach(); });
             Cleanup(() =>
             {
@@ -591,6 +611,7 @@ namespace CopilotBuddy.Bots.PartyGrind
         public override void OnPaused()
         {
             StopActiveDropJump();
+            ResetDungeonDownhillRecovery(clearLastStep: true);
             ClearPendingLootState();
             _dungeon.ClearExitProgressTracking();
             SquadContext.IsManuallyPaused = true;
@@ -623,7 +644,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                     StyxWoW.Me.Rotation,
                     now,
                     localTownRunRequest: GetLocalTownRunRequest(),
-                    instanceResetGeneration: _dungeon.InstanceResetGeneration);
+                    instanceResetGeneration: _dungeon.InstanceResetGeneration,
+                    leaderIsFalling: StyxWoW.Me.IsFalling);
                 SquadContext.UpdateLeaderState(leaderState);
                 _ipcServer.BroadcastLeaderState(leaderState, populateRoster: false);
             }
@@ -897,7 +919,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 hourlyInstancesRunCount: hourlyResets,
                 lockoutRemainingSeconds: lockoutRem,
                 resolveDungeon: level => _dungeon.CaptureSnapshot(settings, snapshots, level, now),
-                combatTickGauntletOnly: combatTickGauntletOnly);
+                combatTickGauntletOnly: combatTickGauntletOnly,
+                leaderIsFalling: StyxWoW.Me?.IsFalling == true);
 
             UpdateCoordinatorTargets(now, leaderState);
             leaderState.FocusTargetGuid = _currentFocusGuid;
@@ -2250,7 +2273,442 @@ namespace CopilotBuddy.Bots.PartyGrind
             _dungeonForcedStepBypassTrashGrace = bypassTrashGrace;
             _dungeonForcedStepBypassIdleHostileVeto = bypassIdleHostileVeto;
             _dungeonForcedStepMovePrecision = stepPrecision;
+            _lastIssuedDungeonStepMapId = me.MapId;
+            _lastIssuedDungeonStep = step;
+            _lastIssuedDungeonStepObjective = objective;
+            _lastIssuedDungeonStepUtcMs = nowUtcMs;
             return result;
+        }
+
+        private void ResetDungeonDownhillRecovery(bool clearLastStep)
+        {
+            _activeDownhillRecoveryTarget = WoWPoint.Zero;
+            _activeDownhillRecoveryStartedUtcMs = 0L;
+            _activeDownhillRecoveryLastProgressUtcMs = 0L;
+            _activeDownhillRecoveryBestDist = float.MaxValue;
+            if (clearLastStep)
+            {
+                _lastIssuedDungeonStepMapId = 0U;
+                _lastIssuedDungeonStep = WoWPoint.Zero;
+                _lastIssuedDungeonStepObjective = WoWPoint.Zero;
+                _lastIssuedDungeonStepUtcMs = 0L;
+            }
+        }
+
+        internal static bool ShouldAllowForcedStepPathUnavailableMidDrop(
+            WoWPoint currentLocation,
+            WoWPoint activeStep,
+            SquadTankBridge.TankMoveBlockReason blockReason,
+            bool hasActivePath,
+            bool remainingPathSafeFromIdleHostiles,
+            bool isFalling = false)
+        {
+            if (blockReason != SquadTankBridge.TankMoveBlockReason.PathUnavailable ||
+                !hasActivePath ||
+                !remainingPathSafeFromIdleHostiles)
+                return false;
+            float minDrop = isFalling ? 1.5f : 3.5f;
+            float maxDrop = isFalling ? DeepVerticalDropMaxDelta : 15f;
+            float drop = currentLocation.Z - activeStep.Z;
+            return drop >= minDrop && drop <= maxDrop && currentLocation.Distance2D(activeStep) <= 20f;
+        }
+
+        internal static bool ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+            WoWPoint nextDungeonPt,
+            WoWPoint forcedStep,
+            WoWPoint forcedStepObjective,
+            WoWPoint unreachableBossObjective,
+            WoWPoint currentLocation,
+            bool isFalling,
+            bool hasRecentBlacklist)
+        {
+            if (hasRecentBlacklist ||
+                nextDungeonPt != WoWPoint.Zero ||
+                unreachableBossObjective == WoWPoint.Zero ||
+                forcedStep == WoWPoint.Zero ||
+                forcedStepObjective == WoWPoint.Zero)
+                return false;
+            if (forcedStepObjective.Distance(unreachableBossObjective) > 1.0f)
+                return false;
+            float drop = currentLocation.Z - forcedStep.Z;
+            if (isFalling)
+                return drop <= DeepVerticalDropMaxDelta;
+            return drop >= 1.5f && drop <= 15f && currentLocation.Distance2D(forcedStep) <= 20f;
+        }
+
+        internal static WoWPoint TrySelectVerticalDropVertex(
+            WoWPoint origin,
+            IReadOnlyList<WoWPoint> path,
+            int firstOverBudgetIndex,
+            Func<WoWPoint, bool> isEligible,
+            float minDropDelta = 3.5f,
+            float maxDropDelta = DeepVerticalDropMaxDelta,
+            float maxHorizontalDistance = 20f)
+        {
+            if (origin == WoWPoint.Zero || path == null || path.Count == 0 || firstOverBudgetIndex < 0)
+                return WoWPoint.Zero;
+
+            int checkedVertices = 0;
+            for (int i = firstOverBudgetIndex; i < path.Count && checkedVertices < 2; i++)
+            {
+                WoWPoint wp = path[i];
+                if (wp == WoWPoint.Zero)
+                    continue;
+                checkedVertices++;
+                float drop = origin.Z - wp.Z;
+                if (drop < minDropDelta || drop > maxDropDelta)
+                    continue;
+                if (origin.Distance2D(wp) > maxHorizontalDistance)
+                    continue;
+                if (isEligible(wp))
+                    return wp;
+            }
+            return WoWPoint.Zero;
+        }
+
+        internal static WoWPoint SelectFollowerDownhillBreadcrumb(
+            WoWPoint meLocation,
+            WoWPoint targetLocation,
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            uint mapId,
+            long nowUtcMs,
+            Func<WoWPoint, bool> isEligible,
+            long maxAgeMs = ClearedCorridorBreadcrumbMaxAgeMs,
+            float minDropDelta = 1.5f,
+            float maxDropDelta = 15f,
+            float maxHorizontalDistance = 20f)
+        {
+            if (meLocation == WoWPoint.Zero || targetLocation == WoWPoint.Zero || breadcrumbs == null || breadcrumbs.Count == 0)
+                return WoWPoint.Zero;
+
+            int latestGeneration = int.MinValue;
+            for (int i = 0; i < breadcrumbs.Count; i++)
+            {
+                SquadBreadcrumb bc = breadcrumbs[i];
+                if (bc.MapId == mapId && bc.RouteGeneration > latestGeneration)
+                    latestGeneration = bc.RouteGeneration;
+            }
+            if (latestGeneration == int.MinValue)
+                return WoWPoint.Zero;
+
+            float meToTarget = meLocation.Distance(targetLocation);
+            var candidates = new List<(WoWPoint Point, float Dist)>();
+            for (int i = 0; i < breadcrumbs.Count; i++)
+            {
+                SquadBreadcrumb bc = breadcrumbs[i];
+                if (bc.MapId != mapId || bc.RouteGeneration != latestGeneration)
+                    continue;
+                if (bc.TimestampUtcMs > 0L && nowUtcMs > bc.TimestampUtcMs &&
+                    nowUtcMs - bc.TimestampUtcMs > maxAgeMs)
+                    continue;
+                var pt = new WoWPoint(bc.X, bc.Y, bc.Z);
+                float drop = meLocation.Z - pt.Z;
+                if (drop < minDropDelta || drop > maxDropDelta)
+                    continue;
+                if (meLocation.Distance2D(pt) > maxHorizontalDistance)
+                    continue;
+                float dist = meLocation.Distance(pt);
+                if (dist <= 2.0f)
+                    continue;
+                if (pt.Distance(targetLocation) >= meToTarget)
+                    continue;
+                candidates.Add((pt, dist));
+            }
+
+            candidates.Sort((a, b) => a.Dist.CompareTo(b.Dist));
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (isEligible(candidates[i].Point))
+                    return candidates[i].Point;
+            }
+            return WoWPoint.Zero;
+        }
+
+        internal static bool CanFallBackToClickToMoveDownhill(float dropDelta) =>
+            dropDelta >= 1.5f && dropDelta < 3.5f;
+
+        private static bool IsRecoveryLegSafeFromIdleHostiles(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint> path,
+            WoWPoint? landingPoint = null) =>
+            IsRecoveryLegSafeFromIdleHostiles(from, path, out _, landingPoint);
+
+        private static bool IsRecoveryLegSafeFromIdleHostiles(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint> path,
+            out string? blockerDiag,
+            WoWPoint? landingPoint = null)
+        {
+            blockerDiag = null;
+            if (path.Count == 0)
+            {
+                blockerDiag = "empty-path";
+                return false;
+            }
+            var idleUnits = SquadTankBridge.GetIdleHostileUnits(
+                0UL,
+                0UL,
+                SquadTankBridge.ShouldExcludeIdleUnitFromTankMoveSafety("advance", isRegeneratingFrayer: true));
+            float clearance = SquadTankBridge.GetTankMoveClearance("advance");
+            foreach (var unit in idleUnits)
+            {
+                if (!SquadTankBridge.IsPathSafeFromSingleHostile(from, path, unit.Location, clearance))
+                {
+                    blockerDiag = $"{unit.Name}:{unit.Entry}@{unit.Location} dist2d={from.Distance2D(unit.Location):F1} dz={unit.Location.Z - from.Z:F1} mode=path";
+                    return false;
+                }
+                if (landingPoint.HasValue &&
+                    !SquadTankBridge.IsPointSafeFromSingleHostile(landingPoint.Value, unit.Location, clearance, from))
+                {
+                    blockerDiag = $"{unit.Name}:{unit.Entry}@{unit.Location} dist2d={landingPoint.Value.Distance2D(unit.Location):F1} dz={unit.Location.Z - landingPoint.Value.Z:F1} mode=landing";
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal static bool EvaluateStrandedDownhillEligibility(
+            uint mapId,
+            WoWPoint currentLocation,
+            uint lastStepMapId,
+            WoWPoint lastStep,
+            WoWPoint lastStepObjective,
+            WoWPoint unreachableObjective,
+            long lastStepIssuedUtcMs,
+            long nowUtcMs,
+            long lastAttemptUtcMs,
+            out string rejectReason,
+            long maxAgeMs = 60000L,
+            long cooldownMs = 8000L)
+        {
+            if (lastStep == WoWPoint.Zero)
+            {
+                rejectReason = "no-last-step";
+                return false;
+            }
+            if (lastStepMapId != mapId || unreachableObjective == WoWPoint.Zero)
+            {
+                rejectReason = "wrong-map";
+                return false;
+            }
+            if (lastStepObjective == WoWPoint.Zero || lastStepObjective.Distance(unreachableObjective) > 1.0f)
+            {
+                rejectReason = "objective-mismatch";
+                return false;
+            }
+            if (lastStepIssuedUtcMs <= 0L || nowUtcMs < lastStepIssuedUtcMs || nowUtcMs - lastStepIssuedUtcMs > maxAgeMs)
+            {
+                rejectReason = "expired";
+                return false;
+            }
+            if (lastAttemptUtcMs > 0L && nowUtcMs - lastAttemptUtcMs < cooldownMs)
+            {
+                rejectReason = "cooldown";
+                return false;
+            }
+            float drop = currentLocation.Z - lastStep.Z;
+            if (drop < 1.5f || drop > 15f)
+            {
+                rejectReason = "dz-out-of-range";
+                return false;
+            }
+            if (currentLocation.Distance2D(lastStep) > 20f)
+            {
+                rejectReason = "dist2d-too-far";
+                return false;
+            }
+            if (currentLocation.Distance(lastStep) <= 2.0f)
+            {
+                rejectReason = "too-close";
+                return false;
+            }
+            rejectReason = "ok";
+            return true;
+        }
+
+        internal static bool CanAttemptStrandedDownhillStepRecovery(
+            uint mapId,
+            WoWPoint currentLocation,
+            uint lastStepMapId,
+            WoWPoint lastStep,
+            WoWPoint lastStepObjective,
+            WoWPoint unreachableObjective,
+            long lastStepIssuedUtcMs,
+            long nowUtcMs,
+            long lastAttemptUtcMs,
+            long maxAgeMs = 60000L,
+            long cooldownMs = 8000L) =>
+            EvaluateStrandedDownhillEligibility(
+                mapId,
+                currentLocation,
+                lastStepMapId,
+                lastStep,
+                lastStepObjective,
+                unreachableObjective,
+                lastStepIssuedUtcMs,
+                nowUtcMs,
+                lastAttemptUtcMs,
+                out _,
+                maxAgeMs,
+                cooldownMs);
+
+        private void LogThrottledMidDropReject(string reason, long nowUtcMs, string format, params object[] args)
+        {
+            if (reason == _lastMidDropRejectLogReason && nowUtcMs - _lastMidDropRejectLogUtcMs < 2000L)
+                return;
+            _lastMidDropRejectLogReason = reason;
+            _lastMidDropRejectLogUtcMs = nowUtcMs;
+            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(format, args));
+        }
+
+        private void LogThrottledDownhillReject(string reason, long nowUtcMs, string format, params object[] args)
+        {
+            if (reason == _lastDownhillRejectLogReason && nowUtcMs - _lastDownhillRejectLogUtcMs < 2000L)
+                return;
+            _lastDownhillRejectLogReason = reason;
+            _lastDownhillRejectLogUtcMs = nowUtcMs;
+            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(format, args));
+        }
+
+        private void LogThrottledFollowerDownhillReject(string reason, long nowUtcMs, string format, params object[] args)
+        {
+            if (reason == _lastFollowerDownhillRejectLogReason && nowUtcMs - _lastFollowerDownhillRejectLogUtcMs < 2000L)
+                return;
+            _lastFollowerDownhillRejectLogReason = reason;
+            _lastFollowerDownhillRejectLogUtcMs = nowUtcMs;
+            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(format, args));
+        }
+
+        private bool TryTickActiveDownhillRecovery(LocalPlayer me, long now)
+        {
+            if (_activeDownhillRecoveryTarget == WoWPoint.Zero)
+                return false;
+
+            if (me.Combat || !me.IsAlive || me.IsGhost)
+            {
+                ResetDungeonDownhillRecovery(clearLastStep: false);
+                return false;
+            }
+
+            float downDist = me.Location.Distance(_activeDownhillRecoveryTarget);
+            if (downDist <= 2.5f || me.Location.Z <= _activeDownhillRecoveryTarget.Z + 1.0f)
+            {
+                if (me.IsMoving)
+                    WoWMovement.MoveStop();
+                ResetDungeonDownhillRecovery(clearLastStep: true);
+                return true;
+            }
+            if (now - _activeDownhillRecoveryStartedUtcMs >= 4000L ||
+                now - _activeDownhillRecoveryLastProgressUtcMs >= 3000L)
+            {
+                if (me.IsMoving)
+                    WoWMovement.MoveStop();
+                ResetDungeonDownhillRecovery(clearLastStep: true);
+                return true;
+            }
+            if (downDist <= _activeDownhillRecoveryBestDist - 0.5f)
+            {
+                _activeDownhillRecoveryBestDist = downDist;
+                _activeDownhillRecoveryLastProgressUtcMs = now;
+            }
+            if (!me.IsMoving)
+                WoWMovement.ClickToMove(_activeDownhillRecoveryTarget);
+            return true;
+        }
+
+        private bool TryAttemptFollowerBreadcrumbDownhillRecovery(
+            LocalPlayer me,
+            WoWPoint tankLocation,
+            IReadOnlyList<SquadBreadcrumb>? breadcrumbs,
+            Func<WoWPoint, bool> isSafePoint,
+            long wallClockNowUtcMs,
+            long now)
+        {
+            if (_lastDownhillRecoveryAttemptUtcMs > 0L && now - _lastDownhillRecoveryAttemptUtcMs < 8000L)
+                return false;
+
+            WoWPoint resolvedTarget = WoWPoint.Zero;
+            string lastSnapDiag = "-";
+            string lastBlockerDiag = "-";
+            string lastRejectReason = "no-breadcrumb-candidate";
+            WoWPoint picked = SelectFollowerDownhillBreadcrumb(
+                me.Location,
+                tankLocation,
+                breadcrumbs,
+                me.MapId,
+                wallClockNowUtcMs,
+                bc =>
+                {
+                    if (!global::Styx.Logic.Pathing.DefaultStuckHandler.TrySnapPointToMesh(
+                            bc, 0.5f, 3.5f, 1.5f, out WoWPoint snapped, out string snapDiag))
+                    {
+                        lastSnapDiag = snapDiag;
+                        lastRejectReason = "snap-failed";
+                        return false;
+                    }
+                    lastSnapDiag = snapDiag;
+                    float snappedDz = me.Location.Z - snapped.Z;
+                    if (snappedDz < 1.5f || snappedDz > 15f)
+                    {
+                        lastRejectReason = "snapped-dz-out-of-range";
+                        return false;
+                    }
+                    if (me.Location.Distance2D(snapped) > 20f || me.Location.Distance(snapped) <= 2.0f)
+                    {
+                        lastRejectReason = "snapped-dist-out-of-range";
+                        return false;
+                    }
+                    if (!Navigator.CanNavigateFully(snapped, tankLocation))
+                    {
+                        lastRejectReason = "tank-not-navigable";
+                        return false;
+                    }
+                    if (!isSafePoint(snapped))
+                    {
+                        lastRejectReason = "unsafe-point";
+                        return false;
+                    }
+                    if (!IsRecoveryLegSafeFromIdleHostiles(me.Location, new[] { snapped }, out string? blockerDiag, snapped))
+                    {
+                        lastBlockerDiag = blockerDiag ?? "-";
+                        lastRejectReason = "idle-hostile";
+                        return false;
+                    }
+                    resolvedTarget = snapped;
+                    return true;
+                });
+
+            if (picked == WoWPoint.Zero || resolvedTarget == WoWPoint.Zero)
+            {
+                LogThrottledFollowerDownhillReject(
+                    lastRejectReason,
+                    now,
+                    "[Dungeon Diagnostic] follower-downhill-reject character={0} reason={1} pos={2} tank={3} snapDiag={4} blocker={5}",
+                    me.Name ?? string.Empty, lastRejectReason, me.Location, tankLocation, lastSnapDiag, lastBlockerDiag);
+                return false;
+            }
+
+            float resolvedDz = me.Location.Z - resolvedTarget.Z;
+            if (resolvedDz >= 3.5f)
+            {
+                if (!me.IsFalling && !me.IsSwimming)
+                    _lastDownhillRecoveryAttemptUtcMs = now;
+                return TryStartValidatedDropJump(me, resolvedTarget, "follower-breadcrumb-drop");
+            }
+            if (CanFallBackToClickToMoveDownhill(resolvedDz))
+            {
+                _lastDownhillRecoveryAttemptUtcMs = now;
+                _activeDownhillRecoveryTarget = resolvedTarget;
+                _activeDownhillRecoveryStartedUtcMs = now;
+                _activeDownhillRecoveryLastProgressUtcMs = now;
+                _activeDownhillRecoveryBestDist = me.Location.Distance(resolvedTarget);
+                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                    "[Dungeon Diagnostic] follower-downhill-recovery character={0} pos={1} target={2} dz={3:F1} dist2d={4:F1} snapDiag={5}",
+                    me.Name ?? string.Empty, me.Location, resolvedTarget, resolvedDz, me.Location.Distance2D(resolvedTarget), lastSnapDiag));
+                WoWMovement.ClickToMove(resolvedTarget);
+                return true;
+            }
+            return false;
         }
 
         private bool DungeonForcedStepActive(ulong leaderGuid, long nowUtcMs)
@@ -2263,9 +2721,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                 ? _dungeonForcedStepMovePrecision
                 : DungeonForcedStepArrivalDistance;
             bool arrived = me != null && HasReachedDungeonStep(me.Location, _dungeonForcedStep, arrivalDist, _dungeonForcedStepObjective);
+            long maxStepMs = me != null && me.IsFalling ? DungeonForcedStepFallingMaxMs : DungeonForcedStepMaxMs;
             bool stale = me == null ||
                          leaderGuid != _dungeonForcedStepLeaderGuid ||
-                         nowUtcMs - _dungeonForcedStepIssuedUtcMs > DungeonForcedStepMaxMs ||
+                         nowUtcMs - _dungeonForcedStepIssuedUtcMs > maxStepMs ||
                          arrived;
             if (!stale)
                 return true;
@@ -2541,7 +3000,8 @@ namespace CopilotBuddy.Bots.PartyGrind
             Func<WoWPoint, bool> canNavigate,
             long cooldownMs = 8000L,
             float minDistanceYards = 10f,
-            WoWPoint? failedLocation = null)
+            WoWPoint? failedLocation = null,
+            bool preferClosest = false)
         {
             if (meLocation == WoWPoint.Zero || recentOrigins == null || recentOrigins.Count == 0)
                 return WoWPoint.Zero;
@@ -2552,7 +3012,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 ? failedLocation.Value
                 : meLocation;
             WoWPoint best = WoWPoint.Zero;
-            float bestDist = -1f;
+            float bestDist = preferClosest ? float.MaxValue : -1f;
             for (int i = 0; i < recentOrigins.Count; i++)
             {
                 WoWPoint candidate = recentOrigins[i];
@@ -2561,7 +3021,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                 float distFromAnchor = anchor.Distance(candidate);
                 if (distFromAnchor < minDistanceYards)
                     continue;
-                if (distFromAnchor <= bestDist)
+                if (preferClosest ? distFromAnchor >= bestDist : distFromAnchor <= bestDist)
                     continue;
                 if (canNavigate(candidate))
                 {
@@ -6587,6 +7047,29 @@ namespace CopilotBuddy.Bots.PartyGrind
             return candidate == offsetFollowPos ? leaderPos : candidate;
         }
 
+        internal static bool ShouldSkipHardBacktrackWhileFalling(bool isDungeon, bool isFalling) =>
+            isDungeon && isFalling;
+
+        internal static WoWPoint SelectSafePartialFollowDestination(
+            WoWPoint origin,
+            IReadOnlyList<WoWPoint> rawPath,
+            WoWPoint tankLocation,
+            float distanceToTank,
+            float gatherLimit,
+            Func<WoWPoint, bool> isCandidateUsable)
+        {
+            if (distanceToTank <= gatherLimit || rawPath == null || rawPath.Count < 2 || tankLocation == WoWPoint.Zero)
+                return WoWPoint.Zero;
+
+            return SquadDungeonService.ResolveSafePartialAdvanceStep(
+                origin,
+                rawPath as WoWPoint[] ?? rawPath.ToArray(),
+                tankLocation,
+                isCandidateUsable,
+                minProgressYards: 2.0f,
+                sampleIntervalYards: 2.0f);
+        }
+
         internal static WoWPoint SelectDungeonTankFollowDestination(
             WoWPoint currentLocation,
             WoWPoint tankLocation,
@@ -7986,6 +8469,8 @@ namespace CopilotBuddy.Bots.PartyGrind
                 // 1. Hard backtrack toward lagging squadmate if > HardBacktrackDistance.
                 if (_coordinator.IsHardBacktracking && leader?.Members != null)
                 {
+                    if (ShouldSkipHardBacktrackWhileFalling(isDungeon, me.IsFalling))
+                        return RunStatus.Success;
                     _pullGatherReadySinceUtcMs = 0L;
                     var trailing = leader.Members
                         .Where(m => m.IsConnected && !m.IsDead && !m.IsGhost && m.MapId == me.MapId)
@@ -8278,10 +8763,36 @@ namespace CopilotBuddy.Bots.PartyGrind
                     if (isDungeon && TryTickActiveDropJump(me))
                         return RunStatus.Success;
                     WoWPoint nextDungeonPt = _dungeon.ComputeLeaderNextDungeonPoint();
+                    ulong leaderGuid = leader?.LeaderGuid ?? 0UL;
+                    if (nextDungeonPt == WoWPoint.Zero)
+                    {
+                        bool hasRecentUnreachableBlacklist = _lastUnreachableBlacklistMapId == me.MapId &&
+                            now - _lastUnreachableBlacklistUtcMs <= 60000L;
+                        WoWPoint preservedBossObj = !hasRecentUnreachableBlacklist
+                            ? _dungeon.GetUnreachableCurrentBossProfileLocation(me.MapId)
+                            : WoWPoint.Zero;
+                        if (ShouldPreserveForcedStepObjectiveDuringUnreachableDrop(
+                                nextDungeonPt,
+                                _dungeonForcedStep,
+                                _dungeonForcedStepObjective,
+                                preservedBossObj,
+                                me.Location,
+                                me.IsFalling,
+                                hasRecentUnreachableBlacklist) &&
+                            DungeonForcedStepActive(leaderGuid, now))
+                        {
+                            nextDungeonPt = preservedBossObj;
+                            if (now - _lastPreserveDropStepLogUtcMs >= 2000L)
+                            {
+                                _lastPreserveDropStepLogUtcMs = now;
+                                DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=preserve-drop-step position={0} step={1} objective={2} falling={3} dz={4:F1}",
+                                    me.Location, _dungeonForcedStep, preservedBossObj, me.IsFalling, me.Location.Z - _dungeonForcedStep.Z));
+                            }
+                        }
+                    }
                     _diagnosticBranch = nextDungeonPt == WoWPoint.Zero ? "travel-no-objective" : "travel-objective";
                     if (nextDungeonPt != WoWPoint.Zero && me.Location.Distance(nextDungeonPt) > SquadDungeonService.HotspotArrivalDistance)
                     {
-                        ulong leaderGuid = leader?.LeaderGuid ?? 0UL;
                         SyncDungeonForcedStepObjective(nextDungeonPt);
                         var trashPoints = CollectDungeonTrashPoints(me.Location, DungeonTrashScanRadius);
 
@@ -8317,46 +8828,98 @@ namespace CopilotBuddy.Bots.PartyGrind
                                     me.Location, activeStep, nextDungeonPt, trashPoints.Count));
                                 _dungeonForcedStepBypassTrashGrace = true;
                             }
+                            bool midDropAllowed = false;
                             if ((graceExpired || _dungeonForcedStepBypassTrashGrace) &&
                                 !_dungeonForcedStepBypassIdleHostileVeto &&
                                 !SquadTankBridge.EvaluateSafeTankMove(activeStep, 0UL, "advance", out var forcedBlockReason))
                             {
-                                _dungeonForcedStepWasHeldForTrash = true;
-                                _dungeonForcedStepIssuedUtcMs = now;
-                                if (_dungeonAdvanceForcedSafetyBlockedStep != activeStep)
+                                bool navDestMatchesActiveStep = Navigator.Destination != WoWPoint.Zero &&
+                                    Navigator.Destination.Distance(activeStep) <= 1f;
+                                bool hasActiveStepPath = Navigator.HasActivePath && navDestMatchesActiveStep;
+                                bool effectiveHasActivePath = hasActiveStepPath || (me.IsFalling && navDestMatchesActiveStep);
+                                WoWPoint[] remainingActivePath = hasActiveStepPath
+                                    ? Navigator.GetRemainingNavPath()
+                                    : Array.Empty<WoWPoint>();
+                                string? midDropBlockerDiag = null;
+                                bool remainingPathSafe = false;
+                                if (forcedBlockReason == SquadTankBridge.TankMoveBlockReason.PathUnavailable &&
+                                    effectiveHasActivePath &&
+                                    ShouldAllowForcedStepPathUnavailableMidDrop(me.Location, activeStep, forcedBlockReason, effectiveHasActivePath, remainingPathSafeFromIdleHostiles: true, isFalling: me.IsFalling))
                                 {
-                                    _dungeonAdvanceForcedSafetyBlockedStep = activeStep;
-                                    _dungeonAdvanceForcedSafetyBlockedSinceUtcMs = 0;
-                                }
-                                bool bypassedIdleVeto = false;
-                                if (forcedBlockReason == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
-                                {
-                                    if (ShouldForcePastPostGraceIdleHostileBlock(
-                                        _currentFocusGuid != 0,
-                                        me.Combat,
-                                        Navigator.CanNavigateFully(me.Location, activeStep),
+                                    WoWPoint[] safetyLeg = remainingActivePath.Length > 0
+                                        ? remainingActivePath
+                                        : new[] { activeStep };
+                                    remainingPathSafe = IsRecoveryLegSafeFromIdleHostiles(
+                                        me.Location,
+                                        safetyLeg,
+                                        out midDropBlockerDiag,
+                                        remainingActivePath.Length > 0 ? (WoWPoint?)null : activeStep);
+                                    midDropAllowed = ShouldAllowForcedStepPathUnavailableMidDrop(
+                                        me.Location,
+                                        activeStep,
                                         forcedBlockReason,
-                                        ref _dungeonAdvanceForcedSafetyBlockedSinceUtcMs,
-                                        now))
+                                        effectiveHasActivePath,
+                                        remainingPathSafe,
+                                        isFalling: me.IsFalling);
+                                }
+                                if (!midDropAllowed)
+                                {
+                                    float midDropDz = me.Location.Z - activeStep.Z;
+                                    float midDropDist2D = me.Location.Distance2D(activeStep);
+                                    float maxMidDrop = me.IsFalling ? DeepVerticalDropMaxDelta : 15f;
+                                    if (forcedBlockReason == SquadTankBridge.TankMoveBlockReason.PathUnavailable &&
+                                        midDropDz >= 1.5f &&
+                                        midDropDz <= maxMidDrop &&
+                                        midDropDist2D <= 20f)
                                     {
-                                        _dungeonForcedStepBypassIdleHostileVeto = true;
-                                        _dungeonForcedStepLastProgressUtcMs = now;
-                                        bypassedIdleVeto = true;
-                                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=force-bypass reason=forced-step-idle-hold-expired position={0} step={1} objective={2}",
-                                            me.Location, activeStep, nextDungeonPt));
+                                        string rejectReason = !effectiveHasActivePath
+                                            ? "no-active-path"
+                                            : (!ShouldAllowForcedStepPathUnavailableMidDrop(me.Location, activeStep, forcedBlockReason, effectiveHasActivePath, remainingPathSafeFromIdleHostiles: true, isFalling: me.IsFalling)
+                                                ? "drop-out-of-range"
+                                                : "idle-hostile-unsafe");
+                                        LogThrottledMidDropReject(
+                                            rejectReason,
+                                            now,
+                                            "[Dungeon Tank Decision] advance=mid-drop-reject reason={0} from={1} activeStep={2} dz={3:F1} dist2d={4:F1} falling={5} hasActivePath={6} navDestMatch={7} remainingPts={8} bypassTrash={9} blocker={10}",
+                                            rejectReason, me.Location, activeStep, midDropDz, midDropDist2D, me.IsFalling, hasActiveStepPath, navDestMatchesActiveStep, remainingActivePath.Length, _dungeonForcedStepBypassTrashGrace, midDropBlockerDiag ?? "-");
                                     }
-                                }
-                                else if (IsPostGraceAdvanceHoldStalled(ref _dungeonAdvanceForcedSafetyBlockedSinceUtcMs, now))
-                                {
-                                    HandleFailedDungeonStep(activeStep, nextDungeonPt, me.MapId, now);
-                                    return RunStatus.Success;
-                                }
+                                    _dungeonForcedStepWasHeldForTrash = true;
+                                    _dungeonForcedStepIssuedUtcMs = now;
+                                    if (_dungeonAdvanceForcedSafetyBlockedStep != activeStep)
+                                    {
+                                        _dungeonAdvanceForcedSafetyBlockedStep = activeStep;
+                                        _dungeonAdvanceForcedSafetyBlockedSinceUtcMs = 0;
+                                    }
+                                    bool bypassedIdleVeto = false;
+                                    if (forcedBlockReason == SquadTankBridge.TankMoveBlockReason.IdleHostileOnPath)
+                                    {
+                                        if (ShouldForcePastPostGraceIdleHostileBlock(
+                                            _currentFocusGuid != 0,
+                                            me.Combat,
+                                            Navigator.CanNavigateFully(me.Location, activeStep),
+                                            forcedBlockReason,
+                                            ref _dungeonAdvanceForcedSafetyBlockedSinceUtcMs,
+                                            now))
+                                        {
+                                            _dungeonForcedStepBypassIdleHostileVeto = true;
+                                            _dungeonForcedStepLastProgressUtcMs = now;
+                                            bypassedIdleVeto = true;
+                                            DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=force-bypass reason=forced-step-idle-hold-expired position={0} step={1} objective={2}",
+                                                me.Location, activeStep, nextDungeonPt));
+                                        }
+                                    }
+                                    else if (IsPostGraceAdvanceHoldStalled(ref _dungeonAdvanceForcedSafetyBlockedSinceUtcMs, now))
+                                    {
+                                        HandleFailedDungeonStep(activeStep, nextDungeonPt, me.MapId, now);
+                                        return RunStatus.Success;
+                                    }
 
-                                if (!bypassedIdleVeto)
-                                {
-                                    if (me.IsMoving)
-                                        WoWMovement.MoveStop();
-                                    return RunStatus.Success;
+                                    if (!bypassedIdleVeto)
+                                    {
+                                        if (me.IsMoving)
+                                            WoWMovement.MoveStop();
+                                        return RunStatus.Success;
+                                    }
                                 }
                             }
                             _dungeonAdvanceForcedSafetyBlockedStep = WoWPoint.Zero;
@@ -8402,6 +8965,18 @@ namespace CopilotBuddy.Bots.PartyGrind
 
                                 if (activeResult == MoveResult.PathGenerationFailed || activeResult == MoveResult.Failed || stalled)
                                 {
+                                    if (midDropAllowed &&
+                                        me.IsFalling &&
+                                        (activeResult == MoveResult.PathGenerationFailed || activeResult == MoveResult.Failed))
+                                    {
+                                        return RunStatus.Success;
+                                    }
+                                    if ((activeResult == MoveResult.PathGenerationFailed || activeResult == MoveResult.Failed) &&
+                                        !_dungeon.IsDungeonNavigationPointBlacklisted(me.MapId, activeStep, now) &&
+                                        TryStartValidatedDropJump(me, activeStep, "forced-step-drop"))
+                                    {
+                                        return RunStatus.Success;
+                                    }
                                     HandleFailedDungeonStep(activeStep, nextDungeonPt, me.MapId, now);
                                 }
                                 return RunStatus.Success;
@@ -8502,6 +9077,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         if (!primaryStepUsable)
                         {
                             WoWPoint fallbackPolyStep = WoWPoint.Zero;
+                            int firstOverBudgetIndex = -1;
                             if (_cachedDungeonAdvancePath.Length > 0)
                             {
                                 WoWPoint cursor = me.Location;
@@ -8515,7 +9091,10 @@ namespace CopilotBuddy.Bots.PartyGrind
                                     cumulativePolyDist += cursor.Distance(wp);
                                     cursor = wp;
                                     if (cumulativePolyDist > SquadDungeonService.DungeonAdvanceStepDistance)
+                                    {
+                                        firstOverBudgetIndex = i;
                                         break;
+                                    }
                                     maxBudgetIndex = i;
                                 }
 
@@ -8536,6 +9115,28 @@ namespace CopilotBuddy.Bots.PartyGrind
                                     {
                                         fallbackPolyStep = candidate;
                                         break;
+                                    }
+                                }
+
+                                if (fallbackPolyStep == WoWPoint.Zero &&
+                                    !canNavigatePrimaryStep &&
+                                    me.Location.Z - advanceStep.Z >= 3.5f &&
+                                    firstOverBudgetIndex >= 0)
+                                {
+                                    WoWPoint dropVertex = TrySelectVerticalDropVertex(
+                                        me.Location,
+                                        _cachedDungeonAdvancePath,
+                                        firstOverBudgetIndex,
+                                        wp => !_dungeon.IsDungeonNavigationPointBlacklisted(me.MapId, wp, now) &&
+                                              (bypassTrashGrace || !SquadDungeonService.HasTrashOnPolylineStep(me.Location, _cachedDungeonAdvancePath, wp, trashPoints)) &&
+                                              Navigator.CanNavigateFully(me.Location, wp) &&
+                                              (!bypassTrashGrace || SquadTankBridge.IsSafeTankMove(wp, 0UL, "advance")));
+                                    if (dropVertex != WoWPoint.Zero)
+                                    {
+                                        fallbackPolyStep = dropVertex;
+                                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                                            "[Dungeon Tank Decision] advance=vertical-drop-vertex pos={0} rawStep={1} vertex={2} dz={3:F1} dist2d={4:F1} bypassTrash={5}",
+                                            me.Location, advanceStep, dropVertex, me.Location.Z - dropVertex.Z, me.Location.Distance2D(dropVertex), bypassTrashGrace));
                                     }
                                 }
                             }
@@ -8592,6 +9193,15 @@ namespace CopilotBuddy.Bots.PartyGrind
                                     {
                                         return RunStatus.Success;
                                     }
+                                    if (me.Location.Z - advanceStep.Z >= 3.5f)
+                                    {
+                                        string nextPtsDiag = firstOverBudgetIndex >= 0
+                                            ? string.Join("->", _cachedDungeonAdvancePath.Skip(firstOverBudgetIndex).Take(3).Select(p => p.ToString()))
+                                            : "-";
+                                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                                            "[Dungeon Tank Decision] advance=drop-path-diag pos={0} step={1} dz={2:F1} dist2d={3:F1} pathLen={4} overBudgetIdx={5} nextPts={6} bypassTrash={7}",
+                                            me.Location, advanceStep, me.Location.Z - advanceStep.Z, me.Location.Distance2D(advanceStep), _cachedDungeonAdvancePath.Length, firstOverBudgetIndex, nextPtsDiag, bypassTrashGrace));
+                                    }
                                     _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
                                     _dungeonAdvanceSafeMoveLastEvalUtcMs = 0;
                                     _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
@@ -8607,6 +9217,22 @@ namespace CopilotBuddy.Bots.PartyGrind
                             }
                         }
 
+                        string advanceSnapLog = "-";
+                        if (me.Location.Z - advanceStep.Z >= 1.5f &&
+                            Navigator.IsNavigatorLoaded)
+                        {
+                            bool snappedOk = global::Styx.Logic.Pathing.DefaultStuckHandler.TrySnapPointToMesh(advanceStep, 0.5f, 3.5f, 1.5f, out WoWPoint snappedStep, out string snapDiag);
+                            advanceSnapLog = snapDiag;
+                            if (snappedOk &&
+                                snappedStep.Distance(advanceStep) > 0.25f &&
+                                !_dungeon.IsDungeonNavigationPointBlacklisted(me.MapId, snappedStep, now) &&
+                                (bypassTrashGrace || !SquadDungeonService.HasTrashOnPolylineStep(me.Location, _cachedDungeonAdvancePath, snappedStep, trashPoints)) &&
+                                Navigator.CanNavigateFully(me.Location, snappedStep) &&
+                                (!bypassTrashGrace || bypassIdleHostileVeto || SquadTankBridge.IsSafeTankMove(snappedStep, 0UL, "advance")))
+                            {
+                                advanceStep = snappedStep;
+                            }
+                        }
                         if (_recentAdvanceOriginsMapId != me.MapId)
                         {
                             _recentAdvanceOrigins.Clear();
@@ -8621,18 +9247,26 @@ namespace CopilotBuddy.Bots.PartyGrind
                         _unreachableRecoveryDestination = WoWPoint.Zero;
                         _unreachableRecoveryBestDist = float.MaxValue;
                         _unreachableRecoveryLastProgressUtcMs = 0;
+                        ResetDungeonDownhillRecovery(clearLastStep: false);
                         _dungeonAdvanceSafeMoveBlockedSinceUtcMs = 0;
                         _dungeonAdvanceSafeMoveBlockedObjective = WoWPoint.Zero;
                         SquadPartySyncService.LogAction("Dungeon: advancing toward " + (leader?.CurrentBossName ?? "next objective"));
-                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=issue position={0} step={1} objective={2} trashCount={3} bypassTrash={4} bypassIdle={5}",
-                            me.Location, advanceStep, nextDungeonPt, trashPoints.Count, bypassTrashGrace, bypassIdleHostileVeto));
+                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=issue position={0} step={1} objective={2} trashCount={3} bypassTrash={4} bypassIdle={5} snap={6}",
+                            me.Location, advanceStep, nextDungeonPt, trashPoints.Count, bypassTrashGrace, bypassIdleHostileVeto, advanceSnapLog));
                         IssueDungeonForcedStep(advanceStep, nextDungeonPt, leaderGuid, now, bypassTrashGrace, bypassIdleHostileVeto);
                     }
                     else if (nextDungeonPt == WoWPoint.Zero &&
-                             _lastUnreachableBlacklistMapId == me.MapId &&
-                             _recentAdvanceOriginsMapId == me.MapId &&
-                             now - _lastUnreachableBlacklistUtcMs <= 60000L)
+                             (_recentAdvanceOriginsMapId == me.MapId || _lastIssuedDungeonStepMapId == me.MapId) &&
+                             ((_lastUnreachableBlacklistMapId == me.MapId && now - _lastUnreachableBlacklistUtcMs <= 60000L) ||
+                              _dungeon.GetUnreachableCurrentBossProfileLocation(me.MapId) != WoWPoint.Zero))
                     {
+                        bool hasRecentBlacklist = _lastUnreachableBlacklistMapId == me.MapId &&
+                            now - _lastUnreachableBlacklistUtcMs <= 60000L;
+                        WoWPoint unreachableBossObjective = !hasRecentBlacklist
+                            ? _dungeon.GetUnreachableCurrentBossProfileLocation(me.MapId)
+                            : WoWPoint.Zero;
+                        if (TryTickActiveDownhillRecovery(me, now))
+                            return RunStatus.Success;
                         if (_unreachableRecoveryDestination != WoWPoint.Zero)
                         {
                             float recDist = me.Location.Distance(_unreachableRecoveryDestination);
@@ -8647,7 +9281,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 if (recMove != MoveResult.Failed && recMove != MoveResult.PathGenerationFailed && recMove != MoveResult.ReachedDestination)
                                     return RunStatus.Success;
                             }
-                            else if (recDist <= 3.0f)
+                            else if (recDist <= 3.0f && hasRecentBlacklist)
                             {
                                 _recentAdvanceOrigins.Clear();
                             }
@@ -8656,16 +9290,19 @@ namespace CopilotBuddy.Bots.PartyGrind
                             _unreachableRecoveryLastProgressUtcMs = 0;
                         }
 
-                        if (_recentAdvanceOrigins.Count > 0)
+                        if (_recentAdvanceOriginsMapId == me.MapId && _recentAdvanceOrigins.Count > 0)
                         {
                             WoWPoint recovery = TrySelectUnreachableRecoveryPoint(
                                 me.Location,
                                 _recentAdvanceOrigins,
                                 _lastUnreachableRecoveryUtcMs,
                                 now,
-                                pt => SquadTankBridge.IsSafeTankMove(pt, 0UL, "advance") &&
-                                      Navigator.CanNavigateFully(me.Location, pt),
-                                failedLocation: _lastFailedAdvanceMapId == me.MapId ? _lastFailedAdvanceLocation : null);
+                                pt => Navigator.CanNavigateFully(me.Location, pt) &&
+                                      (unreachableBossObjective == WoWPoint.Zero ||
+                                       Navigator.CanNavigateFully(pt, unreachableBossObjective)) &&
+                                      SquadTankBridge.IsSafeTankMove(pt, 0UL, "advance"),
+                                failedLocation: hasRecentBlacklist && _lastFailedAdvanceMapId == me.MapId ? _lastFailedAdvanceLocation : me.Location,
+                                preferClosest: !hasRecentBlacklist && unreachableBossObjective != WoWPoint.Zero);
                             if (recovery != WoWPoint.Zero)
                             {
                                 _lastUnreachableRecoveryUtcMs = now;
@@ -8679,6 +9316,110 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 return RunStatus.Success;
                             }
                         }
+                        if (!hasRecentBlacklist &&
+                            unreachableBossObjective != WoWPoint.Zero)
+                        {
+                            WoWPoint rawTarget = _lastIssuedDungeonStep;
+                            float rawDz = rawTarget != WoWPoint.Zero ? me.Location.Z - rawTarget.Z : 0f;
+                            long ageMs = _lastIssuedDungeonStepUtcMs > 0L ? now - _lastIssuedDungeonStepUtcMs : -1L;
+                            if (!EvaluateStrandedDownhillEligibility(
+                                    me.MapId,
+                                    me.Location,
+                                    _lastIssuedDungeonStepMapId,
+                                    rawTarget,
+                                    _lastIssuedDungeonStepObjective,
+                                    unreachableBossObjective,
+                                    _lastIssuedDungeonStepUtcMs,
+                                    now,
+                                    _lastDownhillRecoveryAttemptUtcMs,
+                                    out string eligReject))
+                            {
+                                if (rawTarget != WoWPoint.Zero)
+                                {
+                                    LogThrottledDownhillReject(
+                                        eligReject,
+                                        now,
+                                        "[Dungeon Tank Decision] advance=downhill-reject reason={0} pos={1} target={2} dz={3:F1} dist2d={4:F1} ageMs={5} canNavObj=- safe=- snapDiag=-",
+                                        eligReject, me.Location, rawTarget, rawDz, me.Location.Distance2D(rawTarget), ageMs);
+                                }
+                            }
+                            else
+                            {
+                                bool hasSnapped = global::Styx.Logic.Pathing.DefaultStuckHandler.TrySnapPointToMesh(
+                                    rawTarget, 0.5f, 3.5f, 1.5f, out WoWPoint snappedTarget, out string snapDiag);
+                                WoWPoint resolvedTarget = rawTarget;
+                                bool snappedObjNavigable = true;
+                                bool rawObjNavigable = true;
+                                if (hasSnapped)
+                                {
+                                    if (Navigator.CanNavigateFully(snappedTarget, unreachableBossObjective))
+                                    {
+                                        resolvedTarget = snappedTarget;
+                                    }
+                                    else
+                                    {
+                                        hasSnapped = false;
+                                        snappedObjNavigable = false;
+                                    }
+                                }
+                                if (!hasSnapped && rawDz >= 3.5f)
+                                    rawObjNavigable = Navigator.CanNavigateFully(rawTarget, unreachableBossObjective);
+
+                                float resolvedDz = me.Location.Z - resolvedTarget.Z;
+                                if (!hasSnapped && rawDz < 3.5f)
+                                {
+                                    string snapReason = snappedObjNavigable ? "snap-failed" : "snapped-obj-not-navigable";
+                                    LogThrottledDownhillReject(
+                                        snapReason,
+                                        now,
+                                        "[Dungeon Tank Decision] advance=downhill-reject reason={0} pos={1} target={2} dz={3:F1} dist2d={4:F1} ageMs={5} canNavObj={6} safe=- snapDiag={7}",
+                                        snapReason, me.Location, rawTarget, rawDz, me.Location.Distance2D(rawTarget), ageMs, snappedObjNavigable ? "-" : "False", snapDiag);
+                                }
+                                else if (!hasSnapped && !rawObjNavigable)
+                                {
+                                    LogThrottledDownhillReject(
+                                        "obj-not-navigable",
+                                        now,
+                                        "[Dungeon Tank Decision] advance=downhill-reject reason=obj-not-navigable pos={0} target={1} dz={2:F1} dist2d={3:F1} ageMs={4} canNavObj=False safe=- snapDiag={5}",
+                                        me.Location, rawTarget, rawDz, me.Location.Distance2D(rawTarget), ageMs, snapDiag);
+                                }
+                                else if (!IsRecoveryLegSafeFromIdleHostiles(me.Location, new[] { resolvedTarget }, out string? blockerDiag, resolvedTarget))
+                                {
+                                    LogThrottledDownhillReject(
+                                        "idle-hostile",
+                                        now,
+                                        "[Dungeon Tank Decision] advance=downhill-reject reason=idle-hostile pos={0} target={1} dz={2:F1} dist2d={3:F1} ageMs={4} canNavObj=True safe=False snapDiag={5} blocker={6}",
+                                        me.Location, resolvedTarget, resolvedDz, me.Location.Distance2D(resolvedTarget), ageMs, snapDiag, blockerDiag ?? "-");
+                                }
+                                else if (resolvedDz >= 3.5f)
+                                {
+                                    if (!me.IsFalling && !me.IsSwimming)
+                                        _lastDownhillRecoveryAttemptUtcMs = now;
+                                    if (TryStartValidatedDropJump(me, resolvedTarget, "stranded-downhill"))
+                                        return RunStatus.Success;
+                                }
+                                else if (CanFallBackToClickToMoveDownhill(resolvedDz) && hasSnapped)
+                                {
+                                    _lastDownhillRecoveryAttemptUtcMs = now;
+                                    _activeDownhillRecoveryTarget = resolvedTarget;
+                                    _activeDownhillRecoveryStartedUtcMs = now;
+                                    _activeDownhillRecoveryLastProgressUtcMs = now;
+                                    _activeDownhillRecoveryBestDist = me.Location.Distance(resolvedTarget);
+                                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Tank Decision] advance=downhill-recovery position={0} rawTarget={1} target={2} rawDz={3:F1} dz={4:F1} dist2d={5:F1} snapDiag={6}",
+                                        me.Location, rawTarget, resolvedTarget, rawDz, resolvedDz, me.Location.Distance2D(resolvedTarget), snapDiag));
+                                    WoWMovement.ClickToMove(resolvedTarget);
+                                    return RunStatus.Success;
+                                }
+                                else
+                                {
+                                    LogThrottledDownhillReject(
+                                        "resolved-dz-out-of-range",
+                                        now,
+                                        "[Dungeon Tank Decision] advance=downhill-reject reason=resolved-dz-out-of-range pos={0} target={1} dz={2:F1} dist2d={3:F1} ageMs={4} canNavObj=True safe=True snapDiag={5}",
+                                        me.Location, resolvedTarget, resolvedDz, me.Location.Distance2D(resolvedTarget), ageMs, snapDiag);
+                                }
+                            }
+                        }
                         if (me.IsMoving)
                             WoWMovement.MoveStop();
                     }
@@ -8687,6 +9428,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                         _unreachableRecoveryDestination = WoWPoint.Zero;
                         _unreachableRecoveryBestDist = float.MaxValue;
                         _unreachableRecoveryLastProgressUtcMs = 0;
+                        ResetDungeonDownhillRecovery(clearLastStep: false);
                         if (me.IsMoving)
                             WoWMovement.MoveStop();
                     }
@@ -8771,7 +9513,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     var tank = ObjectManager.GetObjectByGuid<WoWPlayer>(effectiveTankGuid);
                     if (tank != null && tank.IsValid && tank.IsAlive)
                     {
-                        if (isDungeon && TryTickActiveDropJump(me))
+                        if (isDungeon && (TryTickActiveDropJump(me) || TryTickActiveDownhillRecovery(me, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())))
                             return RunStatus.Success;
                         float dTank = me.Location.Distance(tank.Location);
                         float standoff = settings.Role == SquadRole.Healer ? settings.HealerStandoffDistance : settings.RangedStandoffDistance;
@@ -8861,22 +9603,56 @@ namespace CopilotBuddy.Bots.PartyGrind
                                     isTankPointSafe,
                                     candidate => (followReachable == null || followReachable(candidate)) && IsFollowPathSafe(candidate, out _));
 
-                                if (moveGoal == tank.Location && !tankPointSafe &&
-                                    HoldUnsafeTankFollow(
-                                        me,
-                                        tank.Name ?? string.Empty,
-                                        dTank,
-                                        "unsafe-tank-destination",
-                                        tank.Location,
-                                        idleUnitSnapshots,
-                                        u => u.Location != WoWPoint.Zero &&
-                                             MathF.Abs(u.Location.Z - tank.Location.Z) <= SquadTankBridge.TankChaseHeight &&
-                                             u.Location.Distance2D(tank.Location) < SquadTankBridge.ResolveLevelAdjustedClearance(
-                                                 SquadTankBridge.DungeonFollowPointClearance, (int)me.Level, (int)u.Level),
-                                        "avoidance-or-origin"))
+                                if (moveGoal == tank.Location && !tankPointSafe)
                                 {
-                                    ResetDungeonFollowHold();
-                                    return RunStatus.Success;
+                                    if (dTank > effectiveGatherLimit && Navigator.IsNavigatorLoaded)
+                                    {
+                                        WoWPoint[]? rawTankPath = Navigator.ComputeRawPath(me.Location, tank.Location, out bool rawTankPartial);
+                                        if (!rawTankPartial && rawTankPath != null && rawTankPath.Length >= 2)
+                                        {
+                                            WoWPoint safePartial = SelectSafePartialFollowDestination(
+                                                me.Location,
+                                                rawTankPath,
+                                                tank.Location,
+                                                dTank,
+                                                effectiveGatherLimit,
+                                                candidate => (followReachable == null || followReachable(candidate)) &&
+                                                             isTankPointSafe(candidate) &&
+                                                             IsFollowPathSafe(candidate, out _));
+                                            if (safePartial != WoWPoint.Zero)
+                                            {
+                                                MoveResult partialMoveResult = Navigator.MoveTo(safePartial, "Approaching dungeon tank " + tank.Name);
+                                                if (partialMoveResult is not (MoveResult.Failed or MoveResult.PathGenerationFailed or MoveResult.ReachedDestination))
+                                                {
+                                                    if (_dungeonFollowBlockDiagnostic.TryAcquire(Environment.TickCount64))
+                                                    {
+                                                        DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                                                            "[Dungeon Diagnostic] follower-safe-approach: character={0} tank={1} dTank={2:F1} pos={3} target={4} tankPos={5}",
+                                                            me.Name ?? string.Empty, tank.Name ?? string.Empty, dTank, me.Location, safePartial, tank.Location));
+                                                    }
+                                                    ResetDungeonFollowHold();
+                                                    SquadPartySyncService.LogAction("Dungeon: moving closer to tank " + tank.Name);
+                                                    return RunStatus.Success;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (HoldUnsafeTankFollow(
+                                            me,
+                                            tank.Name ?? string.Empty,
+                                            dTank,
+                                            "unsafe-tank-destination",
+                                            tank.Location,
+                                            idleUnitSnapshots,
+                                            u => u.Location != WoWPoint.Zero &&
+                                                 MathF.Abs(u.Location.Z - tank.Location.Z) <= SquadTankBridge.TankChaseHeight &&
+                                                 u.Location.Distance2D(tank.Location) < SquadTankBridge.ResolveLevelAdjustedClearance(
+                                                     SquadTankBridge.DungeonFollowPointClearance, (int)me.Level, (int)u.Level),
+                                            "avoidance-or-origin"))
+                                    {
+                                        ResetDungeonFollowHold();
+                                        return RunStatus.Success;
+                                    }
                                 }
 
                                 if (!IsFollowPathSafe(moveGoal, out IReadOnlyList<WoWPoint> followPathPoints))
@@ -8894,6 +9670,18 @@ namespace CopilotBuddy.Bots.PartyGrind
                                         {
                                             return RunStatus.Success;
                                         }
+                                    }
+                                    else if (followPathPoints.Count == 0 &&
+                                             me.Location.Z - tank.Location.Z > 1.5f &&
+                                             TryAttemptFollowerBreadcrumbDownhillRecovery(
+                                                 me,
+                                                 tank.Location,
+                                                 leader?.Breadcrumbs,
+                                                 isTankPointSafe,
+                                                 followNowUtcMs,
+                                                 followNowUtcMs))
+                                    {
+                                        return RunStatus.Success;
                                     }
                                     if (ShouldHoldUnsafeDungeonFollowPath(
                                         me,
@@ -8919,16 +9707,30 @@ namespace CopilotBuddy.Bots.PartyGrind
                             MoveResult followMove = Navigator.MoveTo(moveGoal, "Following dungeon tank " + tank.Name);
                             if (isDungeon &&
                                 (followMove == MoveResult.Failed || followMove == MoveResult.PathGenerationFailed) &&
-                                me.Location.Z - tank.Location.Z > 3.5f)
+                                me.Location.Z - tank.Location.Z > 1.5f)
                             {
-                                WoWPoint[] dropPath = Navigator.GeneratePath(me.Location, tank.Location);
+                                bool startedDropJump = false;
+                                WoWPoint[] dropPath = me.Location.Z - tank.Location.Z > 3.5f
+                                    ? Navigator.GeneratePath(me.Location, tank.Location)
+                                    : Array.Empty<WoWPoint>();
                                 WoWPoint dropStep = dropPath.Length > 0
                                     ? SquadDungeonService.ResolvePolylineAdvanceStep(me.Location, dropPath, tank.Location, followIdleHostiles)
                                     : WoWPoint.Zero;
                                 if (dropStep != WoWPoint.Zero &&
                                     (effectiveTankPointSafeCheck == null || effectiveTankPointSafeCheck(dropStep)))
                                 {
-                                    TryStartValidatedDropJump(me, dropStep, "effective-tank-move-failed-drop");
+                                    startedDropJump = TryStartValidatedDropJump(me, dropStep, "effective-tank-move-failed-drop");
+                                }
+                                if (!startedDropJump)
+                                {
+                                    long fallbackNowUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                                    TryAttemptFollowerBreadcrumbDownhillRecovery(
+                                        me,
+                                        tank.Location,
+                                        leader?.Breadcrumbs,
+                                        effectiveTankPointSafeCheck ?? (_ => true),
+                                        fallbackNowUtcMs,
+                                        fallbackNowUtcMs);
                                 }
                             }
                         }
@@ -8949,7 +9751,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                     return RunStatus.Success;
                 }
 
-                if (isDungeon && TryTickActiveDropJump(me))
+                if (isDungeon && (TryTickActiveDropJump(me) || TryTickActiveDownhillRecovery(me, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())))
                     return RunStatus.Success;
                 int slotIdx = SquadContext.GetMySlotIndex(me.Name, leader);
                 WoWPoint followPos = isDungeon
@@ -9052,6 +9854,18 @@ namespace CopilotBuddy.Bots.PartyGrind
                                         {
                                             return RunStatus.Success;
                                         }
+                                    }
+                                    else if (followPathPoints.Count == 0 &&
+                                             me.Location.Z - leaderPos.Z > 1.5f &&
+                                             TryAttemptFollowerBreadcrumbDownhillRecovery(
+                                                 me,
+                                                 leaderPos,
+                                                 leader.Breadcrumbs,
+                                                 isLeaderPointSafe,
+                                                 followNowUtcMs,
+                                                 followNowUtcMs))
+                                    {
+                                        return RunStatus.Success;
                                     }
                                     ResetDungeonFollowHold();
                                     HoldUnsafeTankFollow(

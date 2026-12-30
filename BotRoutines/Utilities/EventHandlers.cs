@@ -213,15 +213,18 @@ namespace Singular.Utilities
 
                     if (e.Args[11].ToString() == "EVADE")
                     {
-                        Logger.Write("Mob is evading. Blacklisting it!");
-                        Blacklist.Add(e.DestGuid, TimeSpan.FromMinutes(30));
                         if (StyxWoW.Me.CurrentTargetGuid == e.DestGuid)
                         {
                             StyxWoW.Me.ClearTarget();
                         }
 
-                        BotPoi.Clear("Blacklisting evading mob");
-                        StyxWoW.SleepForLagDuration();
+                        if (!Blacklist.Contains(e.DestGuid))
+                        {
+                            Logger.Write("Mob is evading. Blacklisting it!");
+                            Blacklist.Add(e.DestGuid, TimeSpan.FromMinutes(30));
+                            BotPoi.Clear("Blacklisting evading mob");
+                            StyxWoW.SleepForLagDuration();
+                        }
                     }
                     else if (e.Args[11].ToString() == "IMMUNE")
                     {

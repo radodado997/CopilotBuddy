@@ -71,11 +71,36 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private bool _isHardBacktracking;
         private long _waitingSinceUtcMs;
         private long _notWaitingSinceUtcMs;
+        private long _gatherWaitSinceUtcMs;
+        private long _notGatherWaitSinceUtcMs;
         private long _softWaitEscalationSinceUtcMs;
         private bool _isWaitingForFollowerDebounced;
+        private bool _isGatherWaitDebounced;
 
         private const long DistanceDebounceMs = 2000L;
+        internal const float PullGatherDistanceHysteresis = 4.0f;
         internal const long SoftWaitToBacktrackEscalationMs = 15000L;
+
+        internal static bool ShouldEscalateDungeonGatherHoldToBacktrack(
+            bool notPaused,
+            bool isDungeonMode,
+            bool anyInCombat,
+            bool inLootWindow,
+            bool anyDead,
+            bool anyResting,
+            bool isSoftWaitDebounced,
+            bool isGatherWaitDebounced,
+            bool isGatherWaitActive,
+            float maxFollowerDist,
+            float resumeDistance) =>
+            notPaused &&
+            isDungeonMode &&
+            !anyInCombat &&
+            !inLootWindow &&
+            !anyDead &&
+            !anyResting &&
+            (isSoftWaitDebounced || (isGatherWaitDebounced && isGatherWaitActive)) &&
+            maxFollowerDist > resumeDistance;
         internal const long ActiveRitualProvisionTimeoutMs = 25000L;
         private const long UnreachableCorpseReleaseGraceMs = 5000L;
         private const float MaxResurrectionReach3dDistance = 55f;
@@ -197,8 +222,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _isHardBacktracking = false;
             _waitingSinceUtcMs = 0;
             _notWaitingSinceUtcMs = 0;
+            _gatherWaitSinceUtcMs = 0;
+            _notGatherWaitSinceUtcMs = 0;
             _softWaitEscalationSinceUtcMs = 0;
             _isWaitingForFollowerDebounced = false;
+            _isGatherWaitDebounced = false;
             MaxFollowerDistance = 0f;
             _inTownRun = false;
             _dungeonCompleted = false;
@@ -259,7 +287,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             int hourlyInstancesRunCount = 0,
             int lockoutRemainingSeconds = 0,
             Func<int, SquadDungeonSnapshot>? resolveDungeon = null,
-            bool? combatTickGauntletOnly = null)
+            bool? combatTickGauntletOnly = null,
+            bool leaderIsFalling = false)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             if (leaderLocal == null) throw new ArgumentNullException(nameof(leaderLocal));
@@ -410,7 +439,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 isDungeonMode,
                 leaderDeadOrGhost,
                 allowAppend: !_isHardBacktracking,
-                hasValidMap: leaderLocal.HasValidMap);
+                hasValidMap: leaderLocal.HasValidMap,
+                isFalling: leaderIsFalling);
 
             MaxFollowerDistance = maxFollowerDist;
             bool rawWaiting = maxFollowerDist > settings.SoftWaitDistance;
@@ -437,9 +467,50 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _notWaitingSinceUtcMs = 0;
             }
 
+            bool rawGatherWait = isDungeonMode &&
+                settings.MaxPullGatherDistance > 0f &&
+                maxFollowerDist > settings.MaxPullGatherDistance + PullGatherDistanceHysteresis;
+            bool rawGatherResume = !isDungeonMode ||
+                settings.MaxPullGatherDistance <= 0f ||
+                maxFollowerDist <= MathF.Max(settings.ResumeDistance, settings.MaxPullGatherDistance);
+            if (rawGatherWait)
+            {
+                if (_gatherWaitSinceUtcMs == 0)
+                    _gatherWaitSinceUtcMs = nowUtcMs;
+                _notGatherWaitSinceUtcMs = 0;
+                if (nowUtcMs - _gatherWaitSinceUtcMs >= DistanceDebounceMs)
+                    _isGatherWaitDebounced = true;
+            }
+            else if (rawGatherResume)
+            {
+                if (_notGatherWaitSinceUtcMs == 0)
+                    _notGatherWaitSinceUtcMs = nowUtcMs;
+                _gatherWaitSinceUtcMs = 0;
+                if (nowUtcMs - _notGatherWaitSinceUtcMs >= DistanceDebounceMs)
+                    _isGatherWaitDebounced = false;
+            }
+            else
+            {
+                _gatherWaitSinceUtcMs = 0;
+                _notGatherWaitSinceUtcMs = 0;
+            }
+
             // 5. Evaluate combat, death/resurrection, looting, resting, provisioning, town run.
             bool anyInCombat = rosterStates.Any(m => SquadPrePullCrowdControl.CountsAsActiveCombat(m.IsInCombat, m.PrePullCcTargetGuid));
-            if (!IsPausedManually && isDungeonMode && !anyInCombat && _isWaitingForFollowerDebounced && maxFollowerDist > settings.ResumeDistance)
+            bool anyDeadForEscalation = rosterStates.Any(m => m.IsDead || m.IsGhost);
+            bool anyRestingForEscalation = rosterStates.Any(m => m.NeedsRest);
+            if (ShouldEscalateDungeonGatherHoldToBacktrack(
+                    !IsPausedManually,
+                    isDungeonMode,
+                    anyInCombat,
+                    _inLootWindow,
+                    anyDeadForEscalation,
+                    anyRestingForEscalation,
+                    _isWaitingForFollowerDebounced,
+                    _isGatherWaitDebounced,
+                    rawGatherWait,
+                    maxFollowerDist,
+                    settings.ResumeDistance))
             {
                 if (_softWaitEscalationSinceUtcMs == 0)
                     _softWaitEscalationSinceUtcMs = nowUtcMs;
@@ -1019,6 +1090,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 CurrentBossEntry = dungeon?.CurrentBossEntry ?? 0U,
                 CurrentBossName = dungeon?.CurrentBossName ?? string.Empty,
                 KilledBossCount = dungeon?.KilledBossCount ?? 0,
+                KilledBossEntries = dungeon?.KilledBossEntries != null ? new List<uint>(dungeon.KilledBossEntries) : new List<uint>(),
                 TotalBossCount = dungeon?.TotalBossCount ?? 0,
                 IsDungeonComplete = _dungeonCompleted,
                 AwaitingCompletionLoot = _awaitingCompletionLoot,
@@ -1597,10 +1669,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool isDungeonMode = false,
             bool isDeadOrGhost = false,
             bool allowAppend = true,
-            bool hasValidMap = true)
+            bool hasValidMap = true,
+            bool isFalling = false)
         {
             if (isDeadOrGhost || !hasValidMap)
                 return;
+
+            if (isFalling)
+            {
+                if (_lastBreadcrumbMapId == mapId)
+                    _lastBreadcrumbLivePoint = new WoWPoint(x, y, z);
+                return;
+            }
 
             if (_lastBreadcrumbMapId != mapId)
             {
