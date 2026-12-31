@@ -18,6 +18,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static ulong _lastPet;
         private static ulong _lastPetTargetGuid;
         private static long _lastSummonLog;
+        private static long _lastTankLostFollowMs;
 
         public static void Reset()
         {
@@ -26,6 +27,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _lastPet = 0;
             _lastPetTargetGuid = 0;
             _lastSummonLog = 0;
+            _lastTankLostFollowMs = 0;
         }
 
         public static bool Active => SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(StyxWoW.Me);
@@ -34,9 +36,29 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const float MirrorImageSummonSafetyRadius = 15f;
         internal const float DefaultPetMaxTankDistance = 12f;
         internal const float RangedPetMaxTankDistance = 18f;
+        internal const float PetIdleBossClearance = 15f;
         private const uint WaterElementalEntry = 510U;
+        private const uint ShadowfiendEntry = 19668U;
 
         internal static bool IsRangedPet(uint petEntry) => petEntry == WaterElementalEntry;
+
+        internal static bool IsAutonomousManaPet(uint petEntry, string? petName) =>
+            petEntry == ShadowfiendEntry ||
+            string.Equals(petName, "Shadowfiend", StringComparison.OrdinalIgnoreCase);
+
+        internal static bool IsTargetNearIdleBoss(
+            WoWPoint targetLocation,
+            IReadOnlyList<WoWPoint> idleBossLocations,
+            float clearance = PetIdleBossClearance)
+        {
+            foreach (WoWPoint bossLocation in idleBossLocations)
+            {
+                if (MathF.Abs(bossLocation.Z - targetLocation.Z) <= SquadTankBridge.TankChaseHeight &&
+                    bossLocation.Distance2D(targetLocation) < clearance)
+                    return true;
+            }
+            return false;
+        }
 
         internal static float ResolvePetMaxTankDistance(bool isRangedPet, bool targetTargetingSquadAndRanged) =>
             isRangedPet || targetTargetingSquadAndRanged ? RangedPetMaxTankDistance : DefaultPetMaxTankDistance;
@@ -103,8 +125,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         u.Guid != target.Guid && !u.Combat && u.Attackable && !u.IsFriendly && !u.IsPlayer &&
                         !u.IsCritter && !u.IsNonCombatPet && u.ControllingPlayer == null &&
                         !SquadTankBridge.IsExcludedNexusFrayerUnit(u) &&
-                        !u.IsTargetingMeOrPet && !u.IsTargetingMyPartyMember).Select(u => u.Location).ToList();
-                    pathSafe = SquadTankBridge.IsTankChasePathSafe(pet.Location, path, idle, PetAttackPathClearance);
+                        !u.IsTargetingMeOrPet && !u.IsTargetingMyPartyMember).ToList();
+                    pathSafe = SquadTankBridge.IsTankChasePathSafe(pet.Location, path, idle.Select(u => u.Location).ToList(), PetAttackPathClearance);
+                    if (pathSafe && !isRangedPet)
+                    {
+                        var idleBossLocations = idle
+                            .Where(u => SquadDungeonService.IsKnownBossUnit(u))
+                            .Select(u => u.Location)
+                            .ToList();
+                        if (idleBossLocations.Count > 0 && IsTargetNearIdleBoss(target.Location, idleBossLocations))
+                            pathSafe = false;
+                    }
                 }
             }
             bool allowed = IsSafeTarget(valid, engaged, tankKnown, tankDistance, pathSafe, maxTankDistance);
@@ -218,6 +249,21 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
              petTargetGuid != 0 && elapsedMs >= 300L ||
              elapsedMs >= 2000L);
 
+        internal static bool ShouldRecallRangedPetToTarget(
+            bool isRangedPet,
+            ulong petTargetGuid,
+            float distancePetToTarget,
+            float distancePetToOwner) =>
+            isRangedPet && petTargetGuid != 0UL && distancePetToTarget > 30f && distancePetToOwner > 8f;
+
+        internal static bool ShouldThrottleTankLostFollow(
+            bool tankKnown,
+            bool inCombat,
+            bool followIssued,
+            long nowMs,
+            long lastTankLostFollowMs) =>
+            !tankKnown && inCombat && followIssued && lastTankLostFollowMs > 0 && nowMs >= lastTankLostFollowMs && nowMs - lastTankLostFollowMs < 2000L;
+
         internal static bool ShouldIssuePetFollow(
             bool mustFollow, bool hasPetTarget, bool stateChanged, bool? passiveBefore, float distanceToOwner) =>
             mustFollow && (hasPetTarget || stateChanged || passiveBefore != true || distanceToOwner > 8f);
@@ -253,12 +299,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 _lastPet = 0;
                 _lastPetTargetGuid = 0;
+                _lastTankLostFollowMs = 0;
                 return;
             }
             ulong petTargetGuid = pet.CurrentTargetGuid;
             if (!ShouldRunPetPulse(pet.Guid, _lastPet, petTargetGuid, _lastPetTargetGuid, now - _lastPulse))
                 return;
             bool stateChanged = pet.Guid != _lastPet || petTargetGuid != _lastPetTargetGuid;
+            if (pet.Guid != _lastPet)
+                _lastTankLostFollowMs = 0;
             _lastPet = pet.Guid;
             _lastPetTargetGuid = petTargetGuid;
             _lastPulse = now;
@@ -270,9 +319,32 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 Lua.DoString($"local n,_,_,token,_,allowed,enabled=GetPetActionInfo({cleaveSlot}); if not token and n==GetSpellInfo(30213) and allowed and enabled then TogglePetAutocast({cleaveSlot}) end");
                 Log("cleave-autocast-disable-requested", pet.CurrentTarget, false, -1f, false);
             }
+            var leaderSnapshot = SquadContext.GetLeaderStateSnapshot();
+            var (effectiveTankKnown, effectiveTankPos) = PartyGrindBot.TryGetEffectiveTankPosition(leaderSnapshot, me.MapId);
+            effectiveTankKnown &= IsLeaderStateFresh(SquadContext.IsCoordinator, SquadContext.LastSyncTimestampUtcMs,
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if (effectiveTankKnown || !me.Combat)
+                _lastTankLostFollowMs = 0;
+            float tankToTargetDist = effectiveTankKnown && petTargetGuid != 0 && pet.CurrentTarget != null && pet.CurrentTarget.IsValid
+                ? effectiveTankPos.Distance(pet.CurrentTarget.Location)
+                : -1f;
+            if (IsAutonomousManaPet(pet.Entry, pet.Name))
+            {
+                bool forbiddenManaTarget = pet.CurrentTarget != null && pet.CurrentTarget.IsValid &&
+                    (SquadTankBridge.IsExcludedNexusFrayerUnit(pet.CurrentTarget) || pet.CurrentTarget.IsCrowdControlled);
+                if (!forbiddenManaTarget)
+                    return;
+            }
             bool mustFollow = petTargetGuid == 0 || !CanAttack(pet.CurrentTarget);
             float distanceToOwner = pet.Location.Distance(me.Location);
+            float distanceToTarget = petTargetGuid != 0 && pet.CurrentTarget != null && pet.CurrentTarget.IsValid
+                ? pet.Location.Distance(pet.CurrentTarget.Location)
+                : 0f;
+            if (!mustFollow && ShouldRecallRangedPetToTarget(IsRangedPet(pet.Entry), petTargetGuid, distanceToTarget, distanceToOwner))
+                mustFollow = true;
             bool followIssued = ShouldIssuePetFollow(mustFollow, petTargetGuid != 0, stateChanged, passive, distanceToOwner);
+            if (ShouldThrottleTankLostFollow(effectiveTankKnown, me.Combat, followIssued, now, _lastTankLostFollowMs))
+                followIssued = false;
             if (ShouldLogObservedPetState(stateChanged, passive, cleaveSlot, followIssued))
                 DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
                     "[Dungeon Pet Decision] observed owner={0}:{1}@{2} pet={3}:{4}@{5} petTarget={6} passiveBefore={7} followRequested={8}",
@@ -281,11 +353,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 Lua.DoString("PetPassiveMode()");
             if (followIssued)
             {
+                if (!effectiveTankKnown && me.Combat)
+                    _lastTankLostFollowMs = now;
                 Lua.DoString("PetFollow()");
-                Log("passive-follow-requested", pet.CurrentTarget, false, -1f, false);
+                Log("passive-follow-requested", pet.CurrentTarget, effectiveTankKnown, tankToTargetDist, false);
             }
             else if (passive != true)
-                Log("passive-requested", pet.CurrentTarget, false, -1f, true);
+                Log("passive-requested", pet.CurrentTarget, effectiveTankKnown, tankToTargetDist, true);
         }
 
         public static void AttackRequested(WoWUnit target) => Log("attack-requested", target, false, -1f, true);

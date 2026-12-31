@@ -48,7 +48,60 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static long _lastEmptyManaSearchUtcMs;
         private static uint _lastEmergencyUsedEntry;
         private static long _lastEmergencyUsedUtcMs;
+        private static bool _manaPotionAttemptedInCombat;
+        private static double _manaPotionAttemptManaPct;
+        private static long _manaPotionBlockedUntilMs;
         private static Composite? _activeHealBehavior;
+
+        internal static bool IsLiveHealTarget(bool isValid, bool isAlive, bool dead, int currentHealth) =>
+            isValid && isAlive && !dead && currentHealth > 0;
+
+        private static bool IsLiveHealUnit(WoWUnit? unit) =>
+            unit != null && unit.IsValid && IsLiveHealTarget(true, unit.IsAlive, unit.Dead, unit.CurrentHealth);
+
+        internal static bool ShouldAttemptEmergencyManaPotion(
+            bool hasMana,
+            double manaPercent,
+            double threshold,
+            long nowMs,
+            long lastUseMs,
+            long lastEmptySearchMs,
+            long blockedUntilMs) =>
+            hasMana &&
+            manaPercent < threshold &&
+            nowMs >= blockedUntilMs &&
+            nowMs - lastUseMs >= 2000L &&
+            nowMs - lastEmptySearchMs >= 2000L;
+
+        internal static bool ShouldBackoffRepeatedManaPotion(
+            bool repeatedSameEntryWithinWindow,
+            float cooldown,
+            bool usable,
+            double manaBefore,
+            double manaNow) =>
+            repeatedSameEntryWithinWindow &&
+            cooldown <= 0f &&
+            usable &&
+            manaNow <= manaBefore + 5.0;
+
+        internal static void ResetCombatManaPotionState()
+        {
+            _manaPotionAttemptedInCombat = false;
+            _manaPotionBlockedUntilMs = 0;
+        }
+
+        internal static void ResetEmergencyConsumableState()
+        {
+            _lastEmergencyHealthUseUtcMs = 0;
+            _lastEmergencyManaUseUtcMs = 0;
+            _lastEmptyHealthSearchUtcMs = 0;
+            _lastEmptyManaSearchUtcMs = 0;
+            _lastEmergencyUsedEntry = 0;
+            _lastEmergencyUsedUtcMs = 0;
+            _manaPotionAttemptedInCombat = false;
+            _manaPotionAttemptManaPct = 0.0;
+            _manaPotionBlockedUntilMs = 0;
+        }
 
         private static readonly HashSet<uint> HealthstoneEntryIds = new()
         {
@@ -110,9 +163,20 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _lastEmptyHealthSearchUtcMs = now;
             }
 
-            if (me.PowerType == WoWPowerType.Mana && me.ManaPercent < manaPercent &&
-                now - _lastEmergencyManaUseUtcMs >= 2000L &&
-                now - _lastEmptyManaSearchUtcMs >= 2000L)
+            if (!me.Combat)
+            {
+                _manaPotionAttemptedInCombat = false;
+                _manaPotionBlockedUntilMs = 0;
+            }
+
+            if (ShouldAttemptEmergencyManaPotion(
+                    me.PowerType == WoWPowerType.Mana,
+                    me.ManaPercent,
+                    manaPercent,
+                    now,
+                    _lastEmergencyManaUseUtcMs,
+                    _lastEmptyManaSearchUtcMs,
+                    _manaPotionBlockedUntilMs))
             {
                 WoWItem? manaItem = me.CarriedItems.FirstOrDefault(i => i != null && i.IsValid &&
                         i.Entry == EndlessManaPotionEntry &&
@@ -130,13 +194,23 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
                 if (manaItem != null)
                 {
-                    if (_lastEmergencyUsedEntry == manaItem.Entry && now - _lastEmergencyUsedUtcMs < 10000L)
-                        Logging.WriteDebug($"[PartyGrind Heal {me.Name}] Using {manaItem.Name} (repeat entry={manaItem.Entry} elapsedMs={now - _lastEmergencyUsedUtcMs} cd={manaItem.Cooldown:F1} usable={manaItem.Usable})");
+                    bool repeatedWithinWindow = _lastEmergencyUsedEntry == manaItem.Entry && now - _lastEmergencyUsedUtcMs < 10000L;
+                    if (me.Combat && _manaPotionAttemptedInCombat &&
+                        ShouldBackoffRepeatedManaPotion(repeatedWithinWindow, manaItem.Cooldown, manaItem.Usable, _manaPotionAttemptManaPct, me.ManaPercent))
+                    {
+                        _manaPotionBlockedUntilMs = now + 15000L;
+                        Logging.WriteDebug($"[PartyGrind Heal {me.Name}] Skipping repeated {manaItem.Name} entry={manaItem.Entry} manaBefore={_manaPotionAttemptManaPct:F1} manaNow={me.ManaPercent:F1} cd={manaItem.Cooldown:F1} usable={manaItem.Usable} backoffMs=15000");
+                        return false;
+                    }
+                    if (repeatedWithinWindow)
+                        Logging.WriteDebug($"[PartyGrind Heal {me.Name}] Using {manaItem.Name} (repeat entry={manaItem.Entry} elapsedMs={now - _lastEmergencyUsedUtcMs} cd={manaItem.Cooldown:F1} usable={manaItem.Usable} manaBefore={me.ManaPercent:F1})");
                     else
-                        Logging.WriteDebug($"[PartyGrind Heal {me.Name}] Using {manaItem.Name}");
+                        Logging.WriteDebug($"[PartyGrind Heal {me.Name}] Using {manaItem.Name} manaBefore={me.ManaPercent:F1}");
                     _lastEmergencyUsedEntry = manaItem.Entry;
                     _lastEmergencyUsedUtcMs = now;
                     _lastEmergencyManaUseUtcMs = now;
+                    _manaPotionAttemptedInCombat = me.Combat;
+                    _manaPotionAttemptManaPct = me.ManaPercent;
                     manaItem.UseContainerItem();
                     return true;
                 }
@@ -187,16 +261,23 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         /// Selects the highest-priority heal target. Applies a -15% effective HP priority bonus
         /// for the TankLeader (unless emergency self-preservation puts self below critical HP).
         /// </summary>
+        internal const double DefaultHealCandidateMaxDistance = 45.0;
+        internal const double DungeonHealCandidateMaxDistance = 100.0;
+
+        internal static double GetHealCandidateMaxDistance(bool inDungeon) =>
+            inDungeon ? DungeonHealCandidateMaxDistance : DefaultHealCandidateMaxDistance;
+
         public static SquadHealCandidate? SelectPriorityHealTarget(
             IEnumerable<SquadHealCandidate> candidates,
             double healthThresholdPct,
-            bool prioritizeSelfCritical = true)
+            bool prioritizeSelfCritical = true,
+            double maxDistance = DefaultHealCandidateMaxDistance)
         {
             if (candidates == null)
                 return null;
 
             var eligible = candidates
-                .Where(c => c.Distance <= 45.0 && c.HealthPercent < healthThresholdPct)
+                .Where(c => c.Distance <= maxDistance && c.HealthPercent < healthThresholdPct)
                 .ToList();
 
             if (eligible.Count == 0)
@@ -418,7 +499,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
 
                 WoWUnit? targetUnit = c.IsSelf ? me : ObjectManager.GetObjectByGuid<WoWUnit>(c.Guid);
-                if (targetUnit == null || !targetUnit.IsValid || targetUnit.Dead)
+                if (!IsLiveHealUnit(targetUnit))
                     continue;
 
                 bool combatActive = anyCombat || targetUnit.Combat;
@@ -539,6 +620,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
 
             long nowUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            double maxCandidateDistance = GetHealCandidateMaxDistance(
+                SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me));
             var candidates = CollectLiveHealCandidates(leader);
             bool squadCombat = IsSquadCombatActive(me, leader, candidates);
             bool midWipe = IsSquadMidWipe(leader);
@@ -569,7 +652,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 string? castingName = me.CastingSpell?.Name;
                 double cancelThreshold = Math.Min(75.0, threshold);
                 if (IsCancellableCastForHeal(castingName) &&
-                    SelectPriorityHealTarget(candidates, cancelThreshold, prioritizeSelfCritical: settings.UseEmergencySelfHealBeforeParty) != null)
+                    SelectPriorityHealTarget(candidates, cancelThreshold, prioritizeSelfCritical: settings.UseEmergencySelfHealBeforeParty, maxDistance: maxCandidateDistance) != null)
                 {
                     SpellManager.StopCasting();
                 }
@@ -589,7 +672,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 var priorityCandidate = SelectPriorityHealTarget(
                     remaining,
                     threshold,
-                    prioritizeSelfCritical: settings.UseEmergencySelfHealBeforeParty);
+                    prioritizeSelfCritical: settings.UseEmergencySelfHealBeforeParty,
+                    maxDistance: maxCandidateDistance);
 
                 if (priorityCandidate == null)
                     return TryRunDungeonHealerIdleUtilities(me, candidates, anyCombat, emergencyOnly, nowUtcMs);
@@ -599,7 +683,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     ? me
                     : ObjectManager.GetObjectByGuid<WoWUnit>(priorityCandidate.Guid);
 
-                if (targetUnit == null || !targetUnit.IsValid || targetUnit.Dead)
+                if (!IsLiveHealUnit(targetUnit))
                     continue;
 
                 // Stage 1: Try Routine's HealBehavior when level >= 10 and not in Hybrid emergency-only mode.
@@ -687,6 +771,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     continue;
                 if (spellName == null)
                 {
+                    if (!IsLiveHealUnit(targetUnit))
+                        continue;
                     if (blockedSpell != null)
                     {
                         if (targetUnit.HealthPercent < 50 && !SpellManager.GlobalCooldown)
@@ -773,6 +859,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     SpellManager.Cast("Inner Focus");
                 }
 
+                if (!IsLiveHealUnit(targetUnit))
+                    continue;
+
                 if (SpellManager.CanCast(spellName, targetUnit, true, false))
                 {
                     if (SpellManager.Cast(spellName, targetUnit))
@@ -780,6 +869,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         if (me.Level >= 70 && me.Class == WoWClass.Priest &&
                             (spellName == "Heal" || spellName == "Lesser Heal"))
                         {
+                            WoWSpell? ghInfo = SpellManager.GetSpellByName("Greater Heal");
                             LogHealDiagnostic(targetUnit.Guid + "|low-tier-heal",
                                 "Low-tier heal cast: " + spellName +
                                 " blocked=" + (blockedSpell ?? "-") +
@@ -788,14 +878,19 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                                 " dist=" + targetUnit.Distance.ToString("F1") +
                                 " los=" + targetUnit.InLineOfSpellSight +
                                 " mana=" + (int)me.ManaPercent +
-                                " emergency=" + emergencyOnly);
+                                " emergency=" + emergencyOnly +
+                                " ghCdMs=" + (int)(ghInfo?.CooldownTimeLeft.TotalMilliseconds ?? -1) +
+                                " ghCanCast=" + (ghInfo?.CanCast ?? false) +
+                                " ghCost=" + (ghInfo?.PowerCost ?? -1) +
+                                " gcd=" + SpellManager.GlobalCooldown);
                         }
                         RecordHealCast(targetUnit.Guid, spellName, nowUtcMs);
                         SquadPartySyncService.LogAction("Healing " + targetUnit.Name + " with " + spellName);
                         return true;
                     }
                 }
-                else if (targetUnit.HealthPercent < 50 && !SpellManager.GlobalCooldown)
+                else if (IsLiveHealUnit(targetUnit) &&
+                         targetUnit.HealthPercent < 50 && !SpellManager.GlobalCooldown)
                 {
                     LogHealDiagnostic(targetUnit.Guid + "|blocked",
                         "Heal blocked: " + spellName + " for " + targetUnit.Name +
@@ -1166,8 +1261,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 if (unit == null || !unit.IsValid || unit.Dead || unit.IsGhost)
                     continue;
 
+                double maxDistance = GetHealCandidateMaxDistance(
+                    SquadContext.IsDungeonModeActive && SquadDungeonService.IsInDungeonMap(me));
                 double dist = unit.Location.Distance(me.Location);
-                if (dist > 45.0)
+                if (dist > maxDistance)
                     continue;
 
                 bool isTank = guid == tankGuid || SquadContext.IsMemberRole(guid, SquadRole.TankLeader);
@@ -1186,6 +1283,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return result;
         }
 
+        internal static int CountEnemiesTargetingUnit(ulong unitGuid)
+        {
+            if (unitGuid == 0UL)
+                return 0;
+
+            return ObjectManager.CachedUnits.Count(u =>
+                u != null && u.IsValid && !u.Dead && u.Combat && u.CurrentTargetGuid == unitGuid);
+        }
+
         internal static (string? SpellName, string? BlockedSpell) EvaluateClassHealSpell(
             WoWClass healerClass,
             double hp,
@@ -1198,7 +1304,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             Func<string, bool> hasAuraFromHealer,
             Func<string, bool> hasSpell,
             Func<string, bool> canCastSpell,
-            double healerManaPercent = 100.0)
+            double healerManaPercent = 100.0,
+            int tankAttackerCount = 0)
         {
             string? blockedSpell = null;
             bool lowMana = healerManaPercent < LowManaSpellSwapPercent;
@@ -1235,33 +1342,34 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             return ("Lesser Heal", blockedSpell);
                         break;
                     }
-                    // Critical health first: a shield does not stop lethal damage on a 20% target.
+                    double pwsThreshold = isTank ? (tankAttackerCount > 2 ? 95.0 : 80.0) : 50.0;
+                    double renewThreshold = isTank && tankAttackerCount > 2 ? 98.0 : (inCombat ? 88.0 : 78.0);
                     if (hp < 35.0 && CanCastHeal("Flash Heal"))
                         return ("Flash Heal", null);
                     if (hp < 25.0 && CanCastHeal("Greater Heal"))
                         return ("Greater Heal", null);
-                    if (!emergencyOnly && injured78Count >= 3 && CanCastHeal("Prayer of Healing"))
-                        return ("Prayer of Healing", null);
-                    if (!emergencyOnly && injured78Count >= 2 && CanCastHeal("Circle of Healing"))
-                        return ("Circle of Healing", null);
-                    if (!emergencyOnly && inCombat && isTank && hp < 95.0 &&
-                        !hasAuraFromHealer("Prayer of Mending") && CanCastHeal("Prayer of Mending"))
-                        return ("Prayer of Mending", null);
                     if (inCombat &&
-                        hp < (isTank ? 80.0 : 50.0) &&
+                        hp < pwsThreshold &&
                         !hasWeakenedSoul &&
                         !hasAuraFromHealer("Power Word: Shield") &&
                         CanCastHeal("Power Word: Shield"))
                         return ("Power Word: Shield", null);
+                    if (!emergencyOnly && inCombat && isTank && hp < 95.0 &&
+                        !hasAuraFromHealer("Prayer of Mending") && CanCastHeal("Prayer of Mending"))
+                        return ("Prayer of Mending", null);
+                    if (!emergencyOnly && injured78Count >= 3 && CanCastHeal("Prayer of Healing"))
+                        return ("Prayer of Healing", null);
+                    if (!emergencyOnly && injured78Count >= 2 && CanCastHeal("Circle of Healing"))
+                        return ("Circle of Healing", null);
+                    if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Greater Heal"))
+                        return ("Greater Heal", null);
                     if (!emergencyOnly &&
-                        hp < (inCombat ? 88.0 : 78.0) &&
+                        hp < renewThreshold &&
                         !hasAuraFromHealer("Renew") &&
                         CanCastHeal("Renew"))
                         return ("Renew", null);
                     if (hp < 55.0 && CanCastHeal("Flash Heal"))
                         return ("Flash Heal", null);
-                    if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Greater Heal"))
-                        return ("Greater Heal", null);
                     if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Heal"))
                         return ("Heal", blockedSpell);
                     if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Lesser Heal"))
@@ -1357,6 +1465,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool checkRange = true)
         {
             bool isTank = SquadContext.IsMemberRole(target.Guid, SquadRole.TankLeader);
+            int tankAttackerCount = isTank && inCombat && me.Class == WoWClass.Priest
+                ? CountEnemiesTargetingUnit(target.Guid)
+                : 0;
             return EvaluateClassHealSpell(
                 healerClass: me.Class,
                 hp: target.HealthPercent,
@@ -1369,7 +1480,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 hasAuraFromHealer: aura => HasMyAura(me.Guid, target, aura),
                 hasSpell: SpellManager.HasSpell,
                 canCastSpell: spell => SpellManager.CanCast(spell, target, checkRange, false),
-                healerManaPercent: ReadManaPercent(me));
+                healerManaPercent: ReadManaPercent(me),
+                tankAttackerCount: tankAttackerCount);
         }
 
         private static bool HasMyAura(ulong myGuid, WoWUnit unit, string auraName)

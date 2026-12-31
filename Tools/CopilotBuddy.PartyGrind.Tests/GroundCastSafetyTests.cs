@@ -74,5 +74,19 @@ namespace CopilotBuddy.PartyGrind.Tests
             gate.Reset();
             Assert.True(gate.CanAttempt("Blizzard", 1500));
         }
+
+        [Fact]
+        public void UnknownTargetingStateThrottlesAllGroundCastSpellsUntilDeadlineAndResets()
+        {
+            var gate = new GroundCastSafety();
+            gate.RecordUnknownState(1000);
+            Assert.False(gate.CanAttempt("Flamestrike", 1000));
+            Assert.False(gate.CanAttempt("Blizzard", 3999));
+            Assert.True(gate.CanAttempt("Blizzard", 4000));
+            gate.RecordUnknownState(5000);
+            Assert.False(gate.CanAttempt("Rain of Fire", 5500));
+            gate.Reset();
+            Assert.True(gate.CanAttempt("Rain of Fire", 5500));
+        }
     }
 }

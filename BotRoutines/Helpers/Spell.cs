@@ -951,10 +951,17 @@ namespace Singular.Helpers
             try
             {
                 var state = Lua.GetReturnVal<string>(
-                    "if type(SpellIsTargeting) ~= 'function' then return 'unknown' end; if SpellIsTargeting() then return 'on' else return 'off' end", 0);
-                return state == "on" || state == "off" ? state : "unknown";
+                    "if type(SpellIsTargeting) ~= 'function' then return 'missing' end; local v = SpellIsTargeting(); if v then return 'on' else return 'off' end", 0);
+                if (state == "on" || state == "off")
+                    return state;
+                Logger.WriteDebug("[GroundCast] targeting-state-raw={0}", state ?? "<null>");
+                return "unknown";
             }
-            catch { return "unknown"; }
+            catch (Exception ex)
+            {
+                Logger.WriteDebug("[GroundCast] targeting-state-error={0}", ex.Message);
+                return "unknown";
+            }
         }
 
         private sealed class GroundCastSequence : Sequence
@@ -1036,7 +1043,10 @@ namespace Singular.Helpers
                     Logger.WriteDebug("[GroundCast] spell={0} targeting-before={1}", spell, targetingBefore);
                     if (!GroundCastSafety.CanDispatchWithTargetingState(targetingBefore))
                     {
-                        _groundCastSafety.RecordFailure(spell, Environment.TickCount64);
+                        long blockedAt = Environment.TickCount64;
+                        _groundCastSafety.RecordFailure(spell, blockedAt);
+                        if (string.Equals(targetingBefore, "unknown", StringComparison.Ordinal))
+                            _groundCastSafety.RecordUnknownState(blockedAt);
                         Logger.WriteDebug("[GroundCast] spell={0} outcome=dispatch-blocked targeting={1}",
                             spell, targetingBefore);
                         return RunStatus.Failure;

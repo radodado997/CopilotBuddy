@@ -210,5 +210,150 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.NotNull(uldamanType.GetMethod("AltarofTheArchaedas"));
             Assert.NotNull(uldamanType.GetMethod("AncientTreasure"));
         }
+
+        [Fact]
+        public void HolyPriestAndWarlockRestGuards_EnforceTankSafetyAndDungeonDrinkPriority()
+        {
+            string? dir = AppContext.BaseDirectory;
+            string? repoRoot = null;
+            while (!string.IsNullOrEmpty(dir))
+            {
+                if (Directory.Exists(Path.Combine(dir, "BotRoutines")) &&
+                    File.Exists(Path.Combine(dir, "CopilotBuddy.csproj")))
+                {
+                    repoRoot = dir;
+                    break;
+                }
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+
+            Assert.NotNull(repoRoot);
+            var collection = new ClassCollection<CombatRoutine>();
+            collection.CompileAndLoadFrom(Path.Combine(repoRoot!, "BotRoutines"), out CompilerResults results);
+            Assert.NotNull(results);
+            string errors = string.Join(Environment.NewLine,
+                results.Errors.Cast<CompilerError>()
+                    .Where(e => !e.IsWarning)
+                    .Select(e => $"{e.FileName}:{e.Line}: {e.ErrorText}"));
+            Assert.True(string.IsNullOrEmpty(errors), errors);
+
+            var asm = collection[0].GetType().Assembly;
+            var holyType = asm.GetType("Singular.ClassSpecific.Priest.Holy");
+            Assert.NotNull(holyType);
+            var manaRecoveryMethod = holyType!.GetMethod(
+                "HasSafeGroupHealthForManaRecovery",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+                null,
+                new[] { typeof(bool), typeof(double), typeof(double), typeof(double), typeof(double) },
+                null);
+            Assert.NotNull(manaRecoveryMethod);
+
+            Assert.False((bool)manaRecoveryMethod!.Invoke(null, new object[] { true, 12.0, 90.0, 35.0, 90.0 })!);
+            Assert.False((bool)manaRecoveryMethod.Invoke(null, new object[] { true, 12.0, 90.0, 60.0, 90.0 })!);
+            Assert.True((bool)manaRecoveryMethod.Invoke(null, new object[] { true, 12.0, 90.0, 70.0, 70.0 })!);
+            Assert.True((bool)manaRecoveryMethod.Invoke(null, new object[] { false, 12.0, 90.0, 35.0, 35.0 })!);
+
+            var warlockCommon = asm.GetType("Singular.ClassSpecific.Warlock.Common");
+            Assert.NotNull(warlockCommon);
+            var restTapMethod = warlockCommon!.GetMethod(
+                "ShouldRestLifeTap",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(restTapMethod);
+
+            Assert.False((bool)restTapMethod!.Invoke(null, new object[] { true, 38.0, 90.0, false, true })!);
+            Assert.True((bool)restTapMethod.Invoke(null, new object[] { true, 38.0, 90.0, false, false })!);
+            Assert.False((bool)restTapMethod.Invoke(null, new object[] { true, 38.0, 90.0, true, false })!);
+            Assert.True((bool)restTapMethod.Invoke(null, new object[] { false, 38.0, 90.0, false, true })!);
+        }
+
+        [Fact]
+        public void RoundTwoRoutineGuards_CompileAndEnforceManaInterruptAndSafetyRules()
+        {
+            string? dir = AppContext.BaseDirectory;
+            string? repoRoot = null;
+            while (!string.IsNullOrEmpty(dir))
+            {
+                if (Directory.Exists(Path.Combine(dir, "BotRoutines")) &&
+                    File.Exists(Path.Combine(dir, "CopilotBuddy.csproj")))
+                {
+                    repoRoot = dir;
+                    break;
+                }
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+
+            Assert.NotNull(repoRoot);
+            var collection = new ClassCollection<CombatRoutine>();
+            collection.CompileAndLoadFrom(Path.Combine(repoRoot!, "BotRoutines"), out CompilerResults results);
+            Assert.NotNull(results);
+            string errors = string.Join(Environment.NewLine,
+                results.Errors.Cast<CompilerError>()
+                    .Where(e => !e.IsWarning)
+                    .Select(e => $"{e.FileName}:{e.Line}: {e.ErrorText}"));
+            Assert.True(string.IsNullOrEmpty(errors), errors);
+
+            var asm = collection[0].GetType().Assembly;
+            var holyType = asm.GetType("Singular.ClassSpecific.Priest.Holy");
+            Assert.NotNull(holyType);
+            var manaRecoveryMethod = holyType!.GetMethod(
+                "HasSafeGroupHealthForManaRecovery",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+                null,
+                new[] { typeof(bool), typeof(double), typeof(double), typeof(double), typeof(double) },
+                null);
+            Assert.NotNull(manaRecoveryMethod);
+            Assert.False((bool)manaRecoveryMethod!.Invoke(null, new object[] { true, 33.0, 86.0, -1.0, 100.0 })!);
+            Assert.True((bool)manaRecoveryMethod.Invoke(null, new object[] { false, 12.0, 90.0, -1.0, 90.0 })!);
+
+            var warlockCommon = asm.GetType("Singular.ClassSpecific.Warlock.Common");
+            Assert.NotNull(warlockCommon);
+            var combatTapMethod = warlockCommon!.GetMethod(
+                "ShouldCombatLifeTap",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(combatTapMethod);
+            Assert.False((bool)combatTapMethod!.Invoke(null, new object[] { true, false, 30.0, 90.0, false })!);
+            Assert.False((bool)combatTapMethod.Invoke(null, new object[] { true, false, 30.0, 60.0, true })!);
+            Assert.False((bool)combatTapMethod.Invoke(null, new object[] { true, true, 50.0, 78.0, true })!);
+            Assert.True((bool)combatTapMethod.Invoke(null, new object[] { true, false, 30.0, 70.0, true })!);
+            Assert.True((bool)combatTapMethod.Invoke(null, new object[] { false, false, 30.0, 55.0, false })!);
+
+            string frostSource = File.ReadAllText(Path.Combine(repoRoot!, "BotRoutines", "ClassSpecific", "Mage", "Frost.cs"));
+            int frostStart = frostSource.IndexOf("CreateFrostMageInstancePullAndCombat()", StringComparison.Ordinal);
+            Assert.True(frostStart >= 0);
+            int frostEnd = frostSource.IndexOf("#endregion", frostStart, StringComparison.Ordinal);
+            string frostMethod = frostEnd > frostStart
+                ? frostSource.Substring(frostStart, frostEnd - frostStart)
+                : frostSource.Substring(frostStart);
+            int csIdx = frostMethod.IndexOf("Spell.Cast(\"Counterspell\", ret => GetDungeonCounterspellTarget()", StringComparison.Ordinal);
+            int waitIdx = frostMethod.IndexOf("Spell.WaitForCastOrChannel(),", StringComparison.Ordinal);
+            Assert.True(csIdx >= 0 && waitIdx > csIdx);
+
+            string protSource = File.ReadAllText(Path.Combine(repoRoot!, "BotRoutines", "ClassSpecific", "Paladin", "Protection.cs"));
+            int buffsStart = protSource.IndexOf("CreateProtectionPaladinCombatBuffs()", StringComparison.Ordinal);
+            int buffsEnd = protSource.IndexOf("CreateProtectionPaladinPullBuffs()", buffsStart, StringComparison.Ordinal);
+            Assert.True(buffsStart >= 0 && buffsEnd > buffsStart);
+            Assert.DoesNotContain("\"Lay on Hands\"", protSource.Substring(buffsStart, buffsEnd - buffsStart), StringComparison.Ordinal);
+
+            string balanceSource = File.ReadAllText(Path.Combine(repoRoot!, "BotRoutines", "ClassSpecific", "Druid", "Balance.cs"));
+            Assert.Contains("StyxWoW.Me.HealthPercent >= 55", balanceSource, StringComparison.Ordinal);
+            Assert.Contains("\"Whirlwind\"", balanceSource, StringComparison.Ordinal);
+
+            int stopCastIdx = frostMethod.IndexOf("SpellManager.StopCasting();", StringComparison.Ordinal);
+            int healCastIdx = frostMethod.IndexOf("IsEnemyCastingHealSpell", StringComparison.Ordinal);
+            Assert.True(stopCastIdx >= 0 && healCastIdx >= 0 && waitIdx > stopCastIdx);
+
+            string demoSource = File.ReadAllText(Path.Combine(repoRoot!, "BotRoutines", "ClassSpecific", "Warlock", "Demonology.cs"));
+            Assert.Contains("IsPriorityEnemyHealerAddUnit", demoSource, StringComparison.Ordinal);
+
+            string holySource = File.ReadAllText(Path.Combine(repoRoot!, "BotRoutines", "ClassSpecific", "Priest", "Holy.cs"));
+            Assert.Contains("CountEnemiesTargetingTank", holySource, StringComparison.Ordinal);
+            Assert.Contains("95 : 80", holySource, StringComparison.Ordinal);
+            Assert.Contains("98 : 92", holySource, StringComparison.Ordinal);
+            int holyCritFlash = holySource.IndexOf("((WoWUnit)ret).HealthPercent < 35", StringComparison.Ordinal);
+            int holyPws = holySource.IndexOf("\"Power Word: Shield\"", holyCritFlash >= 0 ? holyCritFlash : 0, StringComparison.Ordinal);
+            int holyGh = holySource.IndexOf("\"Greater Heal\"", holyPws >= 0 ? holyPws : 0, StringComparison.Ordinal);
+            int holyFallbackFlash = holySource.IndexOf("((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyFlashHeal", holyGh >= 0 ? holyGh : 0, StringComparison.Ordinal);
+            Assert.True(holyCritFlash >= 0 && holyPws > holyCritFlash && holyGh > holyPws && holyFallbackFlash > holyGh);
+        }
     }
 }

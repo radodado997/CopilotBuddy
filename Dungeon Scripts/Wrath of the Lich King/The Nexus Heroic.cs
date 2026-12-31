@@ -85,6 +85,13 @@ namespace Bots.DungeonBuddy.Dungeon_Scripts.Wrath_of_the_Lich_King
                 {
                     if (!StyxWoW.Me.IsHealer() && unit.Entry == 26918) // Chaotic Rift
                         priority.Score += 500;
+                    else if (!StyxWoW.Me.IsHealer() &&
+                             !unit.Dead &&
+                             !unit.IsNonAttackable &&
+                             (unit.Combat || unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet) &&
+                             (string.Equals(unit.Name, "Alliance Cleric", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(unit.Name, "Horde Cleric", StringComparison.OrdinalIgnoreCase)))
+                        priority.Score += 2500;
                     else if (hasNonFrayerCombatTarget && unit.Entry == 26793) // Crystalline Frayer (Seed Pod while Ormorok alive)
                         priority.Score -= 5000;
                 }

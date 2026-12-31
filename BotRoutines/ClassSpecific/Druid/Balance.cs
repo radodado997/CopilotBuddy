@@ -352,6 +352,10 @@ namespace Singular.ClassSpecific.Druid
                             ret => BestAoeTarget != null ? BestAoeTarget.Location : WoWPoint.Zero,
                             ret => !StyxWoW.Me.IsMoving &&
                                    StyxWoW.Me.ManaPercent >= 35 &&
+                                   StyxWoW.Me.HealthPercent >= 55 &&
+                                   !GetEngagedUnits().Any(u =>
+                                       u.Distance <= 12f &&
+                                       string.Equals(u.CurrentCastingSpell?.Name, "Whirlwind", StringComparison.OrdinalIgnoreCase)) &&
                                    GetEngagedUnits().Count(u => u.HealthPercent > 40 && !u.IsImmune(WoWSpellSchool.Nature)) >= 3 &&
                                    BestAoeTarget != null &&
                                    Clusters.GetClusterCount(BestAoeTarget, GetEngagedUnits(), ClusterType.Radius, 10f) >= 3)),

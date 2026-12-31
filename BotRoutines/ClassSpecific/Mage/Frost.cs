@@ -226,6 +226,30 @@ namespace Singular.ClassSpecific.Mage
 
         #region Instance Rotation
 
+        private static WoWUnit? GetDungeonCounterspellTarget()
+        {
+            var me = StyxWoW.Me;
+            if (me == null || !Styx.PartyGrind.SquadContext.IsDungeonModeActive)
+                return null;
+
+            bool IsInterruptibleCandidate(WoWUnit? unit) =>
+                unit != null && unit.IsValid && !unit.Dead && unit.Attackable &&
+                !unit.IsFriendly && !unit.IsCrowdControlled() &&
+                (unit.Combat || unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember) &&
+                unit.IsCasting && unit.CanInterruptCurrentSpellCast;
+
+            if (IsInterruptibleCandidate(me.CurrentTarget))
+                return me.CurrentTarget;
+
+            return GetEngagedInstanceUnits()
+                .FirstOrDefault(u =>
+                    IsInterruptibleCandidate(u) &&
+                    u.Distance <= 30.0 &&
+                    u.InLineOfSpellSight &&
+                    CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsEnemyHealerUnitName(u.Name) &&
+                    CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsEnemyCastingHealSpell(u.CurrentCastingSpell?.Name));
+        }
+
         [Class(WoWClass.Mage)]
         [Spec(TalentSpec.FrostMage)]
         [Behavior(BehaviorType.Pull)]
@@ -237,15 +261,30 @@ namespace Singular.ClassSpecific.Mage
                 Safers.EnsureTarget(),
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
+                new Decorator(
+                    ret =>
+                    {
+                        if (!Styx.PartyGrind.SquadContext.IsDungeonModeActive)
+                            return false;
+                        WoWUnit csTarget = GetDungeonCounterspellTarget();
+                        return csTarget != null &&
+                               CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsEnemyCastingHealSpell(csTarget.CurrentCastingSpell?.Name) &&
+                               SpellManager.HasSpell("Counterspell") &&
+                               SpellManager.Spells.TryGetValue("Counterspell", out WoWSpell csSpell) &&
+                               csSpell != null && csSpell.CooldownTimeLeft <= System.TimeSpan.Zero &&
+                               csTarget.Distance <= 30.0 && csTarget.InLineOfSpellSight;
+                    },
+                    new Sequence(
+                        new Action(ret =>
+                        {
+                            if (StyxWoW.Me.IsCasting || StyxWoW.Me.ChanneledCastingSpellId != 0)
+                                SpellManager.StopCasting();
+                            return RunStatus.Success;
+                        }),
+                        Spell.Cast("Counterspell", ret => GetDungeonCounterspellTarget()))),
+                Spell.Cast("Counterspell", ret => GetDungeonCounterspellTarget(),
+                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive && GetDungeonCounterspellTarget() != null),
                 Spell.WaitForCastOrChannel(),
-                Spell.Cast("Counterspell", ret => StyxWoW.Me.CurrentTarget,
-                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive &&
-                           StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsValid &&
-                           !StyxWoW.Me.CurrentTarget.Dead && StyxWoW.Me.CurrentTarget.Attackable &&
-                           !StyxWoW.Me.CurrentTarget.IsFriendly && !StyxWoW.Me.CurrentTarget.IsCrowdControlled() &&
-                           (StyxWoW.Me.CurrentTarget.Combat || StyxWoW.Me.CurrentTarget.IsTargetingMeOrPet ||
-                            StyxWoW.Me.CurrentTarget.IsTargetingMyPartyMember) &&
-                           StyxWoW.Me.CurrentTarget.IsCasting && StyxWoW.Me.CurrentTarget.CanInterruptCurrentSpellCast),
                 Helpers.Common.CreatePetAttack(),
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),

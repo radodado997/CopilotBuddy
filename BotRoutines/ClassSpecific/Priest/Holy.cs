@@ -33,17 +33,67 @@ namespace Singular.ClassSpecific.Priest
                 .FirstOrDefault();
         }
 
-        private static bool HasSafeGroupHealthForManaRecovery()
+        public static bool HasSafeGroupHealthForManaRecovery(
+            bool channeled,
+            double selfManaPercent,
+            double selfHealthPercent,
+            double lowestTankHealthPercent,
+            double lowestPartyHealthPercent)
+        {
+            if (channeled && lowestTankHealthPercent < 0.0)
+                return false;
+
+            if (!channeled && selfManaPercent <= 15.0)
+                return true;
+
+            if (lowestTankHealthPercent >= 0.0 && lowestTankHealthPercent < (channeled ? 65.0 : 45.0))
+                return false;
+
+            return selfHealthPercent > (channeled ? 60.0 : 50.0) &&
+                   lowestPartyHealthPercent >= (channeled ? 55.0 : 45.0);
+        }
+
+        private static bool HasSafeGroupHealthForManaRecovery(bool channeled)
         {
             var me = StyxWoW.Me;
             if (me == null)
                 return false;
 
-            if (me.ManaPercent <= 15)
-                return true;
+            var livingTanks = Group.Tanks
+                .Where(t => t != null && t.IsValid && t.IsAlive)
+                .Select(t => t.HealthPercent)
+                .ToList();
+            double lowestTankHp = livingTanks.Count > 0 ? livingTanks.Min() : -1.0;
+            double lowestPartyHp = Unit.NearbyFriendlyPlayers
+                .Where(p => p.IsInMyPartyOrRaid && p.IsAlive)
+                .Select(p => p.HealthPercent)
+                .DefaultIfEmpty(100.0)
+                .Min();
+            return HasSafeGroupHealthForManaRecovery(channeled, me.ManaPercent, me.HealthPercent, lowestTankHp, lowestPartyHp);
+        }
 
-            return me.HealthPercent > 55 &&
-                   !Unit.NearbyFriendlyPlayers.Any(p => p.IsInMyPartyOrRaid && p.IsAlive && p.HealthPercent < 55);
+        private static void LogManaRecoveryDecision(string spell)
+        {
+            var me = StyxWoW.Me;
+            if (me == null)
+                return;
+            var tank = Group.Tanks.FirstOrDefault(t => t != null && t.IsValid && t.IsAlive);
+            Logging.WriteDebug(
+                "[Priest Mana] spell={0} selfHp={1:F0} selfMana={2:F0} tankHp={3:F0} tankDist={4:F1}",
+                spell,
+                me.HealthPercent,
+                me.ManaPercent,
+                tank?.HealthPercent ?? -1.0,
+                tank?.Distance ?? -1.0);
+        }
+
+        private static int CountEnemiesTargetingTank(WoWUnit unit)
+        {
+            if (unit == null || !unit.IsValid || !(unit is WoWPlayer player) || !Group.Tanks.Contains(player))
+                return 0;
+
+            return Unit.NearbyUnfriendlyUnits.Count(u =>
+                u != null && u.IsValid && !u.Dead && u.Combat && u.CurrentTargetGuid == unit.Guid);
         }
 
         private static bool CanUseShadowfiendNow()
@@ -55,7 +105,7 @@ namespace Singular.ClassSpecific.Priest
             if (me == null || me.ManaPercent > SingularSettings.Instance.Priest.ShadowfiendMana)
                 return false;
 
-            if (!HasSafeGroupHealthForManaRecovery())
+            if (!HasSafeGroupHealthForManaRecovery(channeled: false))
                 return false;
 
             WoWUnit sfTarget = GetShadowfiendTarget();
@@ -155,10 +205,14 @@ namespace Singular.ClassSpecific.Priest
                             ret => CanUseShadowfiendNow()),
 
                         // WotLK Level 60: Hymn of Hope and Divine Hymn are level 80.
-                        Spell.BuffSelf("Hymn of Hope", ret => SpellManager.HasSpell("Hymn of Hope") &&
-                                                               StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.HymnofHopeMana &&
-                                                               HasSafeGroupHealthForManaRecovery() &&
-                                                               !CanUseShadowfiendNow()),
+                        new Decorator(
+                            ret => SpellManager.HasSpell("Hymn of Hope") &&
+                                   StyxWoW.Me.ManaPercent <= SingularSettings.Instance.Priest.HymnofHopeMana &&
+                                   HasSafeGroupHealthForManaRecovery(channeled: true) &&
+                                   !CanUseShadowfiendNow(),
+                            new Sequence(
+                                new Action(ret => { LogManaRecoveryDecision("Hymn of Hope"); return RunStatus.Success; }),
+                                Spell.BuffSelf("Hymn of Hope"))),
                         Spell.BuffSelf("Divine Hymn", ret => SpellManager.HasSpell("Divine Hymn") &&
                                                              Unit.NearbyFriendlyPlayers.Count(p => p.IsInMyPartyOrRaid && p.IsAlive && p.HealthPercent <= SingularSettings.Instance.Priest.DivineHymnHealth) >= SingularSettings.Instance.Priest.DivineHymnCount),
 
@@ -176,12 +230,13 @@ namespace Singular.ClassSpecific.Priest
                         Spell.Heal(
                             "Flash Heal",
                             ret => (WoWUnit)ret,
-                            ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyFlashHeal),
+                            ret => ((WoWUnit)ret).HealthPercent < 35),
                         Spell.Buff(
                             "Power Word: Shield",
                             ret => (WoWUnit)ret,
                             ret => !((WoWUnit)ret).HasAura("Weakened Soul") && ((WoWUnit)ret).Combat &&
-                                   ((ret is WoWPlayer && Group.Tanks.Contains((WoWPlayer)ret) && ((WoWUnit)ret).HealthPercent < 80) ||
+                                   ((ret is WoWPlayer && Group.Tanks.Contains((WoWPlayer)ret) &&
+                                     ((WoWUnit)ret).HealthPercent < (CountEnemiesTargetingTank((WoWUnit)ret) > 2 ? 95 : 80)) ||
                                     ((WoWUnit)ret).HealthPercent < 45)),
                         Spell.Cast(
                             "Prayer of Mending",
@@ -205,22 +260,28 @@ namespace Singular.ClassSpecific.Priest
                                                                          p.HealthPercent <= 75 &&
                                                                          p.Location.Distance(((WoWUnit)ret).Location) <= 30) >= 3),
                         Spell.Heal(
-                            "Renew",
-                            ret => (WoWUnit)ret,
-                            ret => ret is WoWPlayer && ((WoWUnit)ret).Combat && ((WoWUnit)ret).HealthPercent < 92 &&
-                                   Group.Tanks.Contains((WoWPlayer)ret) && !((WoWUnit)ret).HasMyAura("Renew")),
-
-                        Spell.Cast("Lightwell", ret => !Styx.PartyGrind.SquadContext.IsActive), // WotLK: Lightwell is not ground-targeted, it's placed at caster's feet
-                        Spell.Heal(
                             "Greater Heal",
                             ret => (WoWUnit)ret,
                             ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyGreaterHeal ||
-                                   ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyHeal ||
                                    (StyxWoW.Me.HasAura("Serendipity", 2) && ((WoWUnit)ret).HealthPercent < 82)),
+                        Spell.Heal(
+                            "Renew",
+                            ret => (WoWUnit)ret,
+                            ret => ret is WoWPlayer && ((WoWUnit)ret).Combat &&
+                                   ((WoWUnit)ret).HealthPercent < (CountEnemiesTargetingTank((WoWUnit)ret) > 2 ? 98 : 92) &&
+                                   Group.Tanks.Contains((WoWPlayer)ret) && !((WoWUnit)ret).HasMyAura("Renew")),
+                        Spell.Heal(
+                            "Flash Heal",
+                            ret => (WoWUnit)ret,
+                            ret => ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyFlashHeal),
+
+                        Spell.Cast("Lightwell", ret => !Styx.PartyGrind.SquadContext.IsActive), // WotLK: Lightwell is not ground-targeted, it's placed at caster's feet
                         Spell.Heal(
                             "Heal",
                             ret => (WoWUnit)ret,
-                            ret => !Spell.CanCastOnUnit("Greater Heal", (WoWUnit)ret) &&
+                            ret => (StyxWoW.Me.Level < 70 ||
+                                    (!SpellManager.HasSpell("Flash Heal") && !SpellManager.HasSpell("Greater Heal"))) &&
+                                   !Spell.CanCastOnUnit("Greater Heal", (WoWUnit)ret) &&
                                    ((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyHeal),
                         Spell.Heal(
                             "Lesser Heal",

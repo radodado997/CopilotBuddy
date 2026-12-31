@@ -206,6 +206,35 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private int _lastObservedResetGenOnFollower;
         private readonly HashSet<uint> _currentRunKilledBosses = new();
         private readonly HashSet<uint> _leaderImportedKilledBosses = new();
+        private readonly HashSet<uint> _manuallySkippedBosses = new();
+        private bool _regroupResumePending;
+        private uint _lastSkippedBossEntry;
+
+        public bool IsBossManuallySkipped(uint entry) =>
+            entry != 0U && _manuallySkippedBosses.Contains(entry);
+
+        internal static uint ResolveBossEntryToSkip(
+            uint requestedEntry,
+            uint currentBossEntry,
+            IReadOnlyCollection<uint> livingRelevantBossEntries,
+            uint finalBossEntry = 0U)
+        {
+            if (livingRelevantBossEntries == null || livingRelevantBossEntries.Count <= 1)
+                return 0U;
+
+            uint candidate = requestedEntry != 0U ? requestedEntry : currentBossEntry;
+            if (candidate == 0U || (finalBossEntry != 0U && candidate == finalBossEntry) || !livingRelevantBossEntries.Contains(candidate))
+                return 0U;
+
+            return candidate;
+        }
+
+        public uint ConsumeLastSkippedBossEntry()
+        {
+            uint entry = _lastSkippedBossEntry;
+            _lastSkippedBossEntry = 0U;
+            return entry;
+        }
         internal const float HotspotArrivalDistance = 4.5f;
         internal const long ResetPendingOutsideTimeoutMs = 20000L;
         // Trash is cleared one breadcrumb at a time: the leader never advances more than a
@@ -366,6 +395,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ResetLeaderNavigationState();
             _lfgRunCompletedAwaitingRequeue = false;
             _townRunResumePending = false;
+            _regroupResumePending = false;
+            _manuallySkippedBosses.Clear();
             ClearResetPendingOutside();
             ClearObjectScriptTracking();
             DungeonManager.IsObjectHandlerSuppressed = IsDungeonObjectSuppressed;
@@ -391,6 +422,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             try { BossManager.Reset(); } catch { }
             _currentRunKilledBosses.Clear();
             _leaderImportedKilledBosses.Clear();
+            _manuallySkippedBosses.Clear();
             try { WorldObstacleManager.Shutdown(); } catch { }
             try { AvoidanceManager.Clear(); } catch { }
             _runtimeInitialized = false;
@@ -401,6 +433,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ResetLeaderNavigationState();
             _lfgRunCompletedAwaitingRequeue = false;
             _townRunResumePending = false;
+            _regroupResumePending = false;
             _lastInstanceResetAttemptUtcMs = 0;
             _lastObservedResetGenOnFollower = 0;
             ClearWalkInRun();
@@ -530,16 +563,19 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] reset generation changed: old={0} new={1} map={2} dungeon={3} killedBefore={4}",
                         _lastResetGeneration, currentGen, me.MapId, _lastSyncedDungeonId, string.Join(",", _currentRunKilledBosses)));
                     StopActiveEncounter();
+                    DungeonManager.StopEncounterHandlersBehaviorIfRunning();
                     StopActiveObjectBehavior();
                     DungeonManager.Clear();
                     BossManager.Reset();
                     _currentRunKilledBosses.Clear();
                     _leaderImportedKilledBosses.Clear();
+                    _manuallySkippedBosses.Clear();
                     ResetLeaderNavigationState();
                     ClearObjectScriptTracking();
                     _lastSyncedDungeonId = 0;
                     _lastResetGeneration = currentGen;
                     _townRunResumePending = false;
+                    _regroupResumePending = false;
                 }
 
                 if (entryMode != SquadDungeonEntryMode.WalkInPortalFarm && lfgId > 0)
@@ -575,12 +611,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     LfgManager.DungeonCompletedReason = CompleteReason.None;
                     _lfgRunCompletedAwaitingRequeue = false;
                     _townRunResumePending = false;
+                    _regroupResumePending = false;
                     _lastSyncedDungeonId = desiredDungeonId;
                     _lastSyncedMapId = me.MapId;
                 }
                 else if (desiredDungeonId > 0 && DungeonManager.CurrentDungeon != null)
                 {
                     _townRunResumePending = false;
+                    _regroupResumePending = false;
                     foreach (var b in BossManager.Bosses)
                     {
                         if (b.IsDead)
@@ -591,6 +629,45 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         {
                             _currentRunKilledBosses.Remove(b.EntryId);
                             _leaderImportedKilledBosses.Remove(b.EntryId);
+                        }
+                    }
+                    if (settings.IsCoordinator && SquadContext.TryConsumeSkipBossRequest(out uint requestedSkipEntry))
+                    {
+                        bool? skipIsHorde = me != null && StyxWoW.IsInGame ? (bool?)me.IsHorde : null;
+                        bool skipKillOptional = BossManager.KillOptionalBossesEnabled;
+                        var livingRelevantBosses = BossManager.Bosses
+                            .Where(b => !b.IsDead &&
+                                        BossManager.IsBossAvailableToFaction(b, skipIsHorde) &&
+                                        (!b.IsOptional || skipKillOptional))
+                            .ToList();
+                        uint finalBossEntry = livingRelevantBosses
+                            .FirstOrDefault(b => BossManager.IsBossFinalForFaction(b, skipIsHorde))?.EntryId ?? 0U;
+                        var currentBossForSkip = BossManager.SelectCurrentBoss(skipKillOptional, skipIsHorde);
+                        uint entryToSkip = ResolveBossEntryToSkip(
+                            requestedSkipEntry,
+                            currentBossForSkip?.EntryId ?? 0U,
+                            livingRelevantBosses.Select(b => b.EntryId).ToList(),
+                            finalBossEntry);
+                        if (entryToSkip != 0U)
+                        {
+                            string skippedName = livingRelevantBosses.FirstOrDefault(b => b.EntryId == entryToSkip)?.Name ?? string.Empty;
+                            BossManager.RestoreKilledBosses(new[] { entryToSkip });
+                            _currentRunKilledBosses.Add(entryToSkip);
+                            _manuallySkippedBosses.Add(entryToSkip);
+                            StopActiveEncounter();
+                            DungeonManager.StopEncounterHandlersBehaviorIfRunning();
+                            StopActiveObjectBehavior();
+                            ResetLeaderNavigationState();
+                            ClearObjectScriptTracking();
+                            Navigator.Clear();
+                            _lastSkippedBossEntry = entryToSkip;
+                            var nextBoss = BossManager.SelectCurrentBoss(skipKillOptional, skipIsHorde);
+                            Logging.Write("[PartyGrind BossSkip] Skipped boss={0}:{1} next={2}:{3}",
+                                entryToSkip, skippedName, nextBoss?.EntryId ?? 0U, nextBoss?.Name ?? "none");
+                        }
+                        else
+                        {
+                            Logging.Write("[PartyGrind BossSkip] Ignored skip request entry={0} (last/final or invalid boss)", requestedSkipEntry);
                         }
                     }
                     if (!settings.IsCoordinator && leader != null &&
@@ -629,19 +706,27 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             {
                 bool isCorpseRun = me != null && (me.Dead || me.IsGhost || leader?.Phase == SquadPhase.CorpseRun);
                 bool townRunSignal = leader?.Phase == SquadPhase.TownRun || leader?.IsTownRunActive == true || leader?.TownRunInterrupted == true;
+                bool regroupSignal = leader != null && leader.DungeonRegroupPhase != SquadDungeonRegroupPhase.Idle;
                 bool resetPending = leader != null && leader.DungeonResetPhase != SquadDungeonResetPhase.Idle;
                 if (townRunSignal && !_lfgRunCompletedAwaitingRequeue && !resetPending && _lastSyncedDungeonId != 0)
                     _townRunResumePending = true;
+                if (regroupSignal && !_lfgRunCompletedAwaitingRequeue && !resetPending && _lastSyncedDungeonId != 0)
+                    _regroupResumePending = true;
                 if (_lfgRunCompletedAwaitingRequeue || resetPending)
+                {
                     _townRunResumePending = false;
+                    _regroupResumePending = false;
+                }
                 bool isTownRunTemporaryExit = (townRunSignal || _townRunResumePending) && !_lfgRunCompletedAwaitingRequeue && !resetPending;
-                if ((isCorpseRun || isTownRunTemporaryExit) && _lastSyncedDungeonId != 0)
+                bool isRegroupTemporaryExit = (regroupSignal || _regroupResumePending) && !_lfgRunCompletedAwaitingRequeue && !resetPending;
+                if ((isCorpseRun || isTownRunTemporaryExit || isRegroupTemporaryExit) && _lastSyncedDungeonId != 0)
                 {
                     StopActiveEncounter();
+                    DungeonManager.StopEncounterHandlersBehaviorIfRunning();
                     StopActiveObjectBehavior();
                     StopActiveObjectAvoidanceBehavior();
                 }
-                else if (!isCorpseRun && !isTownRunTemporaryExit && _lastSyncedDungeonId != 0)
+                else if (!isCorpseRun && !isTownRunTemporaryExit && !isRegroupTemporaryExit && _lastSyncedDungeonId != 0)
                 {
                     DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic("[Dungeon Diagnostic] clearing dungeon runtime after leaving map: dungeon={0} previousMap={1} map={2} killedBefore={3}",
                         _lastSyncedDungeonId, _lastSyncedMapId, me.MapId, string.Join(",", _currentRunKilledBosses)));
@@ -653,6 +738,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     ResetLeaderNavigationState();
                     _currentRunKilledBosses.Clear();
                     _leaderImportedKilledBosses.Clear();
+                    _manuallySkippedBosses.Clear();
                     ClearObjectScriptTracking();
                 }
                 _lastSyncedMapId = me.MapId;
@@ -817,8 +903,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _countedCurrentWalkInEntry = false;
             _lfgRunCompletedAwaitingRequeue = false;
             _townRunResumePending = false;
+            _regroupResumePending = false;
             _currentRunKilledBosses.Clear();
             _leaderImportedKilledBosses.Clear();
+            _manuallySkippedBosses.Clear();
         }
 
         internal static bool HasFreshExitEvidence(
@@ -1169,8 +1257,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool isInDungeonMap,
             bool lfgRunCompletedAwaitingRequeue,
             CompleteReason completedReason,
-            bool leaderDungeonComplete)
+            bool leaderDungeonComplete,
+            SquadDungeonRegroupPhase regroupPhase = SquadDungeonRegroupPhase.Idle)
         {
+            if (regroupPhase == SquadDungeonRegroupPhase.TeleportingOut)
+                return false;
+
             if (isInDungeonMap || !string.Equals(lfgMode, "lfgparty", StringComparison.OrdinalIgnoreCase))
                 return false;
 
@@ -1178,6 +1270,68 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 return false;
 
             return true;
+        }
+
+        public bool RunEntranceRegroupTick(SquadSettings settings, SquadLeaderState? leader, long nowUtcMs)
+        {
+            var me = StyxWoW.Me;
+            if (me == null || leader == null || leader.DungeonRegroupPhase == SquadDungeonRegroupPhase.Idle)
+                return false;
+
+            SquadDungeonEntryMode entryMode = leader.DungeonEntryMode;
+            if (entryMode == SquadDungeonEntryMode.WalkInPortalFarm)
+                return false;
+
+            string lfgMode = SafeGetLfgMode();
+            if (lfgMode != "lfgparty" && lfgMode != "abandonedindungeon")
+                return false;
+
+            if (leader.DungeonRegroupPhase == SquadDungeonRegroupPhase.TeleportingOut)
+            {
+                if (!IsInDungeonMap(me))
+                {
+                    if (me.IsMoving)
+                        WoWMovement.MoveStop();
+                    SquadPartySyncService.LogAction("Dungeon: regroup waiting outside");
+                    return true;
+                }
+                if (me.IsMoving)
+                    WoWMovement.MoveStop();
+                if (nowUtcMs - _lastTeleportOutUtcMs >= 3500L)
+                {
+                    _lastTeleportOutUtcMs = nowUtcMs;
+                    Lua.DoString("LFGTeleport(true);");
+                    SquadPartySyncService.LogAction("Dungeon: regroup teleporting out");
+                }
+                return true;
+            }
+
+            if (leader.DungeonRegroupPhase == SquadDungeonRegroupPhase.TeleportingIn)
+            {
+                if (IsInDungeonMap(me))
+                {
+                    if (me.IsMoving)
+                        WoWMovement.MoveStop();
+                    SquadPartySyncService.LogAction("Dungeon: regroup ready at entrance");
+                    return true;
+                }
+                if (me.IsMoving)
+                    WoWMovement.MoveStop();
+                if (me.Mounted)
+                {
+                    Mount.Dismount("LFG regroup teleport in");
+                    return true;
+                }
+                if (nowUtcMs - _lastTeleportInUtcMs >= 3500L)
+                {
+                    _lastTeleportInUtcMs = nowUtcMs;
+                    LfgManager.TeleportIn();
+                    SquadPartySyncService.LogAction("Dungeon: regroup teleporting in");
+                }
+                return true;
+            }
+
+            return false;
         }
 
         private bool HandleDungeonResetStateTick(SquadSettings settings, SquadLeaderState? leader, long nowUtcMs)
@@ -1340,7 +1494,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     IsInDungeonMap(me),
                     _lfgRunCompletedAwaitingRequeue,
                     LfgManager.DungeonCompletedReason,
-                    leaderCompletedRun))
+                    leaderCompletedRun,
+                    leader?.DungeonRegroupPhase ?? SquadDungeonRegroupPhase.Idle))
             {
                 if (me.IsMoving)
                     WoWMovement.MoveStop();

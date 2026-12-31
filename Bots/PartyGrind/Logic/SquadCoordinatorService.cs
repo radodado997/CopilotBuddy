@@ -65,6 +65,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private readonly DiagnosticThrottle _provisionDiagnostic = new(10000L);
         private readonly Dictionary<string, long> _provisionCooldownUntilMs = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         private readonly List<SquadBreadcrumb> _breadcrumbs = new List<SquadBreadcrumb>();
+        private readonly List<SquadBreadcrumb> _preservedDungeonRoute = new List<SquadBreadcrumb>();
+        private SquadDungeonRegroupPhase _dungeonRegroupPhase = SquadDungeonRegroupPhase.Idle;
+        private string _dungeonRegroupReason = string.Empty;
+        private long _dungeonRegroupPhaseSinceUtcMs;
+        private long _dungeonRegroupCooldownUntilUtcMs;
+        internal const long DungeonRegroupPhaseTimeoutMs = 45000L;
+        internal const long DungeonRegroupCooldownMs = 30000L;
+        private const float PreservedRouteSpacingYards = 8f;
 
         private int? _lastLoggedMinLevel;
         private bool _isWaitingForFollower;
@@ -247,6 +255,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _migratingZone = false;
             _lastSubProfileKey = string.Empty;
             _lastBreadcrumbMapId = 0;
+            _preservedDungeonRoute.Clear();
+            _dungeonRegroupPhase = SquadDungeonRegroupPhase.Idle;
+            _dungeonRegroupReason = string.Empty;
+            _dungeonRegroupPhaseSinceUtcMs = 0L;
+            _dungeonRegroupCooldownUntilUtcMs = 0L;
             _activeProvisioner = string.Empty;
             _activeTradeTarget = string.Empty;
             _provisionStartedUtcMs = 0;
@@ -1007,6 +1020,53 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _lastLoggedPhase = phase;
             }
 
+            bool anyNeedsEntranceRegroup = rosterStates.Any(m => !m.IsDead && !m.IsGhost && m.NeedsEntranceRegroup);
+            string requestedRegroupReason = rosterStates
+                .FirstOrDefault(m => !m.IsDead && !m.IsGhost && m.NeedsEntranceRegroup && !string.IsNullOrEmpty(m.EntranceRegroupReason))
+                ?.EntranceRegroupReason ?? _dungeonRegroupReason;
+            uint? regroupMapId = dungeon?.ActiveDungeonMapId;
+            var aliveRoster = rosterStates.Where(m => !m.IsDead && !m.IsGhost).ToList();
+            bool allAliveHaveValidMap = aliveRoster.Count > 0 && aliveRoster.All(m => m.HasValidMap);
+            bool allAliveOutsideDungeon = allAliveHaveValidMap && aliveRoster.All(m =>
+                regroupMapId.HasValue ? m.MapId != regroupMapId.Value : !m.IsInsideDungeon);
+            bool allAliveInsideDungeon = allAliveHaveValidMap && aliveRoster.All(m =>
+                regroupMapId.HasValue ? m.MapId == regroupMapId.Value : m.IsInsideDungeon);
+            bool hasAnyAliveInsideDungeon = aliveRoster.Any(m =>
+                m.HasValidMap && (regroupMapId.HasValue ? m.MapId == regroupMapId.Value : m.IsInsideDungeon));
+            var (nextRegroupPhase, clearRegroupRoutes, setRegroupCooldown, nextRegroupReason) =
+                EvaluateDungeonEntranceRegroupPhase(
+                    _dungeonRegroupPhase,
+                    _dungeonRegroupPhaseSinceUtcMs,
+                    _dungeonRegroupCooldownUntilUtcMs,
+                    nowUtcMs,
+                    isDungeonMode,
+                    settings.DungeonEntryMode,
+                    _dungeonResetPhase != SquadDungeonResetPhase.Idle || _dungeonCompleted || _awaitingCompletionLoot,
+                    anyInCombat,
+                    anyDead,
+                    rosterIncomplete,
+                    anyNeedsEntranceRegroup,
+                    requestedRegroupReason,
+                    allAliveOutsideDungeon,
+                    allAliveInsideDungeon,
+                    hasAnyAliveInsideDungeon);
+            if (nextRegroupPhase != _dungeonRegroupPhase)
+            {
+                Logging.Write("[PartyGrind Regroup] {0} -> {1} (reason='{2}')",
+                    _dungeonRegroupPhase, nextRegroupPhase, nextRegroupReason);
+                _dungeonRegroupPhase = nextRegroupPhase;
+                _dungeonRegroupPhaseSinceUtcMs = nextRegroupPhase == SquadDungeonRegroupPhase.Idle ? 0L : nowUtcMs;
+                _dungeonRegroupReason = nextRegroupPhase == SquadDungeonRegroupPhase.Idle ? string.Empty : nextRegroupReason;
+                SquadPartySyncService.MarkActivity();
+            }
+            if (clearRegroupRoutes)
+            {
+                ClearBreadcrumbs();
+                _preservedDungeonRoute.Clear();
+            }
+            if (setRegroupCooldown)
+                _dungeonRegroupCooldownUntilUtcMs = nowUtcMs + DungeonRegroupCooldownMs;
+
             // 7. Build member summaries for HUD & peer services.
             var summaries = BuildMemberSummaries(rosterStates, connectedNames, leaderPoint, leaderLocal.MapId, nowUtcMs);
 
@@ -1058,6 +1118,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     RouteGeneration = b.RouteGeneration,
                     Sequence = b.Sequence
                 }).ToList(),
+                PreservedDungeonRoute = _preservedDungeonRoute.Select(b => new SquadBreadcrumb
+                {
+                    MapId = b.MapId,
+                    X = b.X,
+                    Y = b.Y,
+                    Z = b.Z,
+                    TimestampUtcMs = b.TimestampUtcMs,
+                    RouteGeneration = b.RouteGeneration,
+                    Sequence = b.Sequence
+                }).ToList(),
+                DungeonRegroupPhase = _dungeonRegroupPhase,
+                DungeonRegroupReason = _dungeonRegroupReason,
                 TownRallyX = profile.TownRallyX,
                 TownRallyY = profile.TownRallyY,
                 TownRallyZ = profile.TownRallyZ,
@@ -1444,6 +1516,104 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return lowHp || lowMp;
         }
 
+        internal static (SquadDungeonRegroupPhase NextPhase, bool ClearRoutes, bool SetCooldown, string Reason)
+            EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase currentPhase,
+                long phaseSinceUtcMs,
+                long cooldownUntilUtcMs,
+                long nowUtcMs,
+                bool isDungeonMode,
+                SquadDungeonEntryMode entryMode,
+                bool hasResetInProgress,
+                bool anyInCombat,
+                bool anyDead,
+                bool rosterIncomplete,
+                bool anyNeedsRegroup,
+                string requestedReason,
+                bool allAliveOutsideDungeon,
+                bool allAliveInsideDungeon,
+                bool hasAnyAliveInsideDungeon)
+        {
+            if (!isDungeonMode || entryMode == SquadDungeonEntryMode.WalkInPortalFarm || hasResetInProgress)
+                return (SquadDungeonRegroupPhase.Idle, false, false, string.Empty);
+
+            if (currentPhase != SquadDungeonRegroupPhase.Idle && (anyInCombat || anyDead))
+                return (SquadDungeonRegroupPhase.Idle, false, true, "combat-or-death");
+
+            if (currentPhase != SquadDungeonRegroupPhase.Idle &&
+                phaseSinceUtcMs > 0 &&
+                nowUtcMs - phaseSinceUtcMs >= DungeonRegroupPhaseTimeoutMs)
+            {
+                return (SquadDungeonRegroupPhase.Idle, false, true, "timeout");
+            }
+
+            return currentPhase switch
+            {
+                SquadDungeonRegroupPhase.Idle when anyNeedsRegroup && !anyInCombat && !anyDead && !rosterIncomplete &&
+                    nowUtcMs >= cooldownUntilUtcMs && hasAnyAliveInsideDungeon =>
+                    (SquadDungeonRegroupPhase.TeleportingOut, false, false, requestedReason),
+                SquadDungeonRegroupPhase.TeleportingOut when allAliveOutsideDungeon =>
+                    (SquadDungeonRegroupPhase.TeleportingIn, true, false, requestedReason),
+                SquadDungeonRegroupPhase.TeleportingIn when allAliveInsideDungeon =>
+                    (SquadDungeonRegroupPhase.Idle, false, true, string.Empty),
+                _ => (currentPhase, false, false, requestedReason)
+            };
+        }
+
+        internal static WoWPoint? ResolvePreservedRouteNextPoint(
+            IReadOnlyList<SquadBreadcrumb>? route,
+            WoWPoint currentPos,
+            WoWPoint targetPos,
+            uint mapId,
+            float maxEndpointDist = 85f,
+            float minStepDist = 10f)
+        {
+            if (route == null || route.Count < 2 || currentPos == WoWPoint.Zero || targetPos == WoWPoint.Zero)
+                return null;
+
+            int curIdx = -1;
+            int tgtIdx = -1;
+            float curBest = float.MaxValue;
+            float tgtBest = float.MaxValue;
+            var points = new List<WoWPoint>(route.Count);
+            for (int i = 0; i < route.Count; i++)
+            {
+                var b = route[i];
+                if (mapId != 0U && b.MapId != mapId)
+                    continue;
+                var pt = new WoWPoint(b.X, b.Y, b.Z);
+                int idx = points.Count;
+                points.Add(pt);
+                float dc = pt.Distance(currentPos);
+                if (dc < curBest)
+                {
+                    curBest = dc;
+                    curIdx = idx;
+                }
+                float dt = pt.Distance(targetPos);
+                if (dt < tgtBest)
+                {
+                    tgtBest = dt;
+                    tgtIdx = idx;
+                }
+            }
+
+            if (points.Count < 2 || curIdx < 0 || tgtIdx < 0 || curBest > maxEndpointDist || tgtBest > maxEndpointDist)
+                return null;
+
+            if (curIdx == tgtIdx)
+                return targetPos.Distance(currentPos) >= minStepDist ? targetPos : null;
+
+            int step = tgtIdx > curIdx ? 1 : -1;
+            for (int i = curIdx + step; step > 0 ? i <= tgtIdx : i >= tgtIdx; i += step)
+            {
+                if (points[i].Distance(currentPos) >= minStepDist)
+                    return points[i];
+            }
+
+            return points[tgtIdx].Distance(currentPos) > 1.0f ? points[tgtIdx] : null;
+        }
+
         public WoWPoint? GetBacktrackTarget(WoWPoint currentLeaderPos, WoWPoint trailingMemberPos) =>
             ResolveBacktrackTarget(_breadcrumbs, currentLeaderPos, trailingMemberPos);
 
@@ -1685,7 +1855,30 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (_lastBreadcrumbMapId != mapId)
             {
                 ClearBreadcrumbs();
+                _preservedDungeonRoute.Clear();
                 _lastBreadcrumbMapId = mapId;
+            }
+
+            if (isDungeonMode && allowAppend && _dungeonRegroupPhase == SquadDungeonRegroupPhase.Idle)
+            {
+                bool canAppendPreserved = _preservedDungeonRoute.Count == 0;
+                if (!canAppendPreserved)
+                {
+                    float distFromPreserved = new WoWPoint(_preservedDungeonRoute[^1].X, _preservedDungeonRoute[^1].Y, _preservedDungeonRoute[^1].Z)
+                        .Distance(new WoWPoint(x, y, z));
+                    canAppendPreserved = distFromPreserved >= PreservedRouteSpacingYards &&
+                                         distFromPreserved <= BreadcrumbDiscontinuityResetDistance;
+                }
+                if (canAppendPreserved)
+                {
+                    _preservedDungeonRoute.Add(new SquadBreadcrumb
+                    {
+                        MapId = mapId, X = x, Y = y, Z = z, TimestampUtcMs = nowUtcMs,
+                        RouteGeneration = _breadcrumbGeneration, Sequence = _breadcrumbSequence
+                    });
+                    while (_preservedDungeonRoute.Count > MaxDungeonBreadcrumbs)
+                        _preservedDungeonRoute.RemoveAt(0);
+                }
             }
 
             var current = new WoWPoint(x, y, z);

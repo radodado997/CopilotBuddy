@@ -80,6 +80,41 @@ namespace Singular.ClassSpecific.Warlock
                 );
         }
 
+        internal static bool ShouldCombatLifeTap(
+            bool isDungeonMode,
+            bool isMoving,
+            double manaPercent,
+            double healthPercent,
+            bool hasLivingTank)
+        {
+            if (isDungeonMode && (!hasLivingTank || healthPercent <= (isMoving ? 80.0 : 65.0)))
+                return false;
+
+            return (!isMoving && manaPercent < 35.0 && healthPercent > 50.0) ||
+                   (isMoving && manaPercent < 65.0 && healthPercent > 75.0);
+        }
+
+        private static bool HasLivingDungeonTank()
+        {
+            if (!Styx.PartyGrind.SquadContext.IsDungeonModeActive)
+                return true;
+
+            if (Group.Tanks.Any(t => t != null && t.IsValid && t.IsAlive))
+                return true;
+
+            var leader = Styx.PartyGrind.SquadContext.GetLeaderStateSnapshot();
+            ulong effectiveTankGuid = leader?.EffectiveTankGuid ?? 0UL;
+            if (effectiveTankGuid == 0UL)
+                return false;
+
+            var tankUnit = ObjectManager.GetObjectByGuid<WoWUnit>(effectiveTankGuid);
+            if (tankUnit != null && tankUnit.IsValid)
+                return tankUnit.IsAlive && !tankUnit.Dead;
+
+            var tankMember = leader?.Members?.FirstOrDefault(m => m.Guid == effectiveTankGuid);
+            return tankMember != null && tankMember.HasTelemetry && !tankMember.IsDead && !tankMember.IsGhost;
+        }
+
         [Class(WoWClass.Warlock)]
         [Spec(TalentSpec.AfflictionWarlock)]
         [Spec(TalentSpec.DemonologyWarlock)]
@@ -91,11 +126,32 @@ namespace Singular.ClassSpecific.Warlock
         {
             return new PrioritySelector(
                 // Tap earlier and only when health allows, so we never run dry mid-fight.
-                Spell.BuffSelf("Life Tap", ret => StyxWoW.Me.ManaPercent < 35 && StyxWoW.Me.HealthPercent > 50),
-                Spell.BuffSelf("Life Tap", ret => StyxWoW.Me.IsMoving && StyxWoW.Me.ManaPercent < 65 && StyxWoW.Me.HealthPercent > 75),
+                Spell.BuffSelf("Life Tap", ret => !StyxWoW.Me.IsMoving && ShouldCombatLifeTap(
+                    Styx.PartyGrind.SquadContext.IsDungeonModeActive,
+                    isMoving: false,
+                    StyxWoW.Me.ManaPercent,
+                    StyxWoW.Me.HealthPercent,
+                    HasLivingDungeonTank())),
+                Spell.BuffSelf("Life Tap", ret => StyxWoW.Me.IsMoving && ShouldCombatLifeTap(
+                    Styx.PartyGrind.SquadContext.IsDungeonModeActive,
+                    isMoving: true,
+                    StyxWoW.Me.ManaPercent,
+                    StyxWoW.Me.HealthPercent,
+                    HasLivingDungeonTank())),
                 Item.CreateUsePotionAndHealthstone(50, 10)
                 );
         }
+
+        internal static bool ShouldRestLifeTap(
+            bool isDungeonMode,
+            double manaPercent,
+            double healthPercent,
+            bool hasDrinkOrFoodAura,
+            bool hasDrinkInBag) =>
+            manaPercent < 80.0 &&
+            healthPercent > 60.0 &&
+            !hasDrinkOrFoodAura &&
+            !(isDungeonMode && hasDrinkInBag);
 
         [Class(WoWClass.Warlock)]
         [Spec(TalentSpec.AfflictionWarlock)]
@@ -113,7 +169,12 @@ namespace Singular.ClassSpecific.Warlock
                     ctx => StyxWoW.Me.CastingSpell != null && StyxWoW.Me.CastingSpell.Name.Contains("Summon") && StyxWoW.Me.GotAlivePet,
                     new Action(ctx => SpellManager.StopCasting())),
                 Spell.WaitForCast(false),
-                Spell.BuffSelf("Life Tap", ret => StyxWoW.Me.ManaPercent < 80 && StyxWoW.Me.HealthPercent > 60 && !StyxWoW.Me.HasAnyAura("Drink", "Food")),
+                Spell.BuffSelf("Life Tap", ret => ShouldRestLifeTap(
+                    Styx.PartyGrind.SquadContext.IsDungeonModeActive,
+                    StyxWoW.Me.ManaPercent,
+                    StyxWoW.Me.HealthPercent,
+                    StyxWoW.Me.HasAnyAura("Drink", "Food", "Refreshment"),
+                    Styx.Logic.Inventory.Consumable.GetBestDrink(false) != null)),
                 Rest.CreateDefaultRestBehaviour()
                 );
         }

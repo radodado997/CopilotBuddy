@@ -68,7 +68,7 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                 {
                     if (StyxWoW.Me.IsTank() && unit.IsHostile && !unit.IsCritter && !IsLockedPrisonBoss(unit))
                         outgoingunits.Add(unit);
-                    if (unit.Entry == 29364 && unit.CanSelect && unit.Attackable) // Void Sentry
+                    if ((unit.Entry == 29364 || unit.Entry == 29321) && unit.CanSelect && unit.Attackable && !unit.Dead)
                         outgoingunits.Add(unit);
                 }
             }
@@ -81,6 +81,9 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                 var unit = priority.Object as WoWUnit;
                 if (unit != null)
                 {
+                    if (unit.Entry == 29321)
+                        priority.Score += 700;
+
                     if (unit.Entry == 30893 || unit.Entry == 30695 || unit.Entry == 30660)
                         priority.Score += 600;
 
@@ -294,19 +297,102 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
         public Composite IchoronEncounter()
         {
             WoWUnit boss = null;
-            WoWGameObject activationCrystal = null;
+            bool clickedThisDrainedPhase = false;
+            ulong activeCrystalGuid = 0UL;
+            long attemptStartedMs = 0L;
+            long lastAttemptMs = 0L;
+            long nextRetryMs = 0L;
+            var failedCrystalGuidsThisPhase = new HashSet<ulong>();
 
             return new PrioritySelector(
-                ctx =>
+                ctx => boss = ctx as WoWUnit,
+                new Action(ctx =>
+                {
+                    if (boss == null || !boss.IsValid || boss.Dead ||
+                        !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsIchoronDrainedUnit(boss))
                     {
-                        activationCrystal =
-                            ObjectManager.GetObjectsOfType<WoWGameObject>().Where(o => o.Entry == 193611 && o.CanUse()).
-                                OrderBy(o => o.DistanceSqr).FirstOrDefault();
-                        return boss = ctx as WoWUnit;
-                    },
-                new Decorator(
-                    ctx => boss.HasAura("Drained") && activationCrystal != null,
-                    ScriptHelpers.CreateInteractWithObject(() => activationCrystal, 0, true))
+                        clickedThisDrainedPhase = false;
+                        activeCrystalGuid = 0UL;
+                        attemptStartedMs = 0L;
+                        nextRetryMs = 0L;
+                        failedCrystalGuidsThisPhase.Clear();
+                        return RunStatus.Failure;
+                    }
+
+                    long nowMs = Environment.TickCount64;
+                    bool isDesignated = CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanLocalPlayerUseVioletHoldCrystal();
+                    if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ShouldTriggerVioletHoldCrystal(
+                            isDesignated,
+                            true,
+                            clickedThisDrainedPhase,
+                            lastAttemptMs,
+                            nowMs))
+                        return RunStatus.Failure;
+
+                    if (activeCrystalGuid == 0UL && nowMs < nextRetryMs)
+                        return RunStatus.Failure;
+
+                    var crystals = ObjectManager.GetObjectsOfType<WoWGameObject>()
+                        .Where(o => o != null && o.IsValid && o.Entry == 193611 &&
+                                    !failedCrystalGuidsThisPhase.Contains(o.Guid) &&
+                                    o.State == WoWGameObjectState.Ready &&
+                                    o.DistanceSqr <= 40 * 40 &&
+                                    o.CanUseNow())
+                        .ToList();
+                    WoWGameObject crystal = activeCrystalGuid != 0UL
+                        ? crystals.FirstOrDefault(o => o.Guid == activeCrystalGuid)
+                        : crystals.OrderBy(o => o.DistanceSqr).FirstOrDefault();
+                    if (crystal == null)
+                    {
+                        activeCrystalGuid = 0UL;
+                        attemptStartedMs = 0L;
+                        return RunStatus.Failure;
+                    }
+
+                    if (activeCrystalGuid != crystal.Guid)
+                    {
+                        activeCrystalGuid = crystal.Guid;
+                        attemptStartedMs = nowMs;
+                    }
+                    else if (attemptStartedMs != 0L && nowMs - attemptStartedMs >= 8000L)
+                    {
+                        failedCrystalGuidsThisPhase.Add(crystal.Guid);
+                        activeCrystalGuid = 0UL;
+                        attemptStartedMs = 0L;
+                        nextRetryMs = nowMs + 3000L;
+                        Navigator.Clear();
+                        return RunStatus.Failure;
+                    }
+
+                    if (crystal.DistanceSqr > 16.0)
+                    {
+                        MoveResult moveResult = Navigator.MoveTo(
+                            crystal.Location,
+                            Math.Min(Navigator.PathPrecision, 3.0f),
+                            "Moving to Activation Crystal");
+                        if (moveResult == MoveResult.Failed || moveResult == MoveResult.PathGenerationFailed)
+                        {
+                            failedCrystalGuidsThisPhase.Add(crystal.Guid);
+                            activeCrystalGuid = 0UL;
+                            attemptStartedMs = 0L;
+                            nextRetryMs = nowMs + 3000L;
+                            return RunStatus.Failure;
+                        }
+                        return RunStatus.Running;
+                    }
+
+                    if (Navigator.HasActivePath)
+                        Navigator.Clear();
+                    if (StyxWoW.Me.IsMoving)
+                        WoWMovement.MoveStop();
+                    crystal.Interact();
+                    clickedThisDrainedPhase = true;
+                    activeCrystalGuid = 0UL;
+                    attemptStartedMs = 0L;
+                    nextRetryMs = 0L;
+                    lastAttemptMs = nowMs;
+                    return RunStatus.Success;
+                })
                 );
         }
 

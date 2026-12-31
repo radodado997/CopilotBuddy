@@ -369,7 +369,7 @@ namespace CopilotBuddy.PartyGrind.Tests
                 canCastSpell: s => s == "Heal" || s == "Lesser Heal",
                 healerManaPercent: 40.0);
             Assert.Equal("Heal", healSpell);
-            Assert.Equal("Flash Heal", healBlocked);
+            Assert.Equal("Greater Heal", healBlocked);
 
             var (lowManaLesser, lowManaBlocked) = SquadHealBridge.EvaluateClassHealSpell(
                 WoWClass.Priest,
@@ -960,6 +960,42 @@ namespace CopilotBuddy.PartyGrind.Tests
             SquadLeaderState migratingState = coord.EvaluateTick(
                 settings, leader, new[] { followerConnectedNoTelemetry }, subProfile2, 0UL, 0UL, 0L, 0f, 2_000L);
             Assert.Equal(SquadPhase.MigratingZone, migratingState.Phase);
+        }
+
+        [Fact]
+        public void LiveHealTarget_RejectsDeadOrZeroHealthCandidates()
+        {
+            Assert.True(SquadHealBridge.IsLiveHealTarget(true, true, false, 1000));
+            Assert.False(SquadHealBridge.IsLiveHealTarget(true, true, false, 0));
+            Assert.False(SquadHealBridge.IsLiveHealTarget(true, false, true, 0));
+            Assert.False(SquadHealBridge.IsLiveHealTarget(true, false, false, 500));
+            Assert.False(SquadHealBridge.IsLiveHealTarget(false, true, false, 500));
+        }
+
+        [Fact]
+        public void EmergencyManaPotion_BacksOffRepeatedZeroCooldownAttemptWithoutManaGain()
+        {
+            Assert.True(SquadHealBridge.ShouldAttemptEmergencyManaPotion(
+                true, 20.0, 30.0, nowMs: 10000L, lastUseMs: 5000L, lastEmptySearchMs: 0L, blockedUntilMs: 0L));
+            Assert.False(SquadHealBridge.ShouldAttemptEmergencyManaPotion(
+                true, 20.0, 30.0, nowMs: 10000L, lastUseMs: 5000L, lastEmptySearchMs: 0L, blockedUntilMs: 12000L));
+            Assert.True(SquadHealBridge.ShouldBackoffRepeatedManaPotion(
+                repeatedSameEntryWithinWindow: true, cooldown: 0f, usable: true, manaBefore: 18.0, manaNow: 20.0));
+            Assert.False(SquadHealBridge.ShouldBackoffRepeatedManaPotion(
+                repeatedSameEntryWithinWindow: true, cooldown: 0f, usable: true, manaBefore: 18.0, manaNow: 32.0));
+            Assert.False(SquadHealBridge.ShouldBackoffRepeatedManaPotion(
+                repeatedSameEntryWithinWindow: false, cooldown: 0f, usable: true, manaBefore: 18.0, manaNow: 18.0));
+        }
+
+        [Fact]
+        public void Rest_MoonkinFormCancelUsesHysteresisInDungeonMode()
+        {
+            Assert.False(PartyGrindBot.ShouldCancelDruidFormToDrink(true, ShapeshiftForm.Moonkin, 78.6f, 80, true));
+            Assert.True(PartyGrindBot.ShouldCancelDruidFormToDrink(true, ShapeshiftForm.Moonkin, 69.9f, 80, true));
+            Assert.True(PartyGrindBot.ShouldCancelDruidFormToDrink(true, ShapeshiftForm.Moonkin, 78.6f, 80, false));
+            Assert.True(PartyGrindBot.ShouldCancelDruidFormToDrink(true, ShapeshiftForm.Bear, 78.6f, 80, true));
+            Assert.False(PartyGrindBot.ShouldCancelDruidFormToDrink(true, ShapeshiftForm.Normal, 20.0f, 80, true));
+            Assert.False(PartyGrindBot.ShouldCancelDruidFormToDrink(false, ShapeshiftForm.Moonkin, 20.0f, 80, true));
         }
     }
 }

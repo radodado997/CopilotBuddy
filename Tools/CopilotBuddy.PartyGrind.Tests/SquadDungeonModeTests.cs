@@ -4134,6 +4134,183 @@ namespace CopilotBuddy.PartyGrind.Tests
         }
 
         [Fact]
+        public void VioletHold_CellDoorEntriesAndObjectNameCacheabilityMatchContract()
+        {
+            foreach (uint entry in new[] { 191556U, 191562U, 191563U, 191564U, 191565U, 191566U, 191606U, 191722U })
+            {
+                Assert.True(SquadTankBridge.IsVioletHoldCellDoorEntry(entry));
+                Assert.True(SquadTankBridge.IsVioletHoldCellDoor(entry, WoWGameObjectType.Door, null));
+                Assert.True(SquadTankBridge.IsVioletHoldCellDoor(entry, WoWGameObjectType.Door, string.Empty));
+                Assert.False(SquadTankBridge.IsVioletHoldCellDoor(entry, WoWGameObjectType.Chest, "Cell"));
+            }
+
+            Assert.False(SquadTankBridge.IsVioletHoldCellDoorEntry(191723U));
+            Assert.False(SquadTankBridge.IsVioletHoldCellDoor(191723U, WoWGameObjectType.Door, "Prison Seal"));
+            Assert.False(SquadTankBridge.IsVioletHoldCellDoor(191723U, WoWGameObjectType.Door, string.Empty));
+            Assert.True(SquadTankBridge.IsVioletHoldCellDoor(999999U, WoWGameObjectType.Door, "Cell"));
+            Assert.True(SquadTankBridge.IsVioletHoldCellDoor(999999U, WoWGameObjectType.Door, "cell"));
+            Assert.False(SquadTankBridge.IsVioletHoldCellDoor(999999U, WoWGameObjectType.Door, string.Empty));
+
+            Assert.True(SquadTankBridge.IsCellDoorForVioletHoldBoss(29266U, 191556U));
+            Assert.True(SquadTankBridge.IsCellDoorForVioletHoldBoss(29312U, 191566U));
+            Assert.True(SquadTankBridge.IsCellDoorForVioletHoldBoss(29313U, 191722U));
+            Assert.True(SquadTankBridge.IsCellDoorForVioletHoldBoss(29314U, 191565U));
+            Assert.True(SquadTankBridge.IsCellDoorForVioletHoldBoss(29315U, 191564U));
+            Assert.True(SquadTankBridge.IsCellDoorForVioletHoldBoss(29395U, 191562U));
+            Assert.True(SquadTankBridge.IsCellDoorForVioletHoldBoss(29395U, 191563U));
+            Assert.True(SquadTankBridge.IsCellDoorForVioletHoldBoss(29316U, 191606U));
+            Assert.False(SquadTankBridge.IsCellDoorForVioletHoldBoss(29313U, 191557U));
+            Assert.False(SquadTankBridge.IsCellDoorForVioletHoldBoss(29313U, 191556U));
+            Assert.False(SquadTankBridge.IsCellDoorForVioletHoldBoss(29315U, 191562U));
+            Assert.False(SquadTankBridge.IsCellDoorForVioletHoldBoss(31134U, 191557U));
+            Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(
+                608U, 29313U, false, false, false, 0UL, false,
+                isNonAttackable: false, canSelect: true, attackable: true,
+                hasAnyCellDoorNearby: true, nearestCellDoorWithinRange: false, nearestCellDoorOpen: false));
+            Assert.True(SquadTankBridge.IsLockedVioletHoldBoss(
+                608U, 29313U, false, false, false, 0UL, false,
+                isNonAttackable: true, canSelect: true, attackable: true,
+                hasAnyCellDoorNearby: true, nearestCellDoorWithinRange: false, nearestCellDoorOpen: false));
+
+            var mixedDoors = new (uint Entry, WoWPoint Location, Styx.WoWInternals.WoWObjects.WoWGameObjectState State)[]
+            {
+                (191557U, new WoWPoint(5f, 0f, 0f), Styx.WoWInternals.WoWObjects.WoWGameObjectState.Active),
+                (191722U, new WoWPoint(15f, 0f, 0f), Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready)
+            };
+            bool mixedNearby = SquadTankBridge.EvaluateVioletHoldBossCellDoors(
+                29313U, WoWPoint.Zero, mixedDoors,
+                out bool mixedOwnFound, out uint mixedEntry, out Styx.WoWInternals.WoWObjects.WoWGameObjectState mixedState,
+                out float mixedDist, out bool mixedInRange, out bool mixedOpen);
+            Assert.True(mixedNearby);
+            Assert.True(mixedOwnFound);
+            Assert.Equal(191722U, mixedEntry);
+            Assert.Equal(Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready, mixedState);
+            Assert.InRange(mixedDist, 14.9f, 15.1f);
+            Assert.True(SquadTankBridge.IsLockedVioletHoldBoss(
+                608U, 29313U, false, false, false, 0UL, false,
+                isNonAttackable: false, canSelect: true, attackable: true,
+                hasAnyCellDoorNearby: mixedNearby, nearestCellDoorWithinRange: mixedInRange, nearestCellDoorOpen: mixedOpen));
+
+            var foreignClosedOnly = new (uint Entry, WoWPoint Location, Styx.WoWInternals.WoWObjects.WoWGameObjectState State)[]
+            {
+                (191557U, new WoWPoint(20.6f, 0f, 0f), Styx.WoWInternals.WoWObjects.WoWGameObjectState.Ready)
+            };
+            bool foreignNearby = SquadTankBridge.EvaluateVioletHoldBossCellDoors(
+                29313U, WoWPoint.Zero, foreignClosedOnly,
+                out bool foreignOwnFound, out _, out _, out _, out bool foreignInRange, out bool foreignOpen);
+            Assert.True(foreignNearby);
+            Assert.False(foreignOwnFound);
+            Assert.False(SquadTankBridge.IsLockedVioletHoldBoss(
+                608U, 29313U, false, false, false, 0UL, false,
+                isNonAttackable: false, canSelect: true, attackable: true,
+                hasAnyCellDoorNearby: foreignNearby, nearestCellDoorWithinRange: foreignInRange, nearestCellDoorOpen: foreignOpen));
+
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWObject.IsCacheableObjectName(null));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWObject.IsCacheableObjectName(string.Empty));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWObject.IsCacheableObjectName("   "));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWObject.IsCacheableObjectName("Unknown"));
+            Assert.False(Styx.WoWInternals.WoWObjects.WoWObject.IsCacheableObjectName("Object_191564"));
+            Assert.True(Styx.WoWInternals.WoWObjects.WoWObject.IsCacheableObjectName("Cell"));
+            Assert.True(Styx.WoWInternals.WoWObjects.WoWObject.IsCacheableObjectName("Prison Seal"));
+            Assert.True(Styx.WoWInternals.WoWObjects.WoWObject.IsCacheableObjectName("Erekem"));
+        }
+
+        [Fact]
+        public void VioletHold_IchoronGlobulesDrainedCrystalAndHealerRangeMatchContract()
+        {
+            Assert.True(SquadTankBridge.IsIchoronDrained(608U, 29313U, true));
+            Assert.False(SquadTankBridge.IsIchoronDrained(608U, 29313U, false));
+            Assert.False(SquadTankBridge.IsIchoronDrained(608U, 29321U, true));
+            Assert.False(SquadTankBridge.IsIchoronDrained(601U, 29313U, true));
+
+            Assert.True(SquadTankBridge.ShouldPrioritizeIchorGlobule(608U, 29321U, true, false));
+            Assert.True(SquadTankBridge.ShouldPrioritizeIchorGlobule(608U, 29321U, false, true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeIchorGlobule(608U, 29321U, false, false));
+            Assert.False(SquadTankBridge.ShouldPrioritizeIchorGlobule(608U, 29313U, true, true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeIchorGlobule(601U, 29321U, true, true));
+            Assert.True(SquadTankBridge.VioletHoldIchorGlobuleTankBonus > 12000.0);
+            Assert.True(SquadTankBridge.VioletHoldIchorGlobuleDpsBonus > 60000.0);
+
+            var leader = new SquadLeaderState
+            {
+                HasValidMap = true,
+                Members = new List<SquadMemberSummary>
+                {
+                    new() { CharacterName = "Bedogie", Guid = 1, Role = SquadRole.TankLeader, MapId = 608U, IsConnected = true },
+                    new() { CharacterName = "Ksionc", Guid = 2, Role = SquadRole.Healer, MapId = 608U, IsConnected = true },
+                    new() { CharacterName = "Sentino", Guid = 3, Role = SquadRole.DpsRanged, MapId = 608U, IsConnected = true },
+                    new() { CharacterName = "Belmondo", Guid = 4, Role = SquadRole.DpsRanged, MapId = 608U, IsConnected = true },
+                    new() { CharacterName = "Bedoes", Guid = 5, Role = SquadRole.DpsRanged, MapId = 608U, IsConnected = true }
+                }
+            };
+            Assert.False(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.TankLeader, "Bedogie", leader));
+            Assert.False(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.Healer, "Ksionc", leader));
+            Assert.True(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.DpsRanged, "Bedoes", leader));
+            Assert.False(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.DpsRanged, "Belmondo", leader));
+            Assert.False(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.DpsRanged, "Sentino", leader));
+            leader.Members.First(m => m.CharacterName == "Bedoes").IsDead = true;
+            Assert.True(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.DpsRanged, "Belmondo", leader));
+            Assert.False(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.DpsRanged, "Sentino", leader));
+            Assert.True(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.DpsRanged, "Sentino", null));
+            Assert.False(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.TankLeader, "Bedogie", null));
+            Assert.False(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.Healer, "Ksionc", null));
+
+            var hybridOnlyLeader = new SquadLeaderState
+            {
+                HasValidMap = true,
+                Members = new List<SquadMemberSummary>
+                {
+                    new() { CharacterName = "Bedogie", Guid = 1, Role = SquadRole.TankLeader, MapId = 608U, IsConnected = true },
+                    new() { CharacterName = "Off", Guid = 6, Role = SquadRole.HybridOffHeal, MapId = 608U, IsConnected = true }
+                }
+            };
+            Assert.True(SquadTankBridge.IsDesignatedVioletHoldCrystalClicker(SquadRole.HybridOffHeal, "Off", hybridOnlyLeader));
+
+            Assert.True(SquadTankBridge.ShouldTriggerVioletHoldCrystal(true, true, false, 0L, 1000L));
+            Assert.False(SquadTankBridge.ShouldTriggerVioletHoldCrystal(false, true, false, 0L, 1000L));
+            Assert.False(SquadTankBridge.ShouldTriggerVioletHoldCrystal(true, false, false, 0L, 1000L));
+            Assert.False(SquadTankBridge.ShouldTriggerVioletHoldCrystal(true, true, true, 0L, 1000L));
+            Assert.False(SquadTankBridge.ShouldTriggerVioletHoldCrystal(true, true, false, 1000L, 15999L));
+            Assert.True(SquadTankBridge.ShouldTriggerVioletHoldCrystal(true, true, false, 1000L, 16000L));
+
+            Assert.Equal(45.0, SquadHealBridge.GetHealCandidateMaxDistance(false));
+            Assert.Equal(100.0, SquadHealBridge.GetHealCandidateMaxDistance(true));
+            var farAlly = new[]
+            {
+                new SquadHealCandidate { Guid = 1, Name = "Bedogie", HealthPercent = 50.0, Distance = 65.0, InCombat = true, IsTankLeader = true }
+            };
+            Assert.Null(SquadHealBridge.SelectPriorityHealTarget(farAlly, 75.0));
+            Assert.NotNull(SquadHealBridge.SelectPriorityHealTarget(farAlly, 75.0, maxDistance: SquadHealBridge.DungeonHealCandidateMaxDistance));
+
+            Assert.True(PartyGrindBot.ShouldHealerRejoinTankInCombat(true, true, true, 64.6f));
+            Assert.False(PartyGrindBot.ShouldHealerRejoinTankInCombat(true, true, true, 35.0f));
+            Assert.False(PartyGrindBot.ShouldHealerRejoinTankInCombat(false, true, true, 64.6f));
+            Assert.False(PartyGrindBot.ShouldHealerRejoinTankInCombat(true, false, true, 64.6f));
+            Assert.False(PartyGrindBot.ShouldHealerRejoinTankInCombat(true, true, false, 64.6f));
+
+            string scriptDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "Wrath of the Lich King");
+            foreach (var fileName in new[] { "Violet Hold.cs", "Violet Hold Heroic.cs" })
+            {
+                string path = System.IO.Path.Combine(scriptDir, fileName);
+                string source = System.IO.File.ReadAllText(path);
+                Assert.Contains("29321", source);
+                Assert.Contains("CanLocalPlayerUseVioletHoldCrystal", source);
+                Assert.Contains("ShouldTriggerVioletHoldCrystal", source);
+                Assert.Contains("IsIchoronDrainedUnit", source);
+                Assert.Contains("WoWGameObjectState.Ready", source);
+                Assert.Contains("CanUseNow()", source);
+                Assert.Contains("40 * 40", source);
+                Assert.Contains("8000L", source);
+                Assert.Contains("failedCrystalGuidsThisPhase", source);
+                Assert.Contains("nextRetryMs", source);
+                Assert.DoesNotContain("CreateInteractWithObject(() => activationCrystal", source);
+
+                var loader = new global::Styx.Loaders.DynamicLoader<global::Bots.DungeonBuddy.Dungeon>(path, true);
+                Assert.Single(loader);
+            }
+        }
+
+        [Fact]
         public void ResolvePathBackedPullApproachPoint_FollowsCurvedBalconyAndHandlesEdgeCases()
         {
             var balconyPath = new[]
