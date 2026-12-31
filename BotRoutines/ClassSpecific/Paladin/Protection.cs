@@ -313,6 +313,53 @@ namespace Singular.ClassSpecific.Paladin
                     );
         }
 
+        private static long _lastTankDefDiagMs;
+
+        private static void LogTankDefensiveDiagnostic()
+        {
+            var me = StyxWoW.Me;
+            if (me == null || !me.Combat || me.HealthPercent > 45.0)
+                return;
+
+            long now = System.Environment.TickCount64;
+            if (now - _lastTankDefDiagMs < 3000L)
+                return;
+
+            _lastTankDefDiagMs = now;
+            bool forbearance = Common.HasForbearanceLockout(me);
+            bool defLockout = Common.HasDefensiveCooldownLockout(me);
+            bool awLockout = me.HasAura(61987);
+            bool hasLoh = SpellManager.HasSpell("Lay on Hands");
+            WoWSpell lohSpell = hasLoh ? SpellManager.GetSpellByName("Lay on Hands") : null;
+            bool lohCan = hasLoh && SpellManager.CanCast("Lay on Hands", me, false, false);
+            bool hasDp = SpellManager.HasSpell("Divine Protection");
+            WoWSpell dpSpell = hasDp ? SpellManager.GetSpellByName("Divine Protection") : null;
+            bool dpCan = hasDp && SpellManager.CanCast("Divine Protection", me, false, false);
+            Styx.Helpers.Logging.WriteDebug(
+                "[Prot Def Diag] hp={0:F0} forbearance={1} defLockout={2} awLockout={3} lohHas={4} lohCfg={5} lohCan={6} lohReady={7} lohCdMs={8:F0} dpHas={9} dpCfg={10} dpCan={11} dpReady={12} dpCdMs={13:F0}",
+                me.HealthPercent,
+                forbearance,
+                defLockout,
+                awLockout,
+                hasLoh,
+                SingularSettings.Instance.Paladin.LayOnHandsHealth,
+                lohCan,
+                lohCan && !forbearance,
+                lohSpell?.CooldownTimeLeft.TotalMilliseconds ?? -1.0,
+                hasDp,
+                SingularSettings.Instance.Paladin.DivineProtectionHealthProt,
+                dpCan,
+                dpCan && !defLockout,
+                dpSpell?.CooldownTimeLeft.TotalMilliseconds ?? -1.0);
+        }
+
+        private static bool ShouldDeferDivineProtectionForLayOnHands(WoWUnit me) =>
+            me != null &&
+            me.HealthPercent <= SingularSettings.Instance.Paladin.LayOnHandsHealth &&
+            !Common.HasForbearanceLockout(me) &&
+            SpellManager.HasSpell("Lay on Hands") &&
+            SpellManager.CanCast("Lay on Hands", me, false, false);
+
         [Class(WoWClass.Paladin)]
         [Spec(TalentSpec.ProtectionPaladin)]
         [Behavior(BehaviorType.CombatBuffs)]
@@ -321,6 +368,11 @@ namespace Singular.ClassSpecific.Paladin
         {
             return
                 new PrioritySelector(
+                    new Action(ret =>
+                    {
+                        LogTankDefensiveDiagnostic();
+                        return RunStatus.Failure;
+                    }),
                     Spell.Cast(
                         "Hand of Reckoning",
                         ret => TankManager.Instance.NeedToTaunt.FirstOrDefault(),
@@ -328,6 +380,7 @@ namespace Singular.ClassSpecific.Paladin
                     // WotLK Level 60: Avenging Wrath is a level 70 trainer ability — guarded, used again from 70.
                     Spell.BuffSelf("Avenging Wrath",
                         ret => SpellManager.HasSpell("Avenging Wrath") &&
+                               !(StyxWoW.Me.IsInInstance && Styx.PartyGrind.SquadContext.IsDungeonModeActive) &&
                                !Common.HasDefensiveCooldownLockout(StyxWoW.Me) &&
                                StyxWoW.Me.HealthPercent >= 75 &&
                                StyxWoW.Me.CurrentTarget != null &&
@@ -338,7 +391,8 @@ namespace Singular.ClassSpecific.Paladin
                     new Throttle(2, Spell.BuffSelf(
                         "Divine Protection",
                         ret => StyxWoW.Me.HealthPercent <= System.Math.Min(SingularSettings.Instance.Paladin.DivineProtectionHealthProt, 50) &&
-                               !Common.HasDefensiveCooldownLockout(StyxWoW.Me)))
+                               !Common.HasDefensiveCooldownLockout(StyxWoW.Me) &&
+                               !ShouldDeferDivineProtectionForLayOnHands(StyxWoW.Me)))
                     );
         }
 

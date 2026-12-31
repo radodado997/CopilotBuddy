@@ -718,26 +718,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         idleUnits.RemoveAll(u => !u.IsCrowdControlled && expectedPack.Contains(u.Guid));
                 }
             }
-            if (idleUnits.Count == 0 && pullTarget == null)
+            if (Navigator.IsRidingElevator && idleUnits.Count == 0 && pullTarget == null)
                 return true;
 
-            float pathClearance = GetTankMoveClearance(source);
-            bool combatMeleePerHostileClearance = false;
-            if (packAnchor != null && packAnchor.IsValid && !packAnchor.Dead &&
-                string.Equals(source, "combat-melee", StringComparison.Ordinal))
-            {
-                bool targetEngaged = packAnchor.Combat || packAnchor.IsTargetingMeOrPet || packAnchor.IsTargetingMyPartyMember;
-                bool targetIsRangedOrCaster = ShouldUseReducedCombatMeleeClearance(
-                    packAnchor.Entry,
-                    packAnchor.MaxMana,
-                    packAnchor.IsCasting,
-                    packAnchor.ChanneledCastingSpellId);
-                if (targetEngaged && targetIsRangedOrCaster)
-                {
-                    combatMeleePerHostileClearance = true;
-                    pathClearance = ResolveCombatMeleeClearance(source, targetEngaged: true, targetIsRangedOrCaster: true);
-                }
-            }
             WoWPoint from = me.Location;
             long nowCacheMs = Environment.TickCount64;
             bool hasActiveNav = Navigator.HasActivePath;
@@ -761,6 +744,27 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 LogTankDecision(source + ":drop", $"move=hold source={source} reason=unsafe-vertical-drop from={from} destination={destination} points={path.Length}");
                 blockReason = TankMoveBlockReason.PathUnavailable;
                 return false;
+            }
+
+            if (idleUnits.Count == 0 && pullTarget == null)
+                return true;
+
+            float pathClearance = GetTankMoveClearance(source);
+            bool combatMeleePerHostileClearance = false;
+            if (packAnchor != null && packAnchor.IsValid && !packAnchor.Dead &&
+                string.Equals(source, "combat-melee", StringComparison.Ordinal))
+            {
+                bool targetEngaged = packAnchor.Combat || packAnchor.IsTargetingMeOrPet || packAnchor.IsTargetingMyPartyMember;
+                bool targetIsRangedOrCaster = ShouldUseReducedCombatMeleeClearance(
+                    packAnchor.Entry,
+                    packAnchor.MaxMana,
+                    packAnchor.IsCasting,
+                    packAnchor.ChanneledCastingSpellId);
+                if (targetEngaged && targetIsRangedOrCaster)
+                {
+                    combatMeleePerHostileClearance = true;
+                    pathClearance = ResolveCombatMeleeClearance(source, targetEngaged: true, targetIsRangedOrCaster: true);
+                }
             }
 
             var idleSnapshots = idleUnits.Select(u => (Unit: u, Location: u.Location, Clearance: combatMeleePerHostileClearance
@@ -1074,7 +1078,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 bool routeAvailable = rawPath.Length > 0 && !partial && rawPath[rawPath.Length - 1].Distance(destination) <= 3f;
                 bool activePathSafe = activePath.Length == 0 ||
                     IsTankChasePathSafe(me.Location, activePath, idleLocations, clearance);
-                if (routeAvailable && activePathSafe &&
+                bool noVerticalDrop = !me.IsFalling &&
+                    !HasUnsafeVerticalDrop(me.Location, rawPath) &&
+                    (activePath.Length == 0 || !HasUnsafeVerticalDrop(me.Location, activePath));
+                if (routeAvailable && activePathSafe && noVerticalDrop &&
                     ShouldSuppressUnsafeTankStopForRejoinOrMelee(
                         me.Location,
                         destination,

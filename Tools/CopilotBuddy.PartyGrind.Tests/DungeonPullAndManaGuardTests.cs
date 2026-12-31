@@ -1487,6 +1487,16 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Equal(SquadDungeonRegroupPhase.TeleportingIn, switchIn.NextPhase);
             Assert.True(switchIn.ClearRoutes);
 
+            var holdOutIncomplete = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.TeleportingOut, 50_000L, 0L, 55_000L, true, SquadDungeonEntryMode.LfgRandomHeroic,
+                false, false, false, true, false, "backtrack-blocked-20s", true, false, false);
+            Assert.Equal(SquadDungeonRegroupPhase.TeleportingOut, holdOutIncomplete.NextPhase);
+
+            var holdInIncomplete = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.TeleportingIn, 55_000L, 0L, 60_000L, true, SquadDungeonEntryMode.LfgRandomHeroic,
+                false, false, false, true, false, "backtrack-blocked-20s", false, true, true);
+            Assert.Equal(SquadDungeonRegroupPhase.TeleportingIn, holdInIncomplete.NextPhase);
+
             var done = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
                 SquadDungeonRegroupPhase.TeleportingIn, 55_000L, 0L, 60_000L, true, SquadDungeonEntryMode.LfgRandomHeroic,
                 false, false, false, false, false, "backtrack-blocked-20s", false, true, true);
@@ -1583,6 +1593,147 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
                 100UL, 200UL, true, false, false, false, false, t, t + 1_000L, false, false, false, false,
                 candidateIsEnemyHealer: true, currentIsEnemyHealer: false, candidateIsNamedEnemyHealer: true));
+        }
+
+        [Fact]
+        public void KeristraszaFlankStandoff_AvoidsFrontalConeAndRespectsSafety()
+        {
+            var boss = new WoWPoint(285f, -5f, -16.5f);
+            var tank = new WoWPoint(281f, -5f, -16.5f);
+            Assert.Equal(0f, SquadFormationService.ComputeAngleFromTankAxisDegrees(new WoWPoint(261f, -5f, -16.5f), boss, tank), 1);
+            Assert.Equal(90f, SquadFormationService.ComputeAngleFromTankAxisDegrees(new WoWPoint(285f, 15f, -16.5f), boss, tank), 1);
+
+            WoWPoint slot0 = SquadFormationService.ComputeSideFlankStandoffPosition(boss, tank, 0f, 18f, 0, 3);
+            WoWPoint slot1 = SquadFormationService.ComputeSideFlankStandoffPosition(boss, tank, 0f, 18f, 1, 3);
+            Assert.True(SquadFormationService.ComputeAngleFromTankAxisDegrees(slot0, boss, tank) > 45f);
+            Assert.True(SquadFormationService.ComputeAngleFromTankAxisDegrees(slot1, boss, tank) > 45f);
+            Assert.True(slot0.Distance(boss) >= 15.5f && slot0.Distance(boss) <= 24.5f);
+            Assert.True(slot0.Distance(slot1) > 10f);
+
+            WoWPoint blocked = SquadFormationService.ComputeSideFlankStandoffPosition(boss, tank, 0f, 18f, 0, 3, isPointSafe: _ => false);
+            Assert.Equal(WoWPoint.Zero, blocked);
+
+            WoWPoint tankOnBoss = SquadFormationService.ComputeSideFlankStandoffPosition(boss, boss, 0f, 18f, 0, 3);
+            Assert.NotEqual(WoWPoint.Zero, tankOnBoss);
+            Assert.True(tankOnBoss.Distance(boss) >= 15.5f && tankOnBoss.Distance(boss) <= 24.5f);
+
+            WoWPoint rerouted = SquadFormationService.ComputeSideFlankStandoffPosition(
+                boss, tank, 0f, 18f, 0, 3, isRouteSafe: pt => pt.Distance(slot0) > 1f);
+            Assert.NotEqual(WoWPoint.Zero, rerouted);
+            Assert.True(rerouted.Distance(slot0) > 1f);
+            Assert.True(SquadFormationService.ComputeAngleFromTankAxisDegrees(rerouted, boss, tank) > 45f);
+
+            Assert.True(PartyGrindBot.IsFrontalBreathBoss(true, SquadTankBridge.NexusMapId, PartyGrindBot.KeristraszaEntry));
+            Assert.False(PartyGrindBot.IsFrontalBreathBoss(true, SquadTankBridge.NexusMapId, 26731U));
+            Assert.False(PartyGrindBot.IsFrontalBreathBoss(false, SquadTankBridge.NexusMapId, PartyGrindBot.KeristraszaEntry));
+        }
+
+        [Fact]
+        public void PriestHealPriority_Round5_KeepsRenewAboveGreaterHealUsesSerendipityAndStrengthensTankPws()
+        {
+            Func<string, bool> always = _ => true;
+
+            var renewBeforeGh = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 60.0, true, true, false, 1, 1, true, a => a == "Prayer of Mending", always, always, 80.0, 1, 0);
+            Assert.Equal("Renew", renewBeforeGh.SpellName);
+
+            var pwsAt82 = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 82.0, true, true, false, 1, 1, false, _ => false, always, always, 80.0, 1, 0);
+            Assert.Equal("Power Word: Shield", pwsAt82.SpellName);
+
+            var gsAt39 = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 39.0, true, true, false, 1, 1, true, a => a == "Renew" || a == "Prayer of Mending", always, always, 80.0, 1, 0);
+            Assert.Equal("Guardian Spirit", gsAt39.SpellName);
+
+            var critFlash = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 32.0, true, true, false, 1, 1, true, a => a == "Guardian Spirit" || a == "Prayer of Mending", always, always, 80.0, 1, 0);
+            Assert.Equal("Flash Heal", critFlash.SpellName);
+
+            var serendipityPoh = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 72.0, true, true, false, 2, 2, true, a => a == "Renew" || a == "Prayer of Mending", always, always, 80.0, 1, 2);
+            Assert.Equal("Prayer of Healing", serendipityPoh.SpellName);
+
+            var serendipityGh = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 83.0, true, true, false, 1, 1, true, a => a == "Renew" || a == "Prayer of Mending", always, always, 80.0, 1, 2);
+            Assert.Equal("Greater Heal", serendipityGh.SpellName);
+
+            var noSerendipityAt83 = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 83.0, true, true, false, 1, 1, true, a => a == "Renew" || a == "Prayer of Mending", always, always, 80.0, 1, 0);
+            Assert.Null(noSerendipityAt83.SpellName);
+        }
+
+        [Fact]
+        public void KeristraszaTangentialOrbitStep_ForcesMovementForFlankAndTankWithoutEnteringCone()
+        {
+            var boss = new WoWPoint(285f, -5f, -16.5f);
+            var tank = new WoWPoint(281f, -5f, -16.5f);
+            float refFacing = MathF.Atan2(tank.Y - boss.Y, tank.X - boss.X);
+            var onFlank = new WoWPoint(285f, 13f, -16.5f);
+
+            WoWPoint cwStep = SquadFormationService.ComputeTangentialOrbitStep(
+                onFlank, boss, refFacing, 18f, 7.5f, preferClockwise: true, isTank: false);
+            Assert.NotEqual(WoWPoint.Zero, cwStep);
+            Assert.True(cwStep.Distance(onFlank) >= 5.0f);
+            float cwAngle = SquadFormationService.ComputeAngleFromTankAxisDegrees(cwStep, boss, tank);
+            Assert.True(cwAngle >= 54.0f && cwAngle <= 126.0f);
+
+            WoWPoint ccwStep = SquadFormationService.ComputeTangentialOrbitStep(
+                onFlank, boss, refFacing, 18f, 7.5f, preferClockwise: false, isTank: false);
+            Assert.NotEqual(WoWPoint.Zero, ccwStep);
+            Assert.True(ccwStep.Distance(onFlank) >= 5.0f);
+            Assert.True(ccwStep.Distance(cwStep) >= 10.0f);
+
+            WoWPoint blockedFallback = SquadFormationService.ComputeTangentialOrbitStep(
+                onFlank, boss, refFacing, 18f, 7.5f, preferClockwise: true, isTank: false,
+                isRouteSafe: pt => pt.Distance(cwStep) > 1.0f);
+            Assert.NotEqual(WoWPoint.Zero, blockedFallback);
+            Assert.True(blockedFallback.Distance(onFlank) >= 4.0f);
+            Assert.True(blockedFallback.Distance(cwStep) > 1.0f);
+
+            WoWPoint allBlocked = SquadFormationService.ComputeTangentialOrbitStep(
+                onFlank, boss, refFacing, 18f, 7.5f, preferClockwise: true, isTank: false,
+                isRouteSafe: _ => false);
+            Assert.Equal(WoWPoint.Zero, allBlocked);
+
+            WoWPoint tankStep1 = SquadFormationService.ComputeTangentialOrbitStep(
+                tank, boss, refFacing, 4.5f, 5.5f, preferClockwise: false, isTank: true);
+            Assert.NotEqual(WoWPoint.Zero, tankStep1);
+            Assert.True(tankStep1.Distance(tank) >= 2.5f);
+            float tankAngle1 = SquadFormationService.ComputeAngleFromTankAxisDegrees(tankStep1, boss, tank);
+            Assert.True(tankAngle1 <= 30.0f);
+
+            WoWPoint tankStep2 = SquadFormationService.ComputeTangentialOrbitStep(
+                tankStep1, boss, refFacing, 4.5f, 5.5f, preferClockwise: false, isTank: true);
+            Assert.NotEqual(WoWPoint.Zero, tankStep2);
+            Assert.True(tankStep2.Distance(tankStep1) >= 4.0f);
+            float tankAngle2 = SquadFormationService.ComputeAngleFromTankAxisDegrees(tankStep2, boss, tank);
+            Assert.True(tankAngle2 <= 30.0f);
+
+            var farOut = new WoWPoint(boss.X - 31.0f, boss.Y + 8.8f, boss.Z);
+            WoWPoint farStep = SquadFormationService.ComputeTangentialOrbitStep(
+                farOut, boss, refFacing, 23f, 7.5f, preferClockwise: false, isTank: false);
+            Assert.NotEqual(WoWPoint.Zero, farStep);
+            Assert.True(farStep.Distance(farOut) >= 4.0f && farStep.Distance(farOut) <= 12.1f);
+
+            var coneGuardStart = new WoWPoint(boss.X + 18.354f, boss.Y + 26.213f, boss.Z);
+            WoWPoint coneGuarded = SquadFormationService.ComputeTangentialOrbitStep(
+                coneGuardStart, boss, 0f, 23f, 7.5f, preferClockwise: false, isTank: false,
+                isRouteSafe: pt => pt.Y - boss.Y < 16f);
+            Assert.Equal(WoWPoint.Zero, coneGuarded);
+        }
+
+        [Fact]
+        public void ShouldAttemptColdDodge_RespectsImmobilizeAndJumpGraceWindow()
+        {
+            Assert.False(SquadFormationService.ShouldAttemptColdDodge(5, isImmobilized: true, jumpGraceElapsedMs: 5000L, jumpGraceActive: true));
+            Assert.False(SquadFormationService.ShouldAttemptColdDodge(3, isImmobilized: true, jumpGraceElapsedMs: 0L, jumpGraceActive: false));
+            Assert.False(SquadFormationService.ShouldAttemptColdDodge(2, isImmobilized: false, jumpGraceElapsedMs: 2000L, jumpGraceActive: true));
+            Assert.False(SquadFormationService.ShouldAttemptColdDodge(3, isImmobilized: false, jumpGraceElapsedMs: 600L, jumpGraceActive: true));
+            Assert.True(SquadFormationService.ShouldAttemptColdDodge(3, isImmobilized: false, jumpGraceElapsedMs: 1000L, jumpGraceActive: true));
+            Assert.True(SquadFormationService.ShouldAttemptColdDodge(4, isImmobilized: false, jumpGraceElapsedMs: 0L, jumpGraceActive: true));
+            Assert.True(SquadFormationService.ShouldAttemptColdDodge(4, isImmobilized: false, jumpGraceElapsedMs: 0L, jumpGraceActive: false));
+            Assert.False(SquadDungeonService.ShouldRunTargetEncounterFallback(ranEncounterHandlersScript: true));
+            Assert.True(SquadDungeonService.ShouldRunTargetEncounterFallback(ranEncounterHandlersScript: false));
         }
     }
 }

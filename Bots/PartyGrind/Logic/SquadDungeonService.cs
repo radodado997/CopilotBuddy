@@ -2297,6 +2297,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal static bool ShouldRunEncounterHandlersScript(bool inCombat, long nowUtcMs, long suppressedUntilUtcMs) =>
             inCombat || nowUtcMs >= suppressedUntilUtcMs;
 
+        internal static bool ShouldRunTargetEncounterFallback(bool ranEncounterHandlersScript) =>
+            !ranEncounterHandlersScript;
+
         public bool TryRunDungeonEncounterBehaviors()
         {
             var me = StyxWoW.Me;
@@ -2311,9 +2314,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             long nowUtcMs = Environment.TickCount64;
             var encounterScript = DungeonManager.CurrentEncounterHandlersBehavior;
-            if (encounterScript != null && ShouldRunEncounterHandlersScript(me.Combat, nowUtcMs, _encounterScriptSuppressedUntilUtcMs))
+            bool ranEncounterHandlersScript = encounterScript != null && ShouldRunEncounterHandlersScript(me.Combat, nowUtcMs, _encounterScriptSuppressedUntilUtcMs);
+            if (ranEncounterHandlersScript)
             {
-                if (!encounterScript.IsRunning)
+                if (!encounterScript!.IsRunning)
                     encounterScript.Start(null);
                 RunStatus scriptStatus = encounterScript.Tick(null);
                 if (scriptStatus != RunStatus.Running && encounterScript.IsRunning)
@@ -2348,6 +2352,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
             }
             ResetEncounterScriptStallTracking();
+
+            if (!ShouldRunTargetEncounterFallback(ranEncounterHandlersScript))
+            {
+                StopActiveEncounter();
+                return false;
+            }
 
             WoWUnit? target = me.CurrentTarget;
             if (me.Combat && target != null && target.IsValid && target.IsAlive &&
@@ -4614,6 +4624,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 var fallbackBoss = ObjectManager.GetObjectsOfType<WoWUnit>()
                     .Where(u => u != null && u.IsValid && u.IsAlive &&
                                 profile.BossEncounters.Any(b => b.Entry == u.Entry &&
+                                    !_manuallySkippedBosses.Contains(b.Entry) &&
                                     IsAlternativeBossEligible(b, currentKillOrder, currentBossBlocked, killOptionalBosses, isHorde) &&
                                     BossManager.Bosses.All(bm => bm.Entry != b.Entry || BossManager.IsBossAvailableToFaction(bm, isHorde))))
                     .Where(u => !IsDungeonNavigationPointBlacklisted(me.MapId, u.Location, nowUtcMs))

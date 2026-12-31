@@ -297,6 +297,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var pet = me.Pet;
             if (pet == null || !pet.IsValid || pet.Dead)
             {
+                if (_lastPet != 0)
+                {
+                    ulong lostPetGuid = _lastPet;
+                    ulong lostPetTarget = _lastPetTargetGuid;
+                    string attackers = string.Join(",", ObjectManager.CachedUnits
+                        .Where(u => u != null && u.IsValid && !u.Dead && u.CurrentTargetGuid == lostPetGuid)
+                        .Take(5)
+                        .Select(u => u.Name + ":" + u.Guid));
+                    DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
+                        "[Dungeon Pet Decision] decision=pet-lost owner={0}:{1} lastPet={2} lastPetTarget={3} attackers={4}",
+                        me.Name, me.Guid, lostPetGuid, lostPetTarget, attackers));
+                }
                 _lastPet = 0;
                 _lastPetTargetGuid = 0;
                 _lastTankLostFollowMs = 0;
@@ -330,8 +342,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 : -1f;
             if (IsAutonomousManaPet(pet.Entry, pet.Name))
             {
+                ulong manaFocusGuid = leaderSnapshot?.FocusTargetGuid ?? 0UL;
                 bool forbiddenManaTarget = pet.CurrentTarget != null && pet.CurrentTarget.IsValid &&
-                    (SquadTankBridge.IsExcludedNexusFrayerUnit(pet.CurrentTarget) || pet.CurrentTarget.IsCrowdControlled);
+                    (SquadTankBridge.IsExcludedNexusFrayerUnit(pet.CurrentTarget) ||
+                     pet.CurrentTarget.IsCrowdControlled ||
+                     SquadPrePullCrowdControl.IsTargetReservedForPrePullCc(pet.CurrentTarget.Guid, manaFocusGuid) ||
+                     SquadCombatCrowdControl.IsTargetReservedForCombatCc(pet.CurrentTarget.Guid, manaFocusGuid));
                 if (!forbiddenManaTarget)
                     return;
             }
@@ -369,16 +385,28 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static void Log(string decision, WoWUnit? target, bool tankKnown, float tankDistance, bool pathSafe)
         {
             long now = Environment.TickCount64;
-            if (LastLogTimes.TryGetValue(decision, out long last) && now - last < 2000)
+            bool isNexusFrayerHold = string.Equals(decision, "attack-hold:nexus-frayer", StringComparison.Ordinal);
+            string throttleKey = isNexusFrayerHold && target != null ? decision + ":" + target.Guid : decision;
+            long throttleMs = isNexusFrayerHold ? 5000L : 2000L;
+            if (LastLogTimes.TryGetValue(throttleKey, out long last) && now - last < throttleMs)
                 return;
-            LastLogTimes[decision] = now;
+            LastLogTimes[throttleKey] = now;
             var me = StyxWoW.Me;
             var pet = me?.Pet;
+            double petHp = pet != null && pet.IsValid ? pet.HealthPercent : -1.0;
+            string petAttackers = string.Empty;
+            if (pet != null && pet.IsValid && (decision.StartsWith("attack-command-hold:", StringComparison.Ordinal) || petHp < 95.0))
+            {
+                petAttackers = string.Join(",", ObjectManager.CachedUnits
+                    .Where(u => u != null && u.IsValid && !u.Dead && u.CurrentTargetGuid == pet.Guid)
+                    .Take(5)
+                    .Select(u => u.Name + ":" + u.Guid));
+            }
             DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
-                "[Dungeon Pet Decision] decision={0} owner={1}:{2}@{3} pet={4}:{5}@{6} petTarget={7} requestedTarget={8}:{9}@{10} tankKnown={11} tankDistance={12:F1} pathSafe={13}",
+                "[Dungeon Pet Decision] decision={0} owner={1}:{2}@{3} pet={4}:{5}@{6} petHp={14:F0} petTarget={7} petAttackers={15} requestedTarget={8}:{9}@{10} tankKnown={11} tankDistance={12:F1} pathSafe={13}",
                 decision, me?.Name, me?.Guid ?? 0UL, me?.Location, pet?.Name, pet?.Guid ?? 0UL, pet?.Location,
                 pet?.CurrentTargetGuid ?? 0UL, target?.Name, target?.Guid ?? 0UL, target?.Location,
-                tankKnown, tankDistance, pathSafe));
+                tankKnown, tankDistance, pathSafe, petHp, petAttackers));
         }
     }
 }

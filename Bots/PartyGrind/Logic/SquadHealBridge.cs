@@ -711,6 +711,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                                 _activeHealBehavior = healBehavior;
                             }
                             RunStatus status = healBehavior.Tick(null);
+                            int handoffSerendipity = GetAuraStackCount(me, "Serendipity");
+                            LogHealDiagnostic(
+                                "handoff|" + targetUnit.Guid,
+                                "Heal handoff: target=" + targetUnit.Name +
+                                " hp=" + (int)targetUnit.HealthPercent +
+                                " status=" + status +
+                                " gcd=" + SpellManager.GlobalCooldown +
+                                " casting=" + (me.IsCasting || me.ChanneledCastingSpellId != 0) +
+                                " cast=" + (me.CastingSpell?.Name ?? "-") +
+                                " moving=" + me.IsMoving +
+                                " serendipity=" + handoffSerendipity +
+                                " mana=" + (int)me.ManaPercent);
                             if (status == RunStatus.Running || me.IsCasting || me.ChanneledCastingSpellId != 0)
                             {
                                 RecordHealCast(targetUnit.Guid, me.CastingSpell?.Name, nowUtcMs);
@@ -1292,6 +1304,24 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 u != null && u.IsValid && !u.Dead && u.Combat && u.CurrentTargetGuid == unitGuid);
         }
 
+        internal static int GetAuraStackCount(WoWUnit unit, string auraName)
+        {
+            if (unit == null || !unit.IsValid || string.IsNullOrEmpty(auraName))
+                return 0;
+
+            uint maxStacks = 0u;
+            foreach (WoWAura aura in unit.GetAllAuras())
+            {
+                if (aura != null &&
+                    string.Equals(aura.Name, auraName, StringComparison.OrdinalIgnoreCase) &&
+                    aura.StackCount > maxStacks)
+                {
+                    maxStacks = aura.StackCount;
+                }
+            }
+            return (int)maxStacks;
+        }
+
         internal static (string? SpellName, string? BlockedSpell) EvaluateClassHealSpell(
             WoWClass healerClass,
             double hp,
@@ -1305,7 +1335,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             Func<string, bool> hasSpell,
             Func<string, bool> canCastSpell,
             double healerManaPercent = 100.0,
-            int tankAttackerCount = 0)
+            int tankAttackerCount = 0,
+            int serendipityStacks = 0)
         {
             string? blockedSpell = null;
             bool lowMana = healerManaPercent < LowManaSpellSwapPercent;
@@ -1324,7 +1355,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             switch (healerClass)
             {
                 case WoWClass.Priest:
-                    if (inCombat && isTank && hp <= 35.0 &&
+                    if (inCombat && isTank && hp <= 40.0 &&
                         !hasAuraFromHealer("Guardian Spirit") && CanCastHeal("Guardian Spirit"))
                         return ("Guardian Spirit", null);
                     if (lowMana)
@@ -1342,8 +1373,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             return ("Lesser Heal", blockedSpell);
                         break;
                     }
-                    double pwsThreshold = isTank ? (tankAttackerCount > 2 ? 95.0 : 80.0) : 50.0;
-                    double renewThreshold = isTank && tankAttackerCount > 2 ? 98.0 : (inCombat ? 88.0 : 78.0);
+                    double pwsThreshold = isTank ? (tankAttackerCount > 2 ? 95.0 : 85.0) : 50.0;
+                    double renewThreshold = isTank && inCombat ? (tankAttackerCount > 2 ? 98.0 : 96.0) : (inCombat ? 88.0 : 78.0);
                     if (hp < 35.0 && CanCastHeal("Flash Heal"))
                         return ("Flash Heal", null);
                     if (hp < 25.0 && CanCastHeal("Greater Heal"))
@@ -1357,11 +1388,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     if (!emergencyOnly && inCombat && isTank && hp < 95.0 &&
                         !hasAuraFromHealer("Prayer of Mending") && CanCastHeal("Prayer of Mending"))
                         return ("Prayer of Mending", null);
+                    if (!emergencyOnly && inCombat && isTank && hp >= 35.0 && hp < renewThreshold &&
+                        !hasAuraFromHealer("Renew") && CanCastHeal("Renew"))
+                        return ("Renew", null);
+                    if (!emergencyOnly && serendipityStacks >= 2 && (injured78Count >= 2 || injured82Count >= 3) &&
+                        CanCastHeal("Prayer of Healing"))
+                        return ("Prayer of Healing", null);
                     if (!emergencyOnly && injured78Count >= 3 && CanCastHeal("Prayer of Healing"))
                         return ("Prayer of Healing", null);
                     if (!emergencyOnly && injured78Count >= 2 && CanCastHeal("Circle of Healing"))
                         return ("Circle of Healing", null);
-                    if (hp < (inCombat ? 75.0 : 68.0) && CanCastHeal("Greater Heal"))
+                    if (hp < (serendipityStacks >= 2 ? 85.0 : (inCombat ? 78.0 : 70.0)) && CanCastHeal("Greater Heal"))
                         return ("Greater Heal", null);
                     if (!emergencyOnly &&
                         hp < renewThreshold &&
@@ -1468,6 +1505,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             int tankAttackerCount = isTank && inCombat && me.Class == WoWClass.Priest
                 ? CountEnemiesTargetingUnit(target.Guid)
                 : 0;
+            int serendipityStacks = me.Class == WoWClass.Priest ? GetAuraStackCount(me, "Serendipity") : 0;
             return EvaluateClassHealSpell(
                 healerClass: me.Class,
                 hp: target.HealthPercent,
@@ -1481,7 +1519,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 hasSpell: SpellManager.HasSpell,
                 canCastSpell: spell => SpellManager.CanCast(spell, target, checkRange, false),
                 healerManaPercent: ReadManaPercent(me),
-                tankAttackerCount: tankAttackerCount);
+                tankAttackerCount: tankAttackerCount,
+                serendipityStacks: serendipityStacks);
         }
 
         private static bool HasMyAura(ulong myGuid, WoWUnit unit, string auraName)

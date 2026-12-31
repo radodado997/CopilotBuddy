@@ -1552,9 +1552,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 SquadDungeonRegroupPhase.Idle when anyNeedsRegroup && !anyInCombat && !anyDead && !rosterIncomplete &&
                     nowUtcMs >= cooldownUntilUtcMs && hasAnyAliveInsideDungeon =>
                     (SquadDungeonRegroupPhase.TeleportingOut, false, false, requestedReason),
-                SquadDungeonRegroupPhase.TeleportingOut when allAliveOutsideDungeon =>
+                SquadDungeonRegroupPhase.TeleportingOut when !rosterIncomplete && allAliveOutsideDungeon =>
                     (SquadDungeonRegroupPhase.TeleportingIn, true, false, requestedReason),
-                SquadDungeonRegroupPhase.TeleportingIn when allAliveInsideDungeon =>
+                SquadDungeonRegroupPhase.TeleportingIn when !rosterIncomplete && allAliveInsideDungeon =>
                     (SquadDungeonRegroupPhase.Idle, false, true, string.Empty),
                 _ => (currentPhase, false, false, requestedReason)
             };

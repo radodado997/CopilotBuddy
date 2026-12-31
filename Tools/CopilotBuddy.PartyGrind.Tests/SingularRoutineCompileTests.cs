@@ -347,13 +347,54 @@ namespace CopilotBuddy.PartyGrind.Tests
 
             string holySource = File.ReadAllText(Path.Combine(repoRoot!, "BotRoutines", "ClassSpecific", "Priest", "Holy.cs"));
             Assert.Contains("CountEnemiesTargetingTank", holySource, StringComparison.Ordinal);
-            Assert.Contains("95 : 80", holySource, StringComparison.Ordinal);
-            Assert.Contains("98 : 92", holySource, StringComparison.Ordinal);
+            Assert.Contains("95 : 85", holySource, StringComparison.Ordinal);
+            Assert.Contains("98 : 96", holySource, StringComparison.Ordinal);
+            Assert.Contains("StyxWoW.Me.HealthPercent <= 60", holySource, StringComparison.Ordinal);
+            Assert.Contains("((WoWUnit)ret).HealthPercent >= 35", holySource, StringComparison.Ordinal);
+            Assert.Contains("GetAuraStackCount", holySource, StringComparison.Ordinal);
+            Assert.Contains("HasActiveSurgeOfLightProc", holySource, StringComparison.Ordinal);
+            Assert.Contains("33151", holySource, StringComparison.Ordinal);
+            Assert.Contains("LogTankHealDecisionDiagnostic", holySource, StringComparison.Ordinal);
             int holyCritFlash = holySource.IndexOf("((WoWUnit)ret).HealthPercent < 35", StringComparison.Ordinal);
             int holyPws = holySource.IndexOf("\"Power Word: Shield\"", holyCritFlash >= 0 ? holyCritFlash : 0, StringComparison.Ordinal);
-            int holyGh = holySource.IndexOf("\"Greater Heal\"", holyPws >= 0 ? holyPws : 0, StringComparison.Ordinal);
+            int holyTankRenew = holySource.IndexOf("\"Renew\"", holyPws >= 0 ? holyPws : 0, StringComparison.Ordinal);
+            int holySolFlash = holySource.IndexOf("HasActiveSurgeOfLightProc(StyxWoW.Me, out _)", holyTankRenew >= 0 ? holyTankRenew : 0, StringComparison.Ordinal);
+            int holyGh = holySource.IndexOf("\"Greater Heal\"", holySolFlash >= 0 ? holySolFlash : 0, StringComparison.Ordinal);
             int holyFallbackFlash = holySource.IndexOf("((WoWUnit)ret).HealthPercent < SingularSettings.Instance.Priest.HolyFlashHeal", holyGh >= 0 ? holyGh : 0, StringComparison.Ordinal);
-            Assert.True(holyCritFlash >= 0 && holyPws > holyCritFlash && holyGh > holyPws && holyFallbackFlash > holyGh);
+            Assert.True(holyCritFlash >= 0 && holyPws > holyCritFlash && holyTankRenew > holyPws && holySolFlash > holyTankRenew && holyGh > holySolFlash && holyFallbackFlash > holyGh);
+            Assert.Contains("HasActiveProcAura", frostMethod, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"Brain Freeze\"", frostMethod, StringComparison.Ordinal);
+            Assert.Contains("LogFrostDiag", frostMethod, StringComparison.Ordinal);
+            Assert.Contains("bfId=", frostSource, StringComparison.Ordinal);
+            Assert.Contains("LogTankDefensiveDiagnostic", protSource, StringComparison.Ordinal);
+            Assert.Contains("awLockout=", protSource, StringComparison.Ordinal);
+            Assert.Contains("!(StyxWoW.Me.IsInInstance && Styx.PartyGrind.SquadContext.IsDungeonModeActive)", protSource, StringComparison.Ordinal);
+            Assert.Contains("ShouldDeferDivineProtectionForLayOnHands", protSource, StringComparison.Ordinal);
+            Assert.Contains("csSpell.PowerCost <= StyxWoW.Me.CurrentMana", frostMethod, StringComparison.Ordinal);
+            Assert.Contains("Spell.Cast(\"Lightwell\", ret => StyxWoW.Me", holySource, StringComparison.Ordinal);
+            Assert.Contains("GetCriticalRootDispelTarget", holySource, StringComparison.Ordinal);
+
+            string nexusHeroicSource = File.ReadAllText(Path.Combine(repoRoot!, "Dungeon Scripts", "Wrath of the Lich King", "The Nexus Heroic.cs"));
+            Assert.DoesNotContain("faceTimer", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("Crystalfire Breath", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("IsPlayerImmobilized", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("ShouldAttemptColdDodge", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("rootSrc=", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("GetIntenseColdStacks", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.DoesNotContain("TryGetValue(\"Intense Cold\"", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("c94=", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("c95=", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("[Nexus Keristrasza Debuffs]", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("ComputeTangentialOrbitStep", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("tankAxisFacing", nexusHeroicSource, StringComparison.Ordinal);
+            Assert.Contains("[Nexus Keristrasza]", nexusHeroicSource, StringComparison.Ordinal);
+
+            string partyGrindSource = File.ReadAllText(Path.Combine(repoRoot!, "Bots", "PartyGrind", "PartyGrindBot.cs"));
+            Assert.Contains("GetIntenseColdStacks", partyGrindSource, StringComparison.Ordinal);
+            Assert.DoesNotContain("TryGetValue(\"Intense Cold\"", partyGrindSource, StringComparison.Ordinal);
+
+            string dungeonServiceSource = File.ReadAllText(Path.Combine(repoRoot!, "Bots", "PartyGrind", "Logic", "SquadDungeonService.cs"));
+            Assert.Contains("ShouldRunTargetEncounterFallback", dungeonServiceSource, StringComparison.Ordinal);
         }
     }
 }

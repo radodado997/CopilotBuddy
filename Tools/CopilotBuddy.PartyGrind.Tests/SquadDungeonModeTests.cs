@@ -3964,6 +3964,9 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, 602U, 28587U, false, false, false));
             Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.DpsRanged, true, 602U, 28923U, false, true, true));
             Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.TankLeader, true, 602U, 28923U, false, true, true));
+            Assert.True(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, SquadTankBridge.NexusMapId, PartyGrindBot.KeristraszaEntry, false, true, false, 18f, healerNeedsBossMechanic: false));
+            Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, SquadTankBridge.NexusMapId, PartyGrindBot.KeristraszaEntry, false, true, false, 18f, healerNeedsBossMechanic: true));
+            Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(SquadRole.Healer, true, SquadTankBridge.NexusMapId, PartyGrindBot.KeristraszaEntry, false, true, true, 18f, healerNeedsBossMechanic: true));
         }
 
         [Fact]
