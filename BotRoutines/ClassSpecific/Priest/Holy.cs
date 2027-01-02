@@ -247,6 +247,7 @@ namespace Singular.ClassSpecific.Priest
             if (me == null || me.ManaPercent <= 25.0)
                 return null;
 
+            uint mapId = me.MapId;
             double lowestTankHp = Group.Tanks
                 .Where(t => t != null && t.IsValid && t.IsAlive)
                 .Select(t => t.HealthPercent)
@@ -260,14 +261,17 @@ namespace Singular.ClassSpecific.Priest
                             !p.IsGhost &&
                             p.DistanceSqr <= 30 * 30 &&
                             p.InLineOfSpellSight &&
-                            (p.HasAura(CopilotBuddy.Bots.PartyGrind.Logic.SquadFormationService.KeristraszaCrystallizeSpellId) ||
-                             p.HasAura(CopilotBuddy.Bots.PartyGrind.Logic.SquadFormationService.KeristraszaCrystalChainsSpellId) ||
-                             p.HasAura("Crystallize") ||
-                             p.HasAura("Crystal Chains")) &&
-                            (Group.Tanks.Contains(p) ||
-                             lowestTankHp >= 45.0 ||
-                             (lowestTankHp >= 35.0 &&
-                              CopilotBuddy.Bots.PartyGrind.Logic.SquadFormationService.GetIntenseColdStacks(p, out _, out _) >= 3)))
+                            ((p.HasAura(CopilotBuddy.Bots.PartyGrind.Logic.SquadFormationService.KeristraszaCrystallizeSpellId) ||
+                              p.HasAura(CopilotBuddy.Bots.PartyGrind.Logic.SquadFormationService.KeristraszaCrystalChainsSpellId) ||
+                              p.HasAura("Crystallize") ||
+                              p.HasAura("Crystal Chains")) &&
+                             (Group.Tanks.Contains(p) ||
+                              lowestTankHp >= 45.0 ||
+                              (lowestTankHp >= 35.0 &&
+                               CopilotBuddy.Bots.PartyGrind.Logic.SquadFormationService.GetIntenseColdStacks(p, out _, out _) >= 3)) ||
+                             ((Dispelling.GetDispellableTypesOnUnit(p) & DispelCapabilities.Magic) != 0 &&
+                              CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.HasArcaneBuffetAura(p, mapId) &&
+                              (Group.Tanks.Contains(p) || lowestTankHp >= 45.0))))
                 .OrderByDescending(p => Group.Tanks.Contains(p) ? 2 : (p.IsMe || Group.Healers.Contains(p) ? 1 : 0))
                 .ThenBy(p => p.HealthPercent)
                 .FirstOrDefault();

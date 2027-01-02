@@ -216,6 +216,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
             _lastAvoidanceEscapeDestination = WoWPoint.Zero;
             _lastAvoidanceEscapeUntilMs = 0;
+            _xevozzTankMoveUntilMs = 0L;
             lock (PullStateLock)
             {
                 _lastDungeonPullCastUtcMs = 0;
@@ -1152,6 +1153,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         {
             if (StyxWoW.Me?.IsFalling == true)
                 return false;
+            if (StyxWoW.Me != null && IsXevozzTankMoveActive(StyxWoW.Me.MapId, Environment.TickCount64))
+                return false;
             if (!IsSafeTankMove(target.Location, 0UL, "peel"))
                 return false;
             return PeelApproach.TryMove(target, reason);
@@ -1601,6 +1604,471 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
             var leader = SquadContext.GetLeaderStateSnapshot();
             return IsDesignatedVioletHoldCrystalClicker(settings.Role, me.Name, leader, me.MapId);
+        }
+
+        public const uint VioletHoldXevozzEntry = 29266U;
+        public const uint VioletHoldEtherealSphereEntry = 29271U;
+        public const int VioletHoldArcaneBuffetNormalSpellId = 54226;
+        public const int VioletHoldArcaneBuffetHeroicSpellId = 59485;
+        public const float XevozzSphereTriggerRadius = 18f;
+        public const float XevozzSphereAvoidRadius = 16f;
+        public const float XevozzRangedMaxTankDistance = 28f;
+        public const float XevozzWaypointPrecision = 5f;
+        public const float XevozzAnchorPrecision = 6f;
+        public const long XevozzMinHoldAfterArrivalMs = 2000L;
+        public const long XevozzTankMoveLeaseMs = 500L;
+        private static long _xevozzTankMoveUntilMs;
+
+        public static void MarkXevozzTankMoveActive(long nowMs) =>
+            _xevozzTankMoveUntilMs = nowMs + XevozzTankMoveLeaseMs;
+
+        public static void ClearXevozzTankMoveActive() =>
+            _xevozzTankMoveUntilMs = 0L;
+
+        internal static bool IsXevozzTankMoveActive(uint mapId, long nowMs) =>
+            mapId == VioletHoldMapId && nowMs < _xevozzTankMoveUntilMs;
+
+        public static readonly WoWPoint[] XevozzKiteWaypoints =
+        {
+            new(1915.66f, 818.90f, 39.44f),
+            new(1922.25f, 819.63f, 43.21f),
+            new(1928.23f, 813.63f, 50.52f),
+            new(1933.41f, 809.48f, 52.41f),
+            new(1937.88f, 793.63f, 52.41f),
+            new(1935.46f, 779.48f, 52.41f),
+            new(1930.77f, 763.38f, 51.49f),
+            new(1919.13f, 760.30f, 50.40f),
+            new(1895.80f, 753.40f, 47.70f)
+        };
+
+        internal static bool IsArcaneBuffetMatch(uint mapId, bool hasNormalId, bool hasHeroicId, bool hasName) =>
+            hasNormalId || hasHeroicId || (mapId == VioletHoldMapId && hasName);
+
+        public static bool HasArcaneBuffetAura(WoWUnit? unit, uint mapId)
+        {
+            if (unit == null || !unit.IsValid)
+                return false;
+            return IsArcaneBuffetMatch(
+                mapId,
+                unit.HasAura(VioletHoldArcaneBuffetNormalSpellId),
+                unit.HasAura(VioletHoldArcaneBuffetHeroicSpellId),
+                mapId == VioletHoldMapId && unit.HasAura("Arcane Buffet"));
+        }
+
+        public static bool PrepareXevozzCastStop(bool isCasting, long nowMs, System.Action stopCast, ref long lastStopRequestMs)
+        {
+            if (!isCasting)
+            {
+                lastStopRequestMs = 0L;
+                return true;
+            }
+            if (lastStopRequestMs == 0L || nowMs < lastStopRequestMs || nowMs - lastStopRequestMs >= 250L)
+            {
+                lastStopRequestMs = nowMs;
+                stopCast();
+            }
+            return false;
+        }
+
+        public sealed class XevozzKiteTracker
+        {
+            private int _targetAnchorIndex;
+            private int _waypointIndex;
+            private bool _isKiting;
+            private bool _hasArrivedAtAnchor;
+            private long _arrivedAtMs;
+            private readonly HashSet<ulong> _seenSphereGuids = new();
+
+            public int TargetAnchorIndex => _targetAnchorIndex;
+            public int WaypointIndex => _waypointIndex;
+            public bool IsKiting => _isKiting;
+
+            public void Reset()
+            {
+                _targetAnchorIndex = 0;
+                _waypointIndex = 0;
+                _isKiting = false;
+                _hasArrivedAtAnchor = false;
+                _arrivedAtMs = 0L;
+                _seenSphereGuids.Clear();
+            }
+
+            public bool TryUpdateTankTarget(
+                WoWPoint tankLocation,
+                IReadOnlyList<(ulong Guid, WoWPoint Location)> spheres,
+                long nowMs,
+                out WoWPoint destination,
+                out bool isKiting,
+                out bool skipRadialAvoidance)
+            {
+                int lastIndex = XevozzKiteWaypoints.Length - 1;
+
+                if (_isKiting)
+                {
+                    int dir = _targetAnchorIndex > _waypointIndex ? 1 : -1;
+                    int nearestIdx = FindNearestXevozzWaypointIndex(tankLocation);
+                    if ((nearestIdx - _waypointIndex) * dir > 0 && (nearestIdx - _targetAnchorIndex) * dir <= 0)
+                        _waypointIndex = nearestIdx;
+                    while (_waypointIndex != _targetAnchorIndex &&
+                           tankLocation.Distance(XevozzKiteWaypoints[_waypointIndex]) <= XevozzWaypointPrecision)
+                    {
+                        _waypointIndex += dir;
+                    }
+
+                    if (_waypointIndex == _targetAnchorIndex &&
+                        tankLocation.Distance(XevozzKiteWaypoints[_targetAnchorIndex]) <= XevozzAnchorPrecision)
+                    {
+                        _isKiting = false;
+                        _hasArrivedAtAnchor = true;
+                        _arrivedAtMs = nowMs;
+                        RecordSphereGuids(spheres);
+                        destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                        isKiting = false;
+                        skipRadialAvoidance = false;
+                        return false;
+                    }
+
+                    destination = XevozzKiteWaypoints[_waypointIndex];
+                    isKiting = true;
+                    skipRadialAvoidance = true;
+                    return true;
+                }
+
+                float distToAnchor = tankLocation.Distance(XevozzKiteWaypoints[_targetAnchorIndex]);
+                if (!_hasArrivedAtAnchor)
+                {
+                    if (distToAnchor > XevozzAnchorPrecision)
+                    {
+                        destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                        isKiting = false;
+                        skipRadialAvoidance = true;
+                        return true;
+                    }
+
+                    _hasArrivedAtAnchor = true;
+                    _arrivedAtMs = nowMs;
+                    RecordSphereGuids(spheres);
+                    if (!HasSphereWithin(tankLocation, spheres, 12f))
+                    {
+                        destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                        isKiting = false;
+                        skipRadialAvoidance = false;
+                        return false;
+                    }
+                }
+
+                bool newSphereSeen = false;
+                bool closeSphere = false;
+                for (int i = 0; i < spheres.Count; i++)
+                {
+                    if (!_seenSphereGuids.Contains(spheres[i].Guid))
+                        newSphereSeen = true;
+                    if (tankLocation.Distance(spheres[i].Location) < XevozzSphereTriggerRadius)
+                        closeSphere = true;
+                }
+
+                bool holdElapsed = nowMs < _arrivedAtMs || nowMs - _arrivedAtMs >= XevozzMinHoldAfterArrivalMs;
+                bool veryCloseSphere = HasSphereWithin(tankLocation, spheres, 12f);
+                if (newSphereSeen || veryCloseSphere || (holdElapsed && closeSphere))
+                {
+                    int currentAnchor = _targetAnchorIndex;
+                    _targetAnchorIndex = currentAnchor == 0 ? lastIndex : 0;
+                    _waypointIndex = currentAnchor + (_targetAnchorIndex > currentAnchor ? 1 : -1);
+                    _isKiting = true;
+                    destination = XevozzKiteWaypoints[_waypointIndex];
+                    isKiting = true;
+                    skipRadialAvoidance = true;
+                    return true;
+                }
+
+                if (distToAnchor > XevozzAnchorPrecision)
+                {
+                    destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                    isKiting = false;
+                    skipRadialAvoidance = true;
+                    return true;
+                }
+
+                destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                isKiting = false;
+                skipRadialAvoidance = false;
+                return false;
+            }
+
+            public bool TryHandleMoveFailure()
+            {
+                if (!_isKiting || _waypointIndex == _targetAnchorIndex)
+                    return false;
+                _waypointIndex += _targetAnchorIndex > _waypointIndex ? 1 : -1;
+                return true;
+            }
+
+            private void RecordSphereGuids(IReadOnlyList<(ulong Guid, WoWPoint Location)> spheres)
+            {
+                _seenSphereGuids.Clear();
+                for (int i = 0; i < spheres.Count; i++)
+                    _seenSphereGuids.Add(spheres[i].Guid);
+            }
+
+            private static bool HasSphereWithin(
+                WoWPoint location,
+                IReadOnlyList<(ulong Guid, WoWPoint Location)> spheres,
+                float radius)
+            {
+                float radiusSqr = radius * radius;
+                for (int i = 0; i < spheres.Count; i++)
+                {
+                    if (location.DistanceSqr(spheres[i].Location) < radiusSqr)
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        private static int FindNearestXevozzWaypointIndex(WoWPoint location)
+        {
+            int bestIdx = 0;
+            float bestDistSqr = float.MaxValue;
+            for (int i = 0; i < XevozzKiteWaypoints.Length; i++)
+            {
+                float distSqr = location.DistanceSqr(XevozzKiteWaypoints[i]);
+                if (distSqr < bestDistSqr)
+                {
+                    bestDistSqr = distSqr;
+                    bestIdx = i;
+                }
+            }
+            return bestIdx;
+        }
+
+        private static float GetMinDistanceToPoints(WoWPoint location, IReadOnlyList<WoWPoint> points)
+        {
+            float min = float.MaxValue;
+            for (int i = 0; i < points.Count; i++)
+            {
+                float d = location.Distance(points[i]);
+                if (d < min)
+                    min = d;
+            }
+            return min;
+        }
+
+        public static bool IsXevozzPathSafeFromSpheres(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint> path,
+            IReadOnlyList<WoWPoint> sphereLocations) =>
+            sphereLocations.Count == 0 || IsTankChasePathSafe(from, path, sphereLocations, XevozzSphereAvoidRadius);
+
+        private static bool TryPickSafeXevozzRecoveryWaypoint(
+            WoWPoint meLocation,
+            WoWPoint tankLocation,
+            int tankIdx,
+            IReadOnlyList<WoWPoint> sphereLocations,
+            float maxTankDistance,
+            out WoWPoint destination)
+        {
+            int bestIdx = -1;
+            int bestTankStepDist = int.MaxValue;
+            float bestMeDistSqr = float.MaxValue;
+
+            for (int i = 0; i < XevozzKiteWaypoints.Length; i++)
+            {
+                WoWPoint wp = XevozzKiteWaypoints[i];
+                if (wp.Distance(tankLocation) > maxTankDistance)
+                    continue;
+                if (GetMinDistanceToPoints(wp, sphereLocations) < XevozzSphereAvoidRadius + 0.5f)
+                    continue;
+                int tankStepDist = Math.Abs(i - tankIdx);
+                float meDistSqr = meLocation.DistanceSqr(wp);
+                if (bestIdx < 0 || tankStepDist < bestTankStepDist || (tankStepDist == bestTankStepDist && meDistSqr < bestMeDistSqr))
+                {
+                    bestIdx = i;
+                    bestTankStepDist = tankStepDist;
+                    bestMeDistSqr = meDistSqr;
+                }
+            }
+
+            if (bestIdx >= 0)
+            {
+                destination = XevozzKiteWaypoints[bestIdx];
+                return true;
+            }
+            destination = WoWPoint.Zero;
+            return false;
+        }
+
+        private static bool TryPickSafeXevozzEscapeWaypoint(
+            WoWPoint meLocation,
+            WoWPoint tankLocation,
+            int meIdx,
+            int preferredDir,
+            IReadOnlyList<WoWPoint> sphereLocations,
+            float currentClosestSphereDist,
+            float maxTankDistance,
+            out WoWPoint destination)
+        {
+            int bestIdx = -1;
+            bool bestFullySafe = false;
+            int bestDirMatch = -1;
+            float bestMinSphereDist = currentClosestSphereDist + 1f;
+            int bestStepDist = int.MaxValue;
+
+            for (int i = 0; i < XevozzKiteWaypoints.Length; i++)
+            {
+                WoWPoint wp = XevozzKiteWaypoints[i];
+                if (wp.Distance(tankLocation) > maxTankDistance)
+                    continue;
+                if (meLocation.Distance(wp) < 2f)
+                    continue;
+                float minSphereDist = GetMinDistanceToPoints(wp, sphereLocations);
+                bool fullySafe = minSphereDist >= XevozzSphereAvoidRadius + 0.5f;
+                if (!fullySafe && minSphereDist <= currentClosestSphereDist + 1f)
+                    continue;
+
+                int dirMatch = (i - meIdx) * preferredDir > 0 ? 1 : 0;
+                int stepDist = Math.Abs(i - meIdx);
+                bool better = bestIdx < 0 ||
+                    (fullySafe && !bestFullySafe) ||
+                    (fullySafe == bestFullySafe && dirMatch > bestDirMatch) ||
+                    (fullySafe == bestFullySafe && dirMatch == bestDirMatch &&
+                     ((fullySafe && stepDist < bestStepDist) || (!fullySafe && minSphereDist > bestMinSphereDist)));
+                if (better)
+                {
+                    bestIdx = i;
+                    bestFullySafe = fullySafe;
+                    bestDirMatch = dirMatch;
+                    bestMinSphereDist = minSphereDist;
+                    bestStepDist = stepDist;
+                }
+            }
+
+            if (bestIdx >= 0)
+            {
+                destination = XevozzKiteWaypoints[bestIdx];
+                return true;
+            }
+            destination = WoWPoint.Zero;
+            return false;
+        }
+
+        public static bool TrySelectXevozzRangedDestination(
+            bool isHealer,
+            bool isMeleeDps,
+            WoWPoint meLocation,
+            WoWPoint tankLocation,
+            bool hasTankLos,
+            IReadOnlyList<WoWPoint> sphereLocations,
+            out WoWPoint destination,
+            out bool urgentSphereEscape)
+        {
+            int lastIndex = XevozzKiteWaypoints.Length - 1;
+            int meIdx = FindNearestXevozzWaypointIndex(meLocation);
+            int tankIdx = FindNearestXevozzWaypointIndex(tankLocation);
+
+            bool hasSphere = sphereLocations.Count > 0;
+            float closestSphereDist = float.MaxValue;
+            int closestSphereIdx = tankIdx;
+            for (int i = 0; i < sphereLocations.Count; i++)
+            {
+                float d = meLocation.Distance(sphereLocations[i]);
+                if (d < closestSphereDist)
+                {
+                    closestSphereDist = d;
+                    closestSphereIdx = FindNearestXevozzWaypointIndex(sphereLocations[i]);
+                }
+            }
+
+            if (hasSphere && closestSphereDist < XevozzSphereAvoidRadius)
+            {
+                urgentSphereEscape = true;
+                int escapeDir = closestSphereIdx <= meIdx ? 1 : -1;
+                if (TryPickSafeXevozzEscapeWaypoint(meLocation, tankLocation, meIdx, escapeDir, sphereLocations, closestSphereDist, XevozzRangedMaxTankDistance, out destination) ||
+                    TryPickSafeXevozzEscapeWaypoint(meLocation, tankLocation, meIdx, escapeDir, sphereLocations, closestSphereDist, 34f, out destination))
+                {
+                    return true;
+                }
+                destination = WoWPoint.Zero;
+                return false;
+            }
+
+            urgentSphereEscape = false;
+            if (isMeleeDps)
+            {
+                destination = WoWPoint.Zero;
+                return false;
+            }
+            int aheadDir = hasSphere
+                ? (closestSphereIdx <= tankIdx ? 1 : -1)
+                : (tankIdx <= XevozzKiteWaypoints.Length / 2 ? 1 : -1);
+
+            int targetIdx = tankIdx;
+            for (int step = 1; step <= 2; step++)
+            {
+                int candidateIdx = tankIdx + aheadDir * step;
+                if (candidateIdx < 0 || candidateIdx > lastIndex)
+                    break;
+                WoWPoint candidate = XevozzKiteWaypoints[candidateIdx];
+                if (candidate.Distance(tankLocation) <= XevozzRangedMaxTankDistance &&
+                    GetMinDistanceToPoints(candidate, sphereLocations) >= XevozzSphereAvoidRadius + 0.5f)
+                {
+                    targetIdx = candidateIdx;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            WoWPoint targetWp = XevozzKiteWaypoints[targetIdx];
+            float distToTank = meLocation.Distance(tankLocation);
+            bool outOfRangeOrLos = distToTank > XevozzRangedMaxTankDistance || !hasTankLos;
+            bool onTrailingSide = hasSphere && (closestSphereIdx <= tankIdx ? meIdx < tankIdx : meIdx > tankIdx);
+            bool targetSafe = GetMinDistanceToPoints(targetWp, sphereLocations) >= XevozzSphereAvoidRadius + 0.5f;
+
+            if (!targetSafe)
+            {
+                if (!outOfRangeOrLos)
+                {
+                    destination = WoWPoint.Zero;
+                    return false;
+                }
+                if (TryPickSafeXevozzRecoveryWaypoint(meLocation, tankLocation, tankIdx, sphereLocations, XevozzRangedMaxTankDistance, out destination) ||
+                    TryPickSafeXevozzRecoveryWaypoint(meLocation, tankLocation, tankIdx, sphereLocations, 34f, out destination))
+                {
+                    return meLocation.Distance(destination) > 2.5f;
+                }
+                urgentSphereEscape = hasSphere;
+                destination = WoWPoint.Zero;
+                return false;
+            }
+
+            if (!hasTankLos &&
+                !onTrailingSide &&
+                GetMinDistanceToPoints(tankLocation, sphereLocations) >= XevozzSphereAvoidRadius + 0.5f)
+            {
+                destination = tankLocation;
+                return meLocation.Distance(destination) > 2.5f;
+            }
+
+            if (isHealer)
+            {
+                if (!outOfRangeOrLos && !(onTrailingSide && closestSphereDist < 24f))
+                {
+                    destination = WoWPoint.Zero;
+                    return false;
+                }
+                destination = targetWp;
+                return meLocation.Distance(destination) > 2.5f;
+            }
+
+            if (!outOfRangeOrLos && !onTrailingSide && meLocation.Distance(targetWp) <= 8f)
+            {
+                destination = WoWPoint.Zero;
+                return false;
+            }
+
+            destination = targetWp;
+            return meLocation.Distance(destination) > 2.5f;
         }
 
         internal static bool IsVioletHoldCellDoorEntry(uint entry) =>

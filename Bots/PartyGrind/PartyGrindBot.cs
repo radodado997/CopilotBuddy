@@ -4511,6 +4511,13 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 WoWMovement.MoveStop(WoWMovement.MovementDirection.JumpAscend);
                             }
                         }
+                        if (!healerNeedsBossMechanic &&
+                            me.MapId == SquadTankBridge.VioletHoldMapId &&
+                            ObjectManager.CachedUnits.Any(u => u != null && u.IsValid && !u.Dead && u.Combat &&
+                                                               u.Entry == SquadTankBridge.VioletHoldXevozzEntry))
+                        {
+                            healerNeedsBossMechanic = true;
+                        }
                         bool hasAnyHeal = !isStackBoss && SquadHealBridge.HasHealCandidate(leader);
                         bool hasEmergencyHeal = isStackBoss && !bossCastingNova && distanceToBoss <= 22f && SquadHealBridge.HasHealCandidate(leader, emergencyOnly: true);
                         return !ShouldSuppressEncounterScriptForHealer(
@@ -5738,6 +5745,9 @@ namespace CopilotBuddy.Bots.PartyGrind
             {
                 case SquadRole.TankLeader:
                     bool pushThroughGauntlet = IsRespawningGauntletPushThroughActive(me, settings, leader);
+                    bool xevozzTankMoveActive = SquadContext.IsDungeonModeActive &&
+                        SquadDungeonService.IsInDungeonMap(me) &&
+                        SquadTankBridge.IsXevozzTankMoveActive(me.MapId, Environment.TickCount64);
                     if (pushThroughGauntlet != _lastGauntletPushThroughActive)
                     {
                         if (!pushThroughGauntlet)
@@ -5756,7 +5766,7 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 me.Combat, me.Location, Navigator.Destination));
                             _lastObservedDungeonTankTargetGuid = observedTarget;
                         }
-                        if (!pushThroughGauntlet)
+                        if (!pushThroughGauntlet && !xevozzTankMoveActive)
                             SquadTankBridge.StopUnsafeTankCombatMove();
                     }
                     SquadTankBridge.EnsureTankDefensiveStanceOrAura(settings);
@@ -5799,12 +5809,12 @@ namespace CopilotBuddy.Bots.PartyGrind
                                 return RunStatus.Failure;
                             }
                         }
-                        if (SquadTankBridge.TryExecuteSafeDungeonPull(tankFocusGuid))
+                        if (!xevozzTankMoveActive && SquadTankBridge.TryExecuteSafeDungeonPull(tankFocusGuid))
                             return EndCombatAndRoleTick(RunStatus.Success);
                         if (AbandonBlacklistedIdlePull(me, tankFocusGuid))
                             return RunStatus.Failure;
                     }
-                    return EndCombatAndRoleTick(RunRoutineCombat(tankFocusGuid));
+                    return EndCombatAndRoleTick(RunRoutineCombat(tankFocusGuid, suppressRoutineMovement: xevozzTankMoveActive));
 
                 case SquadRole.Healer:
                     if (me.Combat && me.IsAlive && !me.IsGhost && !me.IsCasting && me.ChanneledCastingSpellId == 0)
@@ -6360,6 +6370,7 @@ namespace CopilotBuddy.Bots.PartyGrind
 
                     float closeStandoff = Math.Max(14f, Math.Min(settings.RangedStandoffDistance, 22f));
                     bool shouldCloseRange = inDungeon && global::Bots.DungeonBuddy.Helpers.ScriptHelpers.MovementEnabled &&
+                        !IsScriptControlledPositionEncounter(inDungeon, me.MapId, focus.Entry) &&
                         !me.IsCasting && me.ChanneledCastingSpellId == 0 &&
                         tankKnown && focus.Combat && leader?.InCombat == true &&
                         !(focus.InLineOfSpellSight && focus.Distance <= 28f) &&
@@ -6583,6 +6594,11 @@ namespace CopilotBuddy.Bots.PartyGrind
             mapId == SquadTankBridge.HallsOfLightningMapId &&
             currentBossEntry == SquadTankBridge.LokenEntry;
 
+        internal static bool IsScriptControlledPositionEncounter(bool isDungeon, uint mapId, uint targetEntry) =>
+            isDungeon &&
+            mapId == SquadTankBridge.VioletHoldMapId &&
+            targetEntry == SquadTankBridge.VioletHoldXevozzEntry;
+
         internal static bool IsFrontalBreathBoss(bool isDungeon, uint mapId, uint? currentBossEntry) =>
             isDungeon &&
             mapId == SquadTankBridge.NexusMapId &&
@@ -6783,8 +6799,10 @@ namespace CopilotBuddy.Bots.PartyGrind
             bool guardCastingWhirlwind = hasValidGuard &&
                 string.Equals(guardTarget!.CurrentCastingSpell?.Name, "Whirlwind", StringComparison.OrdinalIgnoreCase);
             if (!urgentThreatRetreat &&
-                IsStackOnBossEncounter(indoorDungeon, me.MapId, activeBossEntry) &&
-                hasValidGuard && inLos)
+                hasValidGuard &&
+                inLos &&
+                (IsStackOnBossEncounter(indoorDungeon, me.MapId, activeBossEntry) ||
+                 IsScriptControlledPositionEncounter(indoorDungeon, me.MapId, guardTarget!.Entry)))
             {
                 _wasMovingToBackline = false;
                 if (_wasRetreatingFromCloseTarget)

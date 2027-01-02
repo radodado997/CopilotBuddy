@@ -373,6 +373,10 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.Contains("csSpell.PowerCost <= StyxWoW.Me.CurrentMana", frostMethod, StringComparison.Ordinal);
             Assert.Contains("Spell.Cast(\"Lightwell\", ret => StyxWoW.Me", holySource, StringComparison.Ordinal);
             Assert.Contains("GetCriticalRootDispelTarget", holySource, StringComparison.Ordinal);
+            Assert.Contains("HasArcaneBuffetAura", holySource, StringComparison.Ordinal);
+            string paladinCommonSource = File.ReadAllText(Path.Combine(repoRoot!, "BotRoutines", "ClassSpecific", "Paladin", "Common.cs"));
+            Assert.Contains("CanTankCleanseNow", paladinCommonSource, StringComparison.Ordinal);
+            Assert.Contains("HasArcaneBuffetAura", paladinCommonSource, StringComparison.Ordinal);
 
             string nexusHeroicSource = File.ReadAllText(Path.Combine(repoRoot!, "Dungeon Scripts", "Wrath of the Lich King", "The Nexus Heroic.cs"));
             Assert.DoesNotContain("faceTimer", nexusHeroicSource, StringComparison.Ordinal);

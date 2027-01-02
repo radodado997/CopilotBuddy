@@ -27,6 +27,7 @@ namespace CopilotBuddy.PartyGrind.Tests
             SquadContext.Reset();
             global::Bots.DungeonBuddy.BossManager.Reset();
             global::Bots.DungeonBuddy.Helpers.ScriptHelpers.RestoreMovement();
+            SquadTankBridge.ClearXevozzTankMoveActive();
         }
 
         private sealed class ObjectBehaviorTestDungeon : global::Bots.DungeonBuddy.Dungeon
@@ -4610,6 +4611,290 @@ namespace CopilotBuddy.PartyGrind.Tests
             Assert.True(SquadTankBridge.ShouldRejectIdlePullTarget(isTemporarilyBlacklisted: true, targetEngaged: false));
             Assert.False(SquadTankBridge.ShouldRejectIdlePullTarget(isTemporarilyBlacklisted: true, targetEngaged: true));
             Assert.False(SquadTankBridge.ShouldRejectIdlePullTarget(isTemporarilyBlacklisted: false, targetEngaged: false));
+        }
+
+        [Fact]
+        public void MeshNavigator_ExcludesVioletHoldActivationCrystalOnlyOnMap608()
+        {
+            Assert.True(MeshNavigator.IsDoorExcludedFromAutoOpen(608U, 193611U));
+            Assert.False(MeshNavigator.IsDoorExcludedFromAutoOpen(608U, 191556U));
+            Assert.False(MeshNavigator.IsDoorExcludedFromAutoOpen(601U, 193611U));
+            Assert.False(MeshNavigator.IsDoorExcludedFromAutoOpen(0U, 193611U));
+        }
+
+        [Fact]
+        public void VioletHold_ArcaneBuffetAuraMatchIsScopedToSpellIdsOrVioletHoldName()
+        {
+            Assert.True(SquadTankBridge.IsArcaneBuffetMatch(608U, hasNormalId: true, hasHeroicId: false, hasName: false));
+            Assert.True(SquadTankBridge.IsArcaneBuffetMatch(608U, hasNormalId: false, hasHeroicId: true, hasName: false));
+            Assert.True(SquadTankBridge.IsArcaneBuffetMatch(608U, hasNormalId: false, hasHeroicId: false, hasName: true));
+            Assert.False(SquadTankBridge.IsArcaneBuffetMatch(601U, hasNormalId: false, hasHeroicId: false, hasName: true));
+            Assert.False(SquadTankBridge.IsArcaneBuffetMatch(608U, hasNormalId: false, hasHeroicId: false, hasName: false));
+        }
+
+        [Fact]
+        public void XevozzKiteTracker_PullsToStartKitesOnNewSphereAndReversesOnlyAfterArrival()
+        {
+            var tracker = new SquadTankBridge.XevozzKiteTracker();
+            var waypoints = SquadTankBridge.XevozzKiteWaypoints;
+            var empty = Array.Empty<(ulong Guid, WoWPoint Location)>();
+
+            Assert.True(tracker.TryUpdateTankTarget(new WoWPoint(1905.5f, 814.6f, 38.8f), empty, 1000L, out WoWPoint pullDest, out bool pullKiting, out bool pullSkipAvoid));
+            Assert.Equal(waypoints[0], pullDest);
+            Assert.False(pullKiting);
+            Assert.True(pullSkipAvoid);
+
+            Assert.False(tracker.TryUpdateTankTarget(waypoints[0], empty, 2000L, out _, out bool holdKiting, out bool holdSkipAvoid));
+            Assert.False(holdKiting);
+            Assert.False(holdSkipAvoid);
+
+            var wave1 = new[] { (101UL, new WoWPoint(1908f, 825f, 38.7f)) };
+            Assert.True(tracker.TryUpdateTankTarget(waypoints[0], wave1, 2500L, out WoWPoint step1, out bool kiting1, out bool skip1));
+            Assert.True(kiting1);
+            Assert.True(skip1);
+            Assert.Equal(waypoints.Length - 1, tracker.TargetAnchorIndex);
+            Assert.Equal(waypoints[1], step1);
+
+            var midWave = new[] { (101UL, waypoints[2]), (102UL, waypoints[4]) };
+            Assert.True(tracker.TryUpdateTankTarget(waypoints[3], midWave, 5000L, out WoWPoint midStep, out bool kitingMid, out bool skipMid));
+            Assert.True(kitingMid);
+            Assert.True(skipMid);
+            Assert.Equal(waypoints.Length - 1, tracker.TargetAnchorIndex);
+            Assert.Equal(waypoints[4], midStep);
+
+            Assert.False(tracker.TryUpdateTankTarget(waypoints[^1], midWave, 9000L, out _, out bool arrivedKiting, out _));
+            Assert.False(arrivedKiting);
+            Assert.False(tracker.TryUpdateTankTarget(waypoints[^1], midWave, 9500L, out _, out _, out _));
+
+            var wave2 = new[] { (103UL, new WoWPoint(1910f, 758f, 47.8f)) };
+            Assert.True(tracker.TryUpdateTankTarget(waypoints[^1], wave2, 10000L, out WoWPoint returnStep, out bool returning, out bool returnSkip));
+            Assert.True(returning);
+            Assert.True(returnSkip);
+            Assert.Equal(0, tracker.TargetAnchorIndex);
+            Assert.Equal(waypoints[^2], returnStep);
+
+            tracker.Reset();
+            Assert.Equal(0, tracker.TargetAnchorIndex);
+            Assert.Equal(0, tracker.WaypointIndex);
+            Assert.False(tracker.IsKiting);
+        }
+
+        [Fact]
+        public void XevozzKiteTracker_TriggersOnCloseSphereAfterCooldownAndSkipsFailedWaypoint()
+        {
+            var tracker = new SquadTankBridge.XevozzKiteTracker();
+            var waypoints = SquadTankBridge.XevozzKiteWaypoints;
+            var farSphere = new[] { (201UL, new WoWPoint(1880f, 800f, 38.4f)) };
+
+            Assert.False(tracker.TryUpdateTankTarget(waypoints[0], farSphere, 1000L, out _, out _, out _));
+            var closeSphere = new[] { (201UL, new WoWPoint(1915.66f, 833f, 39.44f)) };
+            Assert.False(tracker.TryUpdateTankTarget(waypoints[0], closeSphere, 2500L, out _, out _, out _));
+            Assert.True(tracker.TryUpdateTankTarget(waypoints[0], closeSphere, 3000L, out WoWPoint dest, out bool isKiting, out _));
+            Assert.True(isKiting);
+            Assert.Equal(waypoints[1], dest);
+
+            Assert.True(tracker.TryHandleMoveFailure());
+            Assert.Equal(2, tracker.WaypointIndex);
+        }
+
+        [Fact]
+        public void XevozzRangedPositioning_StaysAheadOfPathWithinRangeAndLetsSafeHealerCast()
+        {
+            var waypoints = SquadTankBridge.XevozzKiteWaypoints;
+            var corner = new WoWPoint(1950.33f, 780.88f, 52.37f);
+            var northSphere = new[] { waypoints[0] };
+
+            Assert.True(SquadTankBridge.TrySelectXevozzRangedDestination(
+                isHealer: false,
+                isMeleeDps: false,
+                meLocation: waypoints[1],
+                tankLocation: waypoints[2],
+                hasTankLos: true,
+                sphereLocations: northSphere,
+                out WoWPoint dpsDest,
+                out bool dpsUrgent));
+            Assert.True(dpsUrgent);
+            Assert.True(dpsDest.Distance(waypoints[2]) <= SquadTankBridge.XevozzRangedMaxTankDistance);
+            Assert.True(dpsDest.Distance(northSphere[0]) >= SquadTankBridge.XevozzSphereAvoidRadius + 0.5f);
+            Assert.True(dpsDest.Distance(corner) > 10f);
+
+            var farSphere = new[] { new WoWPoint(1880f, 845f, 38.6f) };
+            Assert.False(SquadTankBridge.TrySelectXevozzRangedDestination(
+                isHealer: true,
+                isMeleeDps: false,
+                meLocation: waypoints[4],
+                tankLocation: waypoints[3],
+                hasTankLos: true,
+                sphereLocations: farSphere,
+                out _,
+                out bool healerUrgent));
+            Assert.False(healerUrgent);
+
+            Assert.True(SquadTankBridge.TrySelectXevozzRangedDestination(
+                isHealer: true,
+                isMeleeDps: false,
+                meLocation: waypoints[0],
+                tankLocation: waypoints[8],
+                hasTankLos: false,
+                sphereLocations: farSphere,
+                out WoWPoint healerCatchup,
+                out bool catchupUrgent));
+            Assert.False(catchupUrgent);
+            Assert.True(healerCatchup.Distance(waypoints[8]) <= SquadTankBridge.XevozzRangedMaxTankDistance);
+        }
+
+        [Fact]
+        public void XevozzMeleeDps_StaysInMeleeWithoutSphereAndStillEscapesNearbySphere()
+        {
+            var waypoints = SquadTankBridge.XevozzKiteWaypoints;
+            var farSphere = new[] { new WoWPoint(1880f, 845f, 38.6f) };
+            Assert.False(SquadTankBridge.TrySelectXevozzRangedDestination(
+                isHealer: false,
+                isMeleeDps: true,
+                meLocation: waypoints[0],
+                tankLocation: waypoints[2],
+                hasTankLos: false,
+                sphereLocations: farSphere,
+                out _,
+                out bool safeUrgent));
+            Assert.False(safeUrgent);
+
+            var northSphere = new[] { waypoints[0] };
+            Assert.True(SquadTankBridge.TrySelectXevozzRangedDestination(
+                isHealer: false,
+                isMeleeDps: true,
+                meLocation: waypoints[1],
+                tankLocation: waypoints[2],
+                hasTankLos: true,
+                sphereLocations: northSphere,
+                out WoWPoint meleeEscape,
+                out bool meleeUrgent));
+            Assert.True(meleeUrgent);
+            Assert.True(meleeEscape.Distance(northSphere[0]) >= SquadTankBridge.XevozzSphereAvoidRadius + 0.5f);
+        }
+
+        [Fact]
+        public void XevozzTankMoveLease_IsScopedToVioletHoldExpiresAndClears()
+        {
+            SquadTankBridge.MarkXevozzTankMoveActive(1000L);
+            Assert.True(SquadTankBridge.IsXevozzTankMoveActive(608U, 1000L));
+            Assert.True(SquadTankBridge.IsXevozzTankMoveActive(608U, 1499L));
+            Assert.False(SquadTankBridge.IsXevozzTankMoveActive(608U, 1500L));
+            Assert.False(SquadTankBridge.IsXevozzTankMoveActive(601U, 1200L));
+            SquadTankBridge.ClearXevozzTankMoveActive();
+            Assert.False(SquadTankBridge.IsXevozzTankMoveActive(608U, 1200L));
+        }
+
+        [Fact]
+        public void XevozzRangedPositioning_AvoidsUnsafeDestinationWhenOutOfRangeAndRejectsCrossingPath()
+        {
+            var waypoints = SquadTankBridge.XevozzKiteWaypoints;
+            var sphereAtWp1 = new[] { waypoints[1] };
+
+            Assert.True(SquadTankBridge.TrySelectXevozzRangedDestination(
+                isHealer: false,
+                isMeleeDps: false,
+                meLocation: waypoints[8],
+                tankLocation: waypoints[0],
+                hasTankLos: false,
+                sphereLocations: sphereAtWp1,
+                out WoWPoint recoveryDest,
+                out bool recoveryUrgent));
+            Assert.False(recoveryUrgent);
+            Assert.True(recoveryDest.Distance(sphereAtWp1[0]) >= SquadTankBridge.XevozzSphereAvoidRadius + 0.5f);
+            Assert.True(recoveryDest.Distance(waypoints[0]) <= SquadTankBridge.XevozzRangedMaxTankDistance);
+
+            Assert.False(SquadTankBridge.IsXevozzPathSafeFromSpheres(
+                waypoints[0],
+                new[] { waypoints[1], waypoints[2], waypoints[3] },
+                sphereAtWp1));
+            Assert.False(SquadTankBridge.IsXevozzPathSafeFromSpheres(
+                new WoWPoint(1900f, 780f, 52.4f),
+                new[] { new WoWPoint(1950f, 780f, 52.4f) },
+                new[] { new WoWPoint(1925f, 780f, 52.4f) }));
+            Assert.True(SquadTankBridge.IsXevozzPathSafeFromSpheres(
+                waypoints[4],
+                new[] { waypoints[5], waypoints[6] },
+                new[] { waypoints[0] }));
+
+            Assert.True(SquadTankBridge.TrySelectXevozzRangedDestination(
+                isHealer: true,
+                isMeleeDps: false,
+                meLocation: waypoints[2],
+                tankLocation: waypoints[0],
+                hasTankLos: false,
+                sphereLocations: Array.Empty<WoWPoint>(),
+                out WoWPoint losFallbackDest,
+                out bool losFallbackUrgent));
+            Assert.False(losFallbackUrgent);
+            Assert.Equal(waypoints[0], losFallbackDest);
+
+            var midRecovery = new WoWPoint(
+                waypoints[2].X + (waypoints[0].X - waypoints[2].X) * 0.3f,
+                waypoints[2].Y + (waypoints[0].Y - waypoints[2].Y) * 0.3f,
+                waypoints[2].Z + (waypoints[0].Z - waypoints[2].Z) * 0.3f);
+            Assert.True(SquadTankBridge.TrySelectXevozzRangedDestination(
+                isHealer: true,
+                isMeleeDps: false,
+                meLocation: midRecovery,
+                tankLocation: waypoints[0],
+                hasTankLos: false,
+                sphereLocations: Array.Empty<WoWPoint>(),
+                out WoWPoint losStableDest,
+                out bool losStableUrgent));
+            Assert.False(losStableUrgent);
+            Assert.Equal(waypoints[0], losStableDest);
+        }
+
+        [Fact]
+        public void XevozzCastStop_ThrottlesRequestsAndClearsWhenCastFinishes()
+        {
+            int stops = 0;
+            long last = 0L;
+            Assert.False(SquadTankBridge.PrepareXevozzCastStop(true, 1000L, () => stops++, ref last));
+            Assert.Equal(1, stops);
+            Assert.False(SquadTankBridge.PrepareXevozzCastStop(true, 1100L, () => stops++, ref last));
+            Assert.Equal(1, stops);
+            Assert.False(SquadTankBridge.PrepareXevozzCastStop(true, 1250L, () => stops++, ref last));
+            Assert.Equal(2, stops);
+            Assert.True(SquadTankBridge.PrepareXevozzCastStop(false, 1300L, () => stops++, ref last));
+            Assert.Equal(2, stops);
+            Assert.Equal(0L, last);
+        }
+
+        [Fact]
+        public void PartyGrind_ScriptControlledPositionEncounterTargetsOnlyXevozzInVioletHold()
+        {
+            Assert.True(PartyGrindBot.IsScriptControlledPositionEncounter(true, 608U, 29266U));
+            Assert.False(PartyGrindBot.IsScriptControlledPositionEncounter(true, 608U, 29313U));
+            Assert.False(PartyGrindBot.IsScriptControlledPositionEncounter(true, 608U, 31134U));
+            Assert.False(PartyGrindBot.IsScriptControlledPositionEncounter(true, 576U, 29266U));
+            Assert.False(PartyGrindBot.IsScriptControlledPositionEncounter(false, 608U, 29266U));
+            Assert.False(PartyGrindBot.ShouldSuppressEncounterScriptForHealer(
+                SquadRole.Healer, true, 608U, 31134U, false, hasAnyHealCandidate: true, hasEmergencyHealCandidate: true, distanceToBoss: 20f, healerNeedsBossMechanic: true));
+        }
+
+        [Fact]
+        public void VioletHold_XevozzScriptsUseKiteTrackerAndKeepSphereTargetFilter()
+        {
+            string scriptDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Dungeon Scripts", "Wrath of the Lich King");
+            foreach (var fileName in new[] { "Violet Hold.cs", "Violet Hold Heroic.cs" })
+            {
+                string source = System.IO.File.ReadAllText(System.IO.Path.Combine(scriptDir, fileName));
+                Assert.Contains("ret.Entry == 29271", source);
+                Assert.Contains("XevozzKiteTracker", source);
+                Assert.Contains("TrySelectXevozzRangedDestination", source);
+                Assert.Contains("PrepareXevozzCastStop", source);
+                Assert.Contains("MarkXevozzTankMoveActive", source);
+                Assert.Contains("ClearXevozzTankMoveActive", source);
+                Assert.Contains("IsDungeonModeActive", source);
+                Assert.Contains("ComputeRawPath", source);
+                Assert.Contains("GetRemainingNavPath", source);
+                Assert.Contains("lastRangedDest", source);
+                Assert.Contains("IsXevozzPathSafeFromSpheres", source);
+                Assert.Contains("me.IsMelee()", source);
+                Assert.DoesNotContain("new WoWPoint(1937.878, 793.6298, 52.41381)", source);
+            }
         }
     }
 }
