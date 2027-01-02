@@ -1079,11 +1079,17 @@ namespace Styx.Logic.Pathing
 			return true;
 		}
 
+		internal static bool IsDoorExcludedFromAutoOpen(uint mapId, uint entry) =>
+			mapId == 608U && entry == 193611U;
+
 		private bool IsOpenableDoor(WoWGameObject go, LocalPlayer me)
 		{
 			try
 			{
 				if (go.SubType != WoWGameObjectType.Door)
+					return false;
+
+				if (IsDoorExcludedFromAutoOpen(me.MapId, go.Entry))
 					return false;
 
 				if (go.State != WoWGameObjectState.Ready)

@@ -113,11 +113,12 @@ namespace Singular.Helpers
         private static long _lastUsedConsumableUtcMs;
         private static readonly Dictionary<uint, long> LastEntryUseUtcMs = new();
         private const long PerEntryUseBackoffMs = 5000L;
+        private const long TrinketUseBackoffMs = 1500L;
 
-        private static bool IsEntryOnLocalBackoff(uint entry)
+        private static bool IsEntryOnLocalBackoff(uint entry, long backoffMs = PerEntryUseBackoffMs)
         {
             return LastEntryUseUtcMs.TryGetValue(entry, out long lastMs) &&
-                   Environment.TickCount64 - lastMs < PerEntryUseBackoffMs;
+                   Environment.TickCount64 - lastMs < backoffMs;
         }
 
         private static string ReadRawCooldownSummary(uint entry)
@@ -276,7 +277,7 @@ namespace Singular.Helpers
             WoWItem item = firstSlot ? StyxWoW.Me.Inventory.Equipped.Trinket1 : StyxWoW.Me.Inventory.Equipped.Trinket2;
             //int percent = firstSlot ? SingularSettings.Instance.FirstTrinketUseAtPercent : SingularSettings.Instance.SecondTrinketUseAtPercent;
 
-            if (item == null)
+            if (item == null || IsEntryOnLocalBackoff(item.Entry, TrinketUseBackoffMs))
             {
                 return false;
             }
@@ -314,6 +315,7 @@ namespace Singular.Helpers
 
             if (useIt)
             {
+                LastEntryUseUtcMs[item.Entry] = Environment.TickCount64;
                 Logger.Write("Popping trinket " + item.Name);
                 item.Use();
                 return true;

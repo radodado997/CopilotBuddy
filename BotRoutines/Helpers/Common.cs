@@ -14,10 +14,27 @@ namespace Singular.Helpers
 {
     internal static class Common
     {
+        private static bool ShouldSkipPetSwapDuringOffTargetDot()
+        {
+            if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.Active)
+                return false;
+            var me = StyxWoW.Me;
+            if (me == null || !me.GotAlivePet || me.Pet == null)
+                return false;
+            var leader = Styx.PartyGrind.SquadContext.GetLeaderStateSnapshot();
+            ulong focusGuid = leader?.FocusTargetGuid ?? 0UL;
+            return focusGuid != 0UL &&
+                   me.Pet.CurrentTargetGuid == focusGuid &&
+                   me.CurrentTargetGuid != focusGuid &&
+                   CopilotBuddy.Bots.PartyGrind.Logic.SquadPetGuard.CanAttack(me.Pet.CurrentTarget);
+        }
+
         private static Composite CreateSendPetAttack()
         {
             return new Decorator(
-                ret => StyxWoW.Me.GotAlivePet && (StyxWoW.Me.Pet.CurrentTarget == null || StyxWoW.Me.Pet.CurrentTarget != StyxWoW.Me.CurrentTarget),
+                ret => StyxWoW.Me.GotAlivePet &&
+                       (StyxWoW.Me.Pet.CurrentTarget == null || StyxWoW.Me.Pet.CurrentTarget != StyxWoW.Me.CurrentTarget) &&
+                       !ShouldSkipPetSwapDuringOffTargetDot(),
                 new Action(
                     delegate
                     {

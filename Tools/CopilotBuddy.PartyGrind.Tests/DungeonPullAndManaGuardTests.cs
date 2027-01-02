@@ -709,6 +709,7 @@ namespace CopilotBuddy.PartyGrind.Tests
         public void Dispose()
         {
             SquadTankBridge.ResetPullStateForTests();
+            SquadContext.TryConsumeSkipBossRequest(out _);
         }
 
         [Fact]
@@ -1226,6 +1227,513 @@ namespace CopilotBuddy.PartyGrind.Tests
 
             Assert.True(SquadDungeonService.HasTrashOnPolylineStep(
                 start, path, stepOnReturnLeg, new[] { trashAtTurn }, clearance: 10f));
+        }
+
+        [Fact]
+        public void EnemyHealerAdd_PrioritizesDpsAndCloseTankInterruptWithoutPullingDistantClerics()
+        {
+            Assert.True(SquadTankBridge.IsEnemyHealerUnitName("Alliance Cleric"));
+            Assert.True(SquadTankBridge.IsEnemyHealerUnitName("Horde Cleric"));
+            Assert.False(SquadTankBridge.IsEnemyHealerUnitName("Alliance Berserker"));
+            Assert.True(SquadTankBridge.IsEnemyCastingHealSpell("Flash Heal"));
+            Assert.False(SquadTankBridge.IsEnemyCastingHealSpell("Whirlwind"));
+
+            Assert.True(SquadTankBridge.ShouldPrioritizeEnemyHealerForDps(false, true, true, false));
+            Assert.True(SquadTankBridge.ShouldPrioritizeEnemyHealerForDps(false, true, false, true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeEnemyHealerForDps(true, true, true, true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeEnemyHealerForDps(false, false, true, true));
+
+            Assert.True(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(false, true, false, true, 26f, true));
+            Assert.True(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(false, true, true, false, 15f, true));
+            Assert.True(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(false, true, true, false, 22f, true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(false, true, true, false, 24f, true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(false, true, true, true, 32f, true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(true, true, true, true, 5f, true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(false, true, true, false, 24f, true, isCurrentFocus: false));
+            Assert.True(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(false, true, true, false, 24f, true, isCurrentFocus: true));
+            Assert.True(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(false, true, true, false, 35f, true, isCurrentFocus: true));
+            Assert.False(SquadTankBridge.ShouldPrioritizeEnemyHealerForTank(false, true, true, false, 37f, true, isCurrentFocus: true));
+            Assert.False(SquadTankBridge.IsEnemyHealerConnectedToSquad(false, false, false, false, false));
+            Assert.False(SquadTankBridge.IsEnemyHealerConnectedToSquad(false, true, false, false, true));
+            Assert.True(SquadTankBridge.IsEnemyHealerConnectedToSquad(true, false, false, false, false));
+            Assert.True(SquadTankBridge.IsEnemyHealerConnectedToSquad(false, false, true, false, false));
+            Assert.True(SquadTankBridge.IsEnemyHealerConnectedToSquad(false, false, false, true, false));
+            Assert.True(SquadTankBridge.IsEnemyHealerConnectedToSquad(false, false, false, false, true));
+            Assert.True(SquadTankBridge.IsEnemyHealerConnectedToSquad(true, true, false, false, false));
+            Assert.True(SquadTankBridge.ShouldIncludeEngagedEnemyHealer(true, true, true, 40f));
+            Assert.False(SquadTankBridge.ShouldIncludeEngagedEnemyHealer(true, true, false, 40f));
+            Assert.False(SquadTankBridge.ShouldIncludeEngagedEnemyHealer(false, true, true, 40f));
+            Assert.False(SquadTankBridge.ShouldIncludeEngagedEnemyHealer(true, false, true, 40f));
+            Assert.False(SquadTankBridge.ShouldIncludeEngagedEnemyHealer(true, true, true, 65f));
+        }
+
+        [Fact]
+        public void CombatFocus_EnemyHealerPreemptsBossAndHoldsAgainstBossUntilTrapOverrides()
+        {
+            long t = 20_000L;
+            Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 100UL,
+                candidateFocusGuid: 200UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: true,
+                focusChangedUtcMs: t,
+                nowUtcMs: t + 128_000L,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: false,
+                candidateIsPriorityTarget: false,
+                currentIsPriorityTarget: false,
+                candidateIsEnemyHealer: true,
+                currentIsEnemyHealer: false));
+
+            Assert.True(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 200UL,
+                candidateFocusGuid: 100UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: true,
+                currentIsBoss: false,
+                focusChangedUtcMs: t,
+                nowUtcMs: t + 5_000L,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: false,
+                candidateIsPriorityTarget: false,
+                currentIsPriorityTarget: false,
+                candidateIsEnemyHealer: false,
+                currentIsEnemyHealer: true));
+
+            Assert.True(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 200UL,
+                candidateFocusGuid: 201UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs: t,
+                nowUtcMs: t + 30_000L,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: false,
+                candidateIsPriorityTarget: false,
+                currentIsPriorityTarget: false,
+                candidateIsEnemyHealer: true,
+                currentIsEnemyHealer: true));
+
+            Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 200UL,
+                candidateFocusGuid: 201UL,
+                currentFocusActiveInCombat: false,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: false,
+                focusChangedUtcMs: t,
+                nowUtcMs: t + 30_000L,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: false,
+                candidateIsPriorityTarget: false,
+                currentIsPriorityTarget: false,
+                candidateIsEnemyHealer: true,
+                currentIsEnemyHealer: true));
+
+            Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 200UL,
+                candidateFocusGuid: 300UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: true,
+                currentIsBoss: false,
+                focusChangedUtcMs: t,
+                nowUtcMs: t + 5_000L,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: false,
+                candidateIsPriorityTarget: false,
+                currentIsPriorityTarget: false,
+                candidateIsEnemyHealer: false,
+                currentIsEnemyHealer: false));
+
+            Assert.True(PartyGrindBot.ShouldRetainCombatFocus(
+                currentFocusGuid: 100UL,
+                candidateFocusGuid: 400UL,
+                currentFocusActiveInCombat: true,
+                candidateTargetsHealer: false,
+                currentTargetsHealer: false,
+                candidateIsBoss: false,
+                currentIsBoss: true,
+                focusChangedUtcMs: t,
+                nowUtcMs: t + 10_000L,
+                candidateIsDeprioritizedFrayer: false,
+                currentIsDeprioritizedFrayer: false,
+                candidateIsPriorityTarget: false,
+                currentIsPriorityTarget: false,
+                candidateIsEnemyHealer: false,
+                currentIsEnemyHealer: false));
+        }
+
+        [Fact]
+        public void ShouldSuppressUnsafeTankStopForRejoinOrMelee_AllowsSafeRetreatToHealerOrCloseMelee()
+        {
+            var idle = new[] { new WoWPoint(450f, 175f, -35f) };
+            var tankFar = new WoWPoint(460f, 175f, -35f);
+            var healer = new WoWPoint(425f, 178f, -35f);
+            var towardHealer = new WoWPoint(440f, 178f, -35f);
+            var towardIdle = new WoWPoint(455f, 175f, -35f);
+            Assert.False(SquadTankBridge.ShouldSuppressUnsafeTankStopForRejoinOrMelee(
+                tankFar, towardHealer, true, false, WoWPoint.Zero, 5f, true, healer, idle, 25f));
+            Assert.True(SquadTankBridge.ShouldSuppressUnsafeTankStopForRejoinOrMelee(
+                tankFar, towardHealer, true, false, WoWPoint.Zero, 5f, true, healer, new[] { new WoWPoint(475f, 175f, -35f) }, 25f));
+            Assert.False(SquadTankBridge.ShouldSuppressUnsafeTankStopForRejoinOrMelee(
+                tankFar, towardIdle, true, false, WoWPoint.Zero, 5f, true, healer, new[] { new WoWPoint(456f, 175f, -35f) }, 25f));
+            Assert.True(SquadTankBridge.ShouldSuppressUnsafeTankStopForRejoinOrMelee(
+                new WoWPoint(420f, 178f, -35f),
+                new WoWPoint(424f, 178f, -35f),
+                true,
+                true,
+                new WoWPoint(426f, 178f, -35f),
+                5f,
+                true,
+                new WoWPoint(418f, 178f, -35f),
+                new[] { new WoWPoint(460f, 178f, -35f) },
+                18f));
+            var midIdle = new[] { new WoWPoint(130f, 100f, 10f) };
+            Assert.False(SquadTankBridge.ShouldSuppressUnsafeTankStopForRejoinOrMelee(
+                new WoWPoint(100f, 100f, 10f),
+                new WoWPoint(160f, 100f, 10f),
+                true,
+                false,
+                WoWPoint.Zero,
+                5f,
+                true,
+                new WoWPoint(160f, 100f, 10f),
+                midIdle,
+                25f));
+            Assert.True(SquadTankBridge.ShouldSuppressUnsafeTankStopForRejoinOrMelee(
+                new WoWPoint(100f, 100f, 10f),
+                new WoWPoint(160f, 100f, 10f),
+                true,
+                false,
+                WoWPoint.Zero,
+                5f,
+                true,
+                new WoWPoint(160f, 100f, 10f),
+                midIdle,
+                25f,
+                new[] { new WoWPoint(130f, 160f, 10f), new WoWPoint(160f, 100f, 10f) }));
+        }
+
+        [Fact]
+        public void VerticalDrop_RejectsSteepChasmWhileAllowingGentleRamps()
+        {
+            var start = new WoWPoint(632f, -71f, -12.6f);
+            Assert.False(SquadTankBridge.HasUnsafeVerticalDrop(start, new[] { new WoWPoint(635f, -50f, -16.6f), new WoWPoint(635f, -20f, -22.0f) }));
+            Assert.True(SquadTankBridge.HasUnsafeVerticalDrop(start, new[] { new WoWPoint(630f, -74f, -21.0f) }));
+            Assert.True(SquadTankBridge.HasUnsafeVerticalDrop(start, new[] { new WoWPoint(632f, -75f, -13.0f), new WoWPoint(625f, -89f, -58.0f) }));
+            Assert.False(SquadTankBridge.HasUnsafeVerticalDrop(start, Array.Empty<WoWPoint>()));
+        }
+
+        [Fact]
+        public void PreservedDungeonRoute_ResolvesForwardAndReverseWaypointsAndRejectsDisconnectedEndpoints()
+        {
+            var route = new List<SquadBreadcrumb>
+            {
+                new SquadBreadcrumb { MapId = 576U, X = 145f, Y = -10f, Z = -16f },
+                new SquadBreadcrumb { MapId = 576U, X = 350f, Y = 50f, Z = -16f },
+                new SquadBreadcrumb { MapId = 576U, X = 505f, Y = 88f, Z = -16f },
+                new SquadBreadcrumb { MapId = 576U, X = 633f, Y = -2f, Z = -6f },
+                new SquadBreadcrumb { MapId = 576U, X = 632f, Y = -72f, Z = -13f }
+            };
+
+            WoWPoint? forward = SquadCoordinatorService.ResolvePreservedRouteNextPoint(
+                route, new WoWPoint(145f, -10f, -16f), new WoWPoint(632f, -72f, -13f), 576U);
+            Assert.NotNull(forward);
+            Assert.Equal(350f, forward!.Value.X, 1);
+
+            WoWPoint? reverse = SquadCoordinatorService.ResolvePreservedRouteNextPoint(
+                route, new WoWPoint(632f, -72f, -13f), new WoWPoint(145f, -10f, -16f), 576U);
+            Assert.NotNull(reverse);
+            Assert.Equal(633f, reverse!.Value.X, 1);
+
+            Assert.Null(SquadCoordinatorService.ResolvePreservedRouteNextPoint(
+                route, new WoWPoint(145f, -10f, -16f), new WoWPoint(999f, 999f, -13f), 576U));
+            Assert.Null(SquadCoordinatorService.ResolvePreservedRouteNextPoint(
+                route, new WoWPoint(145f, -10f, -16f), new WoWPoint(632f, -72f, -13f), 608U));
+        }
+
+        [Fact]
+        public void DungeonEntranceRegroup_TransitionsOutToInToIdleOnlyWhenOutOfCombatAndLfg()
+        {
+            var blockedWalkIn = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.Idle, 0L, 0L, 50_000L, true, SquadDungeonEntryMode.WalkInPortalFarm,
+                false, false, false, false, true, "stuck", false, false, true);
+            Assert.Equal(SquadDungeonRegroupPhase.Idle, blockedWalkIn.NextPhase);
+
+            var blockedCombat = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.Idle, 0L, 0L, 50_000L, true, SquadDungeonEntryMode.LfgRandomHeroic,
+                false, true, false, false, true, "stuck", false, false, true);
+            Assert.Equal(SquadDungeonRegroupPhase.Idle, blockedCombat.NextPhase);
+
+            var startOut = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.Idle, 0L, 0L, 50_000L, true, SquadDungeonEntryMode.LfgRandomHeroic,
+                false, false, false, false, true, "backtrack-blocked-20s", false, false, true);
+            Assert.Equal(SquadDungeonRegroupPhase.TeleportingOut, startOut.NextPhase);
+
+            var switchIn = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.TeleportingOut, 50_000L, 0L, 55_000L, true, SquadDungeonEntryMode.LfgRandomHeroic,
+                false, false, false, false, false, "backtrack-blocked-20s", true, false, false);
+            Assert.Equal(SquadDungeonRegroupPhase.TeleportingIn, switchIn.NextPhase);
+            Assert.True(switchIn.ClearRoutes);
+
+            var holdOutIncomplete = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.TeleportingOut, 50_000L, 0L, 55_000L, true, SquadDungeonEntryMode.LfgRandomHeroic,
+                false, false, false, true, false, "backtrack-blocked-20s", true, false, false);
+            Assert.Equal(SquadDungeonRegroupPhase.TeleportingOut, holdOutIncomplete.NextPhase);
+
+            var holdInIncomplete = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.TeleportingIn, 55_000L, 0L, 60_000L, true, SquadDungeonEntryMode.LfgRandomHeroic,
+                false, false, false, true, false, "backtrack-blocked-20s", false, true, true);
+            Assert.Equal(SquadDungeonRegroupPhase.TeleportingIn, holdInIncomplete.NextPhase);
+
+            var done = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.TeleportingIn, 55_000L, 0L, 60_000L, true, SquadDungeonEntryMode.LfgRandomHeroic,
+                false, false, false, false, false, "backtrack-blocked-20s", false, true, true);
+            Assert.Equal(SquadDungeonRegroupPhase.Idle, done.NextPhase);
+            Assert.True(done.SetCooldown);
+
+            var timedOut = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.TeleportingOut, 50_000L, 0L, 50_000L + SquadCoordinatorService.DungeonRegroupPhaseTimeoutMs,
+                true, SquadDungeonEntryMode.LfgRandomHeroic, false, false, false, false, false, "stuck", false, false, true);
+            Assert.Equal(SquadDungeonRegroupPhase.Idle, timedOut.NextPhase);
+            Assert.True(timedOut.SetCooldown);
+
+            var interruptedByCombat = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.TeleportingOut, 50_000L, 0L, 52_000L,
+                true, SquadDungeonEntryMode.LfgRandomHeroic, false, true, false, false, false, "stuck", false, false, true);
+            Assert.Equal(SquadDungeonRegroupPhase.Idle, interruptedByCombat.NextPhase);
+            Assert.True(interruptedByCombat.SetCooldown);
+
+            var interruptedByDeath = SquadCoordinatorService.EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase.TeleportingIn, 55_000L, 0L, 57_000L,
+                true, SquadDungeonEntryMode.LfgRandomHeroic, false, false, true, false, false, "stuck", false, false, false);
+            Assert.Equal(SquadDungeonRegroupPhase.Idle, interruptedByDeath.NextPhase);
+            Assert.True(interruptedByDeath.SetCooldown);
+
+            Assert.False(SquadDungeonService.ShouldTeleportIntoLfgPartyOutsideDungeon(
+                "lfgparty", false, false, global::Bots.DungeonBuddy.Enums.CompleteReason.None, false, SquadDungeonRegroupPhase.TeleportingOut));
+            Assert.True(SquadDungeonService.ShouldTeleportIntoLfgPartyOutsideDungeon(
+                "lfgparty", false, false, global::Bots.DungeonBuddy.Enums.CompleteReason.None, false, SquadDungeonRegroupPhase.TeleportingIn));
+        }
+
+        [Fact]
+        public void PriestHealPriority_ShieldsAndRenewsEarlierAboveTwoTankAttackersAndPrefersGreaterHealOverNonCriticalFlash()
+        {
+            Func<string, bool> always = _ => true;
+            Func<string, bool> none = _ => false;
+
+            var crit = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 30.0, true, true, false, 1, 1, false, a => a == "Guardian Spirit", always, always, 80.0, 4);
+            Assert.Equal("Flash Heal", crit.SpellName);
+
+            var gs = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 30.0, true, true, false, 1, 1, false, none, always, always, 80.0, 4);
+            Assert.Equal("Guardian Spirit", gs.SpellName);
+
+            var pwsHighLoad = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 90.0, true, true, false, 1, 1, false, none, always, always, 80.0, 3);
+            Assert.Equal("Power Word: Shield", pwsHighLoad.SpellName);
+
+            var ghOverFlash = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 48.0, true, true, false, 1, 1, true, _ => true, always, always, 80.0, 1);
+            Assert.Equal("Greater Heal", ghOverFlash.SpellName);
+
+            var renewHighLoad = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 96.0, true, true, false, 1, 1, true, a => a == "Prayer of Mending", always, always, 80.0, 3);
+            Assert.Equal("Renew", renewHighLoad.SpellName);
+
+            var noRenewLowLoad = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 96.0, true, true, false, 1, 1, true, a => a == "Prayer of Mending", always, always, 80.0, 2);
+            Assert.Null(noRenewLowLoad.SpellName);
+        }
+
+        [Fact]
+        public void SkipBoss_RequestConsumesAtomicallyAndBlocksLastOrFinalBoss()
+        {
+            SquadContext.RequestSkipBoss(26731U);
+            Assert.True(SquadContext.TryConsumeSkipBossRequest(out uint consumed));
+            Assert.Equal(26731U, consumed);
+            Assert.False(SquadContext.TryConsumeSkipBossRequest(out uint second));
+            Assert.Equal(0U, second);
+
+            SquadContext.RequestSkipBoss(26763U);
+            SquadContext.Reset();
+            Assert.False(SquadContext.TryConsumeSkipBossRequest(out uint afterReset));
+            Assert.Equal(0U, afterReset);
+
+            var multiple = new uint[] { 26731U, 26763U, 26723U };
+            Assert.Equal(26731U, SquadDungeonService.ResolveBossEntryToSkip(26731U, 26731U, multiple, 26723U));
+            Assert.Equal(0U, SquadDungeonService.ResolveBossEntryToSkip(26723U, 26723U, multiple, 26723U));
+            Assert.Equal(0U, SquadDungeonService.ResolveBossEntryToSkip(26723U, 26723U, new uint[] { 26723U }, 26723U));
+            Assert.Equal(0U, SquadDungeonService.ResolveBossEntryToSkip(26763U, 26763U, new uint[] { 26763U }, 0U));
+            Assert.Equal(0U, SquadDungeonService.ResolveBossEntryToSkip(99999U, 26731U, multiple, 26723U));
+        }
+
+        [Fact]
+        public void NonClericHealCaster_DoesNotChurnActiveFocusWithinGraceWindow()
+        {
+            long t = 50_000L;
+            Assert.True(PartyGrindBot.ShouldRetainCombatFocus(
+                100UL, 200UL, true, false, false, false, false, t, t + 2_000L, false, false, false, false,
+                candidateIsEnemyHealer: true, currentIsEnemyHealer: false, candidateIsNamedEnemyHealer: false));
+            Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
+                100UL, 200UL, true, false, false, false, false, t, t + 5_500L, false, false, false, false,
+                candidateIsEnemyHealer: true, currentIsEnemyHealer: false, candidateIsNamedEnemyHealer: false));
+            Assert.False(PartyGrindBot.ShouldRetainCombatFocus(
+                100UL, 200UL, true, false, false, false, false, t, t + 1_000L, false, false, false, false,
+                candidateIsEnemyHealer: true, currentIsEnemyHealer: false, candidateIsNamedEnemyHealer: true));
+        }
+
+        [Fact]
+        public void KeristraszaFlankStandoff_AvoidsFrontalConeAndRespectsSafety()
+        {
+            var boss = new WoWPoint(285f, -5f, -16.5f);
+            var tank = new WoWPoint(281f, -5f, -16.5f);
+            Assert.Equal(0f, SquadFormationService.ComputeAngleFromTankAxisDegrees(new WoWPoint(261f, -5f, -16.5f), boss, tank), 1);
+            Assert.Equal(90f, SquadFormationService.ComputeAngleFromTankAxisDegrees(new WoWPoint(285f, 15f, -16.5f), boss, tank), 1);
+
+            WoWPoint slot0 = SquadFormationService.ComputeSideFlankStandoffPosition(boss, tank, 0f, 18f, 0, 3);
+            WoWPoint slot1 = SquadFormationService.ComputeSideFlankStandoffPosition(boss, tank, 0f, 18f, 1, 3);
+            Assert.True(SquadFormationService.ComputeAngleFromTankAxisDegrees(slot0, boss, tank) > 45f);
+            Assert.True(SquadFormationService.ComputeAngleFromTankAxisDegrees(slot1, boss, tank) > 45f);
+            Assert.True(slot0.Distance(boss) >= 15.5f && slot0.Distance(boss) <= 24.5f);
+            Assert.True(slot0.Distance(slot1) > 10f);
+
+            WoWPoint blocked = SquadFormationService.ComputeSideFlankStandoffPosition(boss, tank, 0f, 18f, 0, 3, isPointSafe: _ => false);
+            Assert.Equal(WoWPoint.Zero, blocked);
+
+            WoWPoint tankOnBoss = SquadFormationService.ComputeSideFlankStandoffPosition(boss, boss, 0f, 18f, 0, 3);
+            Assert.NotEqual(WoWPoint.Zero, tankOnBoss);
+            Assert.True(tankOnBoss.Distance(boss) >= 15.5f && tankOnBoss.Distance(boss) <= 24.5f);
+
+            WoWPoint rerouted = SquadFormationService.ComputeSideFlankStandoffPosition(
+                boss, tank, 0f, 18f, 0, 3, isRouteSafe: pt => pt.Distance(slot0) > 1f);
+            Assert.NotEqual(WoWPoint.Zero, rerouted);
+            Assert.True(rerouted.Distance(slot0) > 1f);
+            Assert.True(SquadFormationService.ComputeAngleFromTankAxisDegrees(rerouted, boss, tank) > 45f);
+
+            Assert.True(PartyGrindBot.IsFrontalBreathBoss(true, SquadTankBridge.NexusMapId, PartyGrindBot.KeristraszaEntry));
+            Assert.False(PartyGrindBot.IsFrontalBreathBoss(true, SquadTankBridge.NexusMapId, 26731U));
+            Assert.False(PartyGrindBot.IsFrontalBreathBoss(false, SquadTankBridge.NexusMapId, PartyGrindBot.KeristraszaEntry));
+        }
+
+        [Fact]
+        public void PriestHealPriority_Round5_KeepsRenewAboveGreaterHealUsesSerendipityAndStrengthensTankPws()
+        {
+            Func<string, bool> always = _ => true;
+
+            var renewBeforeGh = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 60.0, true, true, false, 1, 1, true, a => a == "Prayer of Mending", always, always, 80.0, 1, 0);
+            Assert.Equal("Renew", renewBeforeGh.SpellName);
+
+            var pwsAt82 = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 82.0, true, true, false, 1, 1, false, _ => false, always, always, 80.0, 1, 0);
+            Assert.Equal("Power Word: Shield", pwsAt82.SpellName);
+
+            var gsAt39 = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 39.0, true, true, false, 1, 1, true, a => a == "Renew" || a == "Prayer of Mending", always, always, 80.0, 1, 0);
+            Assert.Equal("Guardian Spirit", gsAt39.SpellName);
+
+            var critFlash = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 32.0, true, true, false, 1, 1, true, a => a == "Guardian Spirit" || a == "Prayer of Mending", always, always, 80.0, 1, 0);
+            Assert.Equal("Flash Heal", critFlash.SpellName);
+
+            var serendipityPoh = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 72.0, true, true, false, 2, 2, true, a => a == "Renew" || a == "Prayer of Mending", always, always, 80.0, 1, 2);
+            Assert.Equal("Prayer of Healing", serendipityPoh.SpellName);
+
+            var serendipityGh = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 83.0, true, true, false, 1, 1, true, a => a == "Renew" || a == "Prayer of Mending", always, always, 80.0, 1, 2);
+            Assert.Equal("Greater Heal", serendipityGh.SpellName);
+
+            var noSerendipityAt83 = SquadHealBridge.EvaluateClassHealSpell(
+                WoWClass.Priest, 83.0, true, true, false, 1, 1, true, a => a == "Renew" || a == "Prayer of Mending", always, always, 80.0, 1, 0);
+            Assert.Null(noSerendipityAt83.SpellName);
+        }
+
+        [Fact]
+        public void KeristraszaTangentialOrbitStep_ForcesMovementForFlankAndTankWithoutEnteringCone()
+        {
+            var boss = new WoWPoint(285f, -5f, -16.5f);
+            var tank = new WoWPoint(281f, -5f, -16.5f);
+            float refFacing = MathF.Atan2(tank.Y - boss.Y, tank.X - boss.X);
+            var onFlank = new WoWPoint(285f, 13f, -16.5f);
+
+            WoWPoint cwStep = SquadFormationService.ComputeTangentialOrbitStep(
+                onFlank, boss, refFacing, 18f, 7.5f, preferClockwise: true, isTank: false);
+            Assert.NotEqual(WoWPoint.Zero, cwStep);
+            Assert.True(cwStep.Distance(onFlank) >= 5.0f);
+            float cwAngle = SquadFormationService.ComputeAngleFromTankAxisDegrees(cwStep, boss, tank);
+            Assert.True(cwAngle >= 54.0f && cwAngle <= 126.0f);
+
+            WoWPoint ccwStep = SquadFormationService.ComputeTangentialOrbitStep(
+                onFlank, boss, refFacing, 18f, 7.5f, preferClockwise: false, isTank: false);
+            Assert.NotEqual(WoWPoint.Zero, ccwStep);
+            Assert.True(ccwStep.Distance(onFlank) >= 5.0f);
+            Assert.True(ccwStep.Distance(cwStep) >= 10.0f);
+
+            WoWPoint blockedFallback = SquadFormationService.ComputeTangentialOrbitStep(
+                onFlank, boss, refFacing, 18f, 7.5f, preferClockwise: true, isTank: false,
+                isRouteSafe: pt => pt.Distance(cwStep) > 1.0f);
+            Assert.NotEqual(WoWPoint.Zero, blockedFallback);
+            Assert.True(blockedFallback.Distance(onFlank) >= 4.0f);
+            Assert.True(blockedFallback.Distance(cwStep) > 1.0f);
+
+            WoWPoint allBlocked = SquadFormationService.ComputeTangentialOrbitStep(
+                onFlank, boss, refFacing, 18f, 7.5f, preferClockwise: true, isTank: false,
+                isRouteSafe: _ => false);
+            Assert.Equal(WoWPoint.Zero, allBlocked);
+
+            WoWPoint tankStep1 = SquadFormationService.ComputeTangentialOrbitStep(
+                tank, boss, refFacing, 4.5f, 5.5f, preferClockwise: false, isTank: true);
+            Assert.NotEqual(WoWPoint.Zero, tankStep1);
+            Assert.True(tankStep1.Distance(tank) >= 2.5f);
+            float tankAngle1 = SquadFormationService.ComputeAngleFromTankAxisDegrees(tankStep1, boss, tank);
+            Assert.True(tankAngle1 <= 30.0f);
+
+            WoWPoint tankStep2 = SquadFormationService.ComputeTangentialOrbitStep(
+                tankStep1, boss, refFacing, 4.5f, 5.5f, preferClockwise: false, isTank: true);
+            Assert.NotEqual(WoWPoint.Zero, tankStep2);
+            Assert.True(tankStep2.Distance(tankStep1) >= 4.0f);
+            float tankAngle2 = SquadFormationService.ComputeAngleFromTankAxisDegrees(tankStep2, boss, tank);
+            Assert.True(tankAngle2 <= 30.0f);
+
+            var farOut = new WoWPoint(boss.X - 31.0f, boss.Y + 8.8f, boss.Z);
+            WoWPoint farStep = SquadFormationService.ComputeTangentialOrbitStep(
+                farOut, boss, refFacing, 23f, 7.5f, preferClockwise: false, isTank: false);
+            Assert.NotEqual(WoWPoint.Zero, farStep);
+            Assert.True(farStep.Distance(farOut) >= 4.0f && farStep.Distance(farOut) <= 12.1f);
+
+            var coneGuardStart = new WoWPoint(boss.X + 18.354f, boss.Y + 26.213f, boss.Z);
+            WoWPoint coneGuarded = SquadFormationService.ComputeTangentialOrbitStep(
+                coneGuardStart, boss, 0f, 23f, 7.5f, preferClockwise: false, isTank: false,
+                isRouteSafe: pt => pt.Y - boss.Y < 16f);
+            Assert.Equal(WoWPoint.Zero, coneGuarded);
+        }
+
+        [Fact]
+        public void ShouldAttemptColdDodge_RespectsImmobilizeAndJumpGraceWindow()
+        {
+            Assert.False(SquadFormationService.ShouldAttemptColdDodge(5, isImmobilized: true, jumpGraceElapsedMs: 5000L, jumpGraceActive: true));
+            Assert.False(SquadFormationService.ShouldAttemptColdDodge(3, isImmobilized: true, jumpGraceElapsedMs: 0L, jumpGraceActive: false));
+            Assert.False(SquadFormationService.ShouldAttemptColdDodge(2, isImmobilized: false, jumpGraceElapsedMs: 2000L, jumpGraceActive: true));
+            Assert.False(SquadFormationService.ShouldAttemptColdDodge(3, isImmobilized: false, jumpGraceElapsedMs: 600L, jumpGraceActive: true));
+            Assert.True(SquadFormationService.ShouldAttemptColdDodge(3, isImmobilized: false, jumpGraceElapsedMs: 1000L, jumpGraceActive: true));
+            Assert.True(SquadFormationService.ShouldAttemptColdDodge(4, isImmobilized: false, jumpGraceElapsedMs: 0L, jumpGraceActive: true));
+            Assert.True(SquadFormationService.ShouldAttemptColdDodge(4, isImmobilized: false, jumpGraceElapsedMs: 0L, jumpGraceActive: false));
+            Assert.False(SquadDungeonService.ShouldRunTargetEncounterFallback(ranEncounterHandlersScript: true));
+            Assert.True(SquadDungeonService.ShouldRunTargetEncounterFallback(ranEncounterHandlersScript: false));
         }
     }
 }

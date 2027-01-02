@@ -194,5 +194,44 @@ namespace CopilotBuddy.PartyGrind.Tests
         {
             Assert.Equal(expectedFailure, Styx.Logic.Pathing.Navigator.ShouldFailWithScopedMoveGuard(moveResult, guardActive));
         }
+
+        [Fact]
+        public void RangedPetRecallsToOwnerWhenTargetExceedsThirtyYards()
+        {
+            Assert.True(SquadPetGuard.ShouldRecallRangedPetToTarget(true, 10UL, 35.0f, 12.0f));
+            Assert.False(SquadPetGuard.ShouldRecallRangedPetToTarget(true, 10UL, 30.0f, 12.0f));
+            Assert.False(SquadPetGuard.ShouldRecallRangedPetToTarget(true, 10UL, 35.0f, 5.0f));
+            Assert.False(SquadPetGuard.ShouldRecallRangedPetToTarget(true, 0UL, 45.0f, 15.0f));
+            Assert.False(SquadPetGuard.ShouldRecallRangedPetToTarget(false, 10UL, 45.0f, 15.0f));
+        }
+
+        [Fact]
+        public void TankLostFollowIsThrottledInCombatToAvoidSpam()
+        {
+            Assert.True(SquadPetGuard.ShouldThrottleTankLostFollow(false, true, true, 5000L, 4000L));
+            Assert.False(SquadPetGuard.ShouldThrottleTankLostFollow(false, true, true, 6000L, 4000L));
+            Assert.False(SquadPetGuard.ShouldThrottleTankLostFollow(false, true, true, 5000L, 0L));
+            Assert.False(SquadPetGuard.ShouldThrottleTankLostFollow(true, true, true, 5000L, 4000L));
+            Assert.False(SquadPetGuard.ShouldThrottleTankLostFollow(false, false, true, 5000L, 4000L));
+            Assert.False(SquadPetGuard.ShouldThrottleTankLostFollow(false, true, false, 5000L, 4000L));
+        }
+
+        [Fact]
+        public void AutonomousManaPet_RecognizesShadowfiendByEntryOrName()
+        {
+            Assert.True(SquadPetGuard.IsAutonomousManaPet(19668U, "Unknown"));
+            Assert.True(SquadPetGuard.IsAutonomousManaPet(0U, "Shadowfiend"));
+            Assert.False(SquadPetGuard.IsAutonomousManaPet(510U, "Water Elemental"));
+            Assert.False(SquadPetGuard.IsAutonomousManaPet(17252U, "Haathun"));
+        }
+
+        [Fact]
+        public void IdleBossClearance_RejectsMeleePetTargetsNearUnengagedBoss()
+        {
+            var stoutbeard = new[] { new Styx.Logic.Pathing.WoWPoint(422.45f, 185.43f, -35.02f) };
+            Assert.True(SquadPetGuard.IsTargetNearIdleBoss(new Styx.Logic.Pathing.WoWPoint(409.74f, 179.31f, -35.02f), stoutbeard));
+            Assert.False(SquadPetGuard.IsTargetNearIdleBoss(new Styx.Logic.Pathing.WoWPoint(404.34f, 181.39f, -35.02f), stoutbeard));
+            Assert.False(SquadPetGuard.IsTargetNearIdleBoss(new Styx.Logic.Pathing.WoWPoint(422.45f, 185.43f, -20.0f), stoutbeard));
+        }
     }
 }

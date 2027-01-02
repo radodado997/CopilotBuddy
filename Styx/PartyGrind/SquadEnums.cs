@@ -61,6 +61,13 @@ namespace Styx.PartyGrind
         Reinviting = 5
     }
 
+    public enum SquadDungeonRegroupPhase
+    {
+        Idle = 0,
+        TeleportingOut = 1,
+        TeleportingIn = 2
+    }
+
     /// <summary>
     /// Party loot distribution method enforced by the coordinator.
     /// </summary>

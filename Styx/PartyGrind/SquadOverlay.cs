@@ -28,10 +28,13 @@ namespace Styx.PartyGrind
         private static readonly SolidColorBrush CcOnBorder = CreateFrozenBrush(255, 85, 195, 110);
         private static readonly SolidColorBrush CcOffBackground = CreateFrozenBrush(220, 120, 72, 32);
         private static readonly SolidColorBrush CcOffBorder = CreateFrozenBrush(255, 220, 145, 70);
+        private static readonly SolidColorBrush SkipBossBackground = CreateFrozenBrush(220, 62, 68, 122);
+        private static readonly SolidColorBrush SkipBossBorder = CreateFrozenBrush(255, 130, 150, 235);
 
         private readonly OverlayControl _control;
         private readonly TextBlock _headerText;
         private readonly System.Windows.Controls.Button _ccToggleButton;
+        private readonly System.Windows.Controls.Button _skipBossButton;
         private readonly StackPanel _rowsPanel;
         private readonly TextBlock _footerText;
 
@@ -66,6 +69,31 @@ namespace Styx.PartyGrind
             };
             _ccToggleButton.Click += OnCcToggleButtonClick;
 
+            _skipBossButton = new System.Windows.Controls.Button
+            {
+                Content = "Skip Boss",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = WpfBrushes.White,
+                Background = SkipBossBackground,
+                BorderBrush = SkipBossBorder,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 1, 8, 1),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Visibility = Visibility.Collapsed
+            };
+            _skipBossButton.Click += OnSkipBossButtonClick;
+
+            var buttonPanel = new StackPanel
+            {
+                Orientation = WpfOrientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            buttonPanel.Children.Add(_ccToggleButton);
+            buttonPanel.Children.Add(_skipBossButton);
+
             var headerGrid = new Grid
             {
                 Margin = new Thickness(0, 0, 0, 6)
@@ -73,9 +101,9 @@ namespace Styx.PartyGrind
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Grid.SetColumn(_headerText, 0);
-            Grid.SetColumn(_ccToggleButton, 1);
+            Grid.SetColumn(buttonPanel, 1);
             headerGrid.Children.Add(_headerText);
-            headerGrid.Children.Add(_ccToggleButton);
+            headerGrid.Children.Add(buttonPanel);
 
             _rowsPanel = new StackPanel
             {
@@ -125,7 +153,7 @@ namespace Styx.PartyGrind
                 AllowResizing = false,
                 X = 24,
                 Y = 90,
-                Width = 580,
+                Width = 660,
                 Content = card
             };
         }
@@ -157,10 +185,25 @@ namespace Styx.PartyGrind
                 _ccToggleButton.ToolTip = isCoordinator
                     ? "Click to toggle Dungeon CC Mode (Pre-Pull & Combat CC) for the entire squad"
                     : "Controlled by Coordinator";
+
+                bool hasMultipleRemainingBosses = leader != null && leader.TotalBossCount > 0 &&
+                    (leader.KilledBossCount + 1) < leader.TotalBossCount;
+                bool canSkipBoss = isCoordinator && leader != null && leader.CurrentBossEntry > 0 && hasMultipleRemainingBosses;
+                _skipBossButton.Visibility = Visibility.Visible;
+                _skipBossButton.IsEnabled = canSkipBoss;
+                _skipBossButton.Opacity = canSkipBoss ? 1.0 : 0.45;
+                _skipBossButton.ToolTip = !isCoordinator
+                    ? "Controlled by Coordinator"
+                    : (leader == null || leader.CurrentBossEntry == 0
+                        ? "No active boss to skip"
+                        : (!hasMultipleRemainingBosses
+                            ? "Cannot skip the last remaining boss"
+                            : $"Skip current boss: {leader.CurrentBossName} ({leader.CurrentBossEntry})"));
             }
             else
             {
                 _ccToggleButton.Visibility = Visibility.Collapsed;
+                _skipBossButton.Visibility = Visibility.Collapsed;
             }
 
             List<SquadMemberSummary> rows;
@@ -261,6 +304,21 @@ namespace Styx.PartyGrind
 
             SquadContext.ToggleDungeonCcMode();
             Update();
+        }
+
+        private void OnSkipBossButtonClick(object sender, RoutedEventArgs e)
+        {
+            if (SquadContext.ActiveSettings?.IsCoordinator != true)
+                return;
+
+            var leader = SquadContext.GetLeaderStateSnapshot();
+            if (leader == null || leader.CurrentBossEntry == 0 ||
+                leader.TotalBossCount <= 0 || (leader.KilledBossCount + 1) >= leader.TotalBossCount)
+                return;
+
+            SquadContext.RequestSkipBoss(leader.CurrentBossEntry);
+            _skipBossButton.IsEnabled = false;
+            _skipBossButton.Opacity = 0.45;
         }
 
         private static Grid BuildColumnHeaderRow()

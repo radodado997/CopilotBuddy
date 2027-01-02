@@ -65,6 +65,14 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private readonly DiagnosticThrottle _provisionDiagnostic = new(10000L);
         private readonly Dictionary<string, long> _provisionCooldownUntilMs = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         private readonly List<SquadBreadcrumb> _breadcrumbs = new List<SquadBreadcrumb>();
+        private readonly List<SquadBreadcrumb> _preservedDungeonRoute = new List<SquadBreadcrumb>();
+        private SquadDungeonRegroupPhase _dungeonRegroupPhase = SquadDungeonRegroupPhase.Idle;
+        private string _dungeonRegroupReason = string.Empty;
+        private long _dungeonRegroupPhaseSinceUtcMs;
+        private long _dungeonRegroupCooldownUntilUtcMs;
+        internal const long DungeonRegroupPhaseTimeoutMs = 45000L;
+        internal const long DungeonRegroupCooldownMs = 30000L;
+        private const float PreservedRouteSpacingYards = 8f;
 
         private int? _lastLoggedMinLevel;
         private bool _isWaitingForFollower;
@@ -173,7 +181,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private long _lastCompletionLootSeenUtcMs;
         private int _resetBaselineGeneration;
         private readonly HashSet<ulong> _dungeonRunParticipants = new();
+        internal const long MaxLootWindowResPauseMs = 60000L;
         private long _lootWindowEndsUtcMs;
+        private long _lootWindowPausedAtUtcMs;
+        private long _lootWindowPausedTotalMs;
         private long _lootWindowHardCappedAtUtcMs;
         private readonly HashSet<string> _hardCappedLootingNames = new(StringComparer.OrdinalIgnoreCase);
         private bool _wasAnyInCombat;
@@ -234,6 +245,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _allTownTasksComplete = false;
             _inLootWindow = false;
             _lootWindowEndsUtcMs = 0;
+            _lootWindowPausedAtUtcMs = 0;
+            _lootWindowPausedTotalMs = 0;
             _lootWindowHardCappedAtUtcMs = 0;
             _hardCappedLootingNames.Clear();
             _wasAnyInCombat = false;
@@ -247,6 +260,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _migratingZone = false;
             _lastSubProfileKey = string.Empty;
             _lastBreadcrumbMapId = 0;
+            _preservedDungeonRoute.Clear();
+            _dungeonRegroupPhase = SquadDungeonRegroupPhase.Idle;
+            _dungeonRegroupReason = string.Empty;
+            _dungeonRegroupPhaseSinceUtcMs = 0L;
+            _dungeonRegroupCooldownUntilUtcMs = 0L;
             _activeProvisioner = string.Empty;
             _activeTradeTarget = string.Empty;
             _provisionStartedUtcMs = 0;
@@ -257,6 +275,43 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _townRunRequestReason = string.Empty;
             _townRunRequestedUtcMs = 0;
             _townRunRequestAckUtcMs.Clear();
+        }
+
+        internal static bool UpdateLootWindowPause(
+            bool inLootWindow,
+            bool pauseForResurrection,
+            bool anyInCombat,
+            long nowUtcMs,
+            ref long pausedAtUtcMs,
+            ref long lootWindowEndsUtcMs,
+            ref long pausedTotalMs,
+            long maxPauseMs = MaxLootWindowResPauseMs)
+        {
+            if (!inLootWindow || anyInCombat)
+            {
+                pausedAtUtcMs = 0;
+                pausedTotalMs = 0;
+                return false;
+            }
+
+            if (pauseForResurrection)
+            {
+                if (pausedAtUtcMs == 0)
+                    pausedAtUtcMs = nowUtcMs;
+                if (pausedTotalMs + Math.Max(0L, nowUtcMs - pausedAtUtcMs) < maxPauseMs)
+                    return true;
+            }
+
+            if (pausedAtUtcMs > 0)
+            {
+                long remainingBudget = Math.Max(0L, maxPauseMs - pausedTotalMs);
+                long delta = Math.Clamp(nowUtcMs - pausedAtUtcMs, 0L, remainingBudget);
+                lootWindowEndsUtcMs += delta;
+                pausedTotalMs += delta;
+                pausedAtUtcMs = 0;
+            }
+
+            return false;
         }
 
         internal static bool ShouldSelectRestingPhase(bool anyNeedsRest, bool pullCommitActive) =>
@@ -553,6 +608,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     _inLootWindow = true;
                     _lootWindowEndsUtcMs = nowUtcMs + Math.Max(1, settings.MaxLootWindowSeconds) * 1000L;
+                    _lootWindowPausedAtUtcMs = 0;
+                    _lootWindowPausedTotalMs = 0;
                     _lootWindowHardCappedAtUtcMs = 0;
                     _hardCappedLootingNames.Clear();
                 }
@@ -564,6 +621,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
             if (anyInCombat)
             {
+                _lootWindowPausedAtUtcMs = 0;
+                _lootWindowPausedTotalMs = 0;
                 _lootWindowHardCappedAtUtcMs = 0;
                 _hardCappedLootingNames.Clear();
             }
@@ -571,11 +630,22 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (_inLootWindow)
             {
+                bool pauseLootForRes = anyDead && !anyInCombat && !_inCorpseRun;
+                bool lootWindowPaused = UpdateLootWindowPause(
+                    _inLootWindow,
+                    pauseLootForRes,
+                    anyInCombat,
+                    nowUtcMs,
+                    ref _lootWindowPausedAtUtcMs,
+                    ref _lootWindowEndsUtcMs,
+                    ref _lootWindowPausedTotalMs);
                 bool anyLooting = rosterStates.Any(m => m.IsLooting);
-                bool hardCapReached = nowUtcMs >= (_lootWindowEndsUtcMs + 4000L);
-                if (anyInCombat || (!anyLooting && nowUtcMs >= _lootWindowEndsUtcMs) || hardCapReached)
+                bool hardCapReached = !lootWindowPaused && nowUtcMs >= (_lootWindowEndsUtcMs + 4000L);
+                if (anyInCombat || (!lootWindowPaused && ((!anyLooting && nowUtcMs >= _lootWindowEndsUtcMs) || hardCapReached)))
                 {
                     _inLootWindow = false;
+                    _lootWindowPausedAtUtcMs = 0;
+                    _lootWindowPausedTotalMs = 0;
                     if (hardCapReached && !anyInCombat && anyLooting)
                     {
                         _lootWindowHardCappedAtUtcMs = nowUtcMs;
@@ -824,7 +894,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
             }
 
-            // Provisioning arbitration.
+            bool pullCommitActive = SquadContext.IsActivePullCommit(nowUtcMs);
             if (anyInCombat || anyDead || _inTownRun || _migratingZone || _dungeonResetPhase != SquadDungeonResetPhase.Idle)
             {
                 if (!string.IsNullOrEmpty(_activeProvisioner))
@@ -835,7 +905,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
                 ClearProvisioning();
             }
-            else
+            else if (!pullCommitActive || !string.IsNullOrEmpty(_activeProvisioner))
             {
                 bool recentLootHardCap = _lootWindowHardCappedAtUtcMs > 0 && nowUtcMs - _lootWindowHardCappedAtUtcMs < 15000L;
                 if (!recentLootHardCap)
@@ -859,10 +929,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     dungeon?.EffectiveTankGuid ?? (settings.Role == SquadRole.TankLeader ? leaderLocal.Guid : 0UL),
                     lootClear,
                     anyInsideDungeon,
-                    anyInsideDungeon && leaderLocal.IsInsideDungeon && leaderLocal.HasValidMap ? leaderLocal.MapId : (uint?)null);
+                    anyInsideDungeon && leaderLocal.IsInsideDungeon && leaderLocal.HasValidMap ? leaderLocal.MapId : (uint?)null,
+                    allowNewAssignment: !pullCommitActive);
             }
 
-            bool pullCommitActive = SquadContext.IsActivePullCommit(nowUtcMs);
             SquadPhase phase;
             string pauseReason = string.Empty;
             if (IsPausedManually)
@@ -928,6 +998,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     phase = SquadPhase.Looting;
                 }
                 else if (!string.IsNullOrEmpty(_activeProvisioner) &&
+                         !pullCommitActive &&
                          (_assignedDungeonItems || _assignedHealthstone || dungeon?.HasRandomPartyMembers != true))
                 {
                     phase = SquadPhase.Provisioning;
@@ -1007,6 +1078,53 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 _lastLoggedPhase = phase;
             }
 
+            bool anyNeedsEntranceRegroup = rosterStates.Any(m => !m.IsDead && !m.IsGhost && m.NeedsEntranceRegroup);
+            string requestedRegroupReason = rosterStates
+                .FirstOrDefault(m => !m.IsDead && !m.IsGhost && m.NeedsEntranceRegroup && !string.IsNullOrEmpty(m.EntranceRegroupReason))
+                ?.EntranceRegroupReason ?? _dungeonRegroupReason;
+            uint? regroupMapId = dungeon?.ActiveDungeonMapId;
+            var aliveRoster = rosterStates.Where(m => !m.IsDead && !m.IsGhost).ToList();
+            bool allAliveHaveValidMap = aliveRoster.Count > 0 && aliveRoster.All(m => m.HasValidMap);
+            bool allAliveOutsideDungeon = allAliveHaveValidMap && aliveRoster.All(m =>
+                regroupMapId.HasValue ? m.MapId != regroupMapId.Value : !m.IsInsideDungeon);
+            bool allAliveInsideDungeon = allAliveHaveValidMap && aliveRoster.All(m =>
+                regroupMapId.HasValue ? m.MapId == regroupMapId.Value : m.IsInsideDungeon);
+            bool hasAnyAliveInsideDungeon = aliveRoster.Any(m =>
+                m.HasValidMap && (regroupMapId.HasValue ? m.MapId == regroupMapId.Value : m.IsInsideDungeon));
+            var (nextRegroupPhase, clearRegroupRoutes, setRegroupCooldown, nextRegroupReason) =
+                EvaluateDungeonEntranceRegroupPhase(
+                    _dungeonRegroupPhase,
+                    _dungeonRegroupPhaseSinceUtcMs,
+                    _dungeonRegroupCooldownUntilUtcMs,
+                    nowUtcMs,
+                    isDungeonMode,
+                    settings.DungeonEntryMode,
+                    _dungeonResetPhase != SquadDungeonResetPhase.Idle || _dungeonCompleted || _awaitingCompletionLoot,
+                    anyInCombat,
+                    anyDead,
+                    rosterIncomplete,
+                    anyNeedsEntranceRegroup,
+                    requestedRegroupReason,
+                    allAliveOutsideDungeon,
+                    allAliveInsideDungeon,
+                    hasAnyAliveInsideDungeon);
+            if (nextRegroupPhase != _dungeonRegroupPhase)
+            {
+                Logging.Write("[PartyGrind Regroup] {0} -> {1} (reason='{2}')",
+                    _dungeonRegroupPhase, nextRegroupPhase, nextRegroupReason);
+                _dungeonRegroupPhase = nextRegroupPhase;
+                _dungeonRegroupPhaseSinceUtcMs = nextRegroupPhase == SquadDungeonRegroupPhase.Idle ? 0L : nowUtcMs;
+                _dungeonRegroupReason = nextRegroupPhase == SquadDungeonRegroupPhase.Idle ? string.Empty : nextRegroupReason;
+                SquadPartySyncService.MarkActivity();
+            }
+            if (clearRegroupRoutes)
+            {
+                ClearBreadcrumbs();
+                _preservedDungeonRoute.Clear();
+            }
+            if (setRegroupCooldown)
+                _dungeonRegroupCooldownUntilUtcMs = nowUtcMs + DungeonRegroupCooldownMs;
+
             // 7. Build member summaries for HUD & peer services.
             var summaries = BuildMemberSummaries(rosterStates, connectedNames, leaderPoint, leaderLocal.MapId, nowUtcMs);
 
@@ -1058,6 +1176,18 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     RouteGeneration = b.RouteGeneration,
                     Sequence = b.Sequence
                 }).ToList(),
+                PreservedDungeonRoute = _preservedDungeonRoute.Select(b => new SquadBreadcrumb
+                {
+                    MapId = b.MapId,
+                    X = b.X,
+                    Y = b.Y,
+                    Z = b.Z,
+                    TimestampUtcMs = b.TimestampUtcMs,
+                    RouteGeneration = b.RouteGeneration,
+                    Sequence = b.Sequence
+                }).ToList(),
+                DungeonRegroupPhase = _dungeonRegroupPhase,
+                DungeonRegroupReason = _dungeonRegroupReason,
                 TownRallyX = profile.TownRallyX,
                 TownRallyY = profile.TownRallyY,
                 TownRallyZ = profile.TownRallyZ,
@@ -1444,6 +1574,104 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return lowHp || lowMp;
         }
 
+        internal static (SquadDungeonRegroupPhase NextPhase, bool ClearRoutes, bool SetCooldown, string Reason)
+            EvaluateDungeonEntranceRegroupPhase(
+                SquadDungeonRegroupPhase currentPhase,
+                long phaseSinceUtcMs,
+                long cooldownUntilUtcMs,
+                long nowUtcMs,
+                bool isDungeonMode,
+                SquadDungeonEntryMode entryMode,
+                bool hasResetInProgress,
+                bool anyInCombat,
+                bool anyDead,
+                bool rosterIncomplete,
+                bool anyNeedsRegroup,
+                string requestedReason,
+                bool allAliveOutsideDungeon,
+                bool allAliveInsideDungeon,
+                bool hasAnyAliveInsideDungeon)
+        {
+            if (!isDungeonMode || entryMode == SquadDungeonEntryMode.WalkInPortalFarm || hasResetInProgress)
+                return (SquadDungeonRegroupPhase.Idle, false, false, string.Empty);
+
+            if (currentPhase != SquadDungeonRegroupPhase.Idle && (anyInCombat || anyDead))
+                return (SquadDungeonRegroupPhase.Idle, false, true, "combat-or-death");
+
+            if (currentPhase != SquadDungeonRegroupPhase.Idle &&
+                phaseSinceUtcMs > 0 &&
+                nowUtcMs - phaseSinceUtcMs >= DungeonRegroupPhaseTimeoutMs)
+            {
+                return (SquadDungeonRegroupPhase.Idle, false, true, "timeout");
+            }
+
+            return currentPhase switch
+            {
+                SquadDungeonRegroupPhase.Idle when anyNeedsRegroup && !anyInCombat && !anyDead && !rosterIncomplete &&
+                    nowUtcMs >= cooldownUntilUtcMs && hasAnyAliveInsideDungeon =>
+                    (SquadDungeonRegroupPhase.TeleportingOut, false, false, requestedReason),
+                SquadDungeonRegroupPhase.TeleportingOut when !rosterIncomplete && allAliveOutsideDungeon =>
+                    (SquadDungeonRegroupPhase.TeleportingIn, true, false, requestedReason),
+                SquadDungeonRegroupPhase.TeleportingIn when !rosterIncomplete && allAliveInsideDungeon =>
+                    (SquadDungeonRegroupPhase.Idle, false, true, string.Empty),
+                _ => (currentPhase, false, false, requestedReason)
+            };
+        }
+
+        internal static WoWPoint? ResolvePreservedRouteNextPoint(
+            IReadOnlyList<SquadBreadcrumb>? route,
+            WoWPoint currentPos,
+            WoWPoint targetPos,
+            uint mapId,
+            float maxEndpointDist = 85f,
+            float minStepDist = 10f)
+        {
+            if (route == null || route.Count < 2 || currentPos == WoWPoint.Zero || targetPos == WoWPoint.Zero)
+                return null;
+
+            int curIdx = -1;
+            int tgtIdx = -1;
+            float curBest = float.MaxValue;
+            float tgtBest = float.MaxValue;
+            var points = new List<WoWPoint>(route.Count);
+            for (int i = 0; i < route.Count; i++)
+            {
+                var b = route[i];
+                if (mapId != 0U && b.MapId != mapId)
+                    continue;
+                var pt = new WoWPoint(b.X, b.Y, b.Z);
+                int idx = points.Count;
+                points.Add(pt);
+                float dc = pt.Distance(currentPos);
+                if (dc < curBest)
+                {
+                    curBest = dc;
+                    curIdx = idx;
+                }
+                float dt = pt.Distance(targetPos);
+                if (dt < tgtBest)
+                {
+                    tgtBest = dt;
+                    tgtIdx = idx;
+                }
+            }
+
+            if (points.Count < 2 || curIdx < 0 || tgtIdx < 0 || curBest > maxEndpointDist || tgtBest > maxEndpointDist)
+                return null;
+
+            if (curIdx == tgtIdx)
+                return targetPos.Distance(currentPos) >= minStepDist ? targetPos : null;
+
+            int step = tgtIdx > curIdx ? 1 : -1;
+            for (int i = curIdx + step; step > 0 ? i <= tgtIdx : i >= tgtIdx; i += step)
+            {
+                if (points[i].Distance(currentPos) >= minStepDist)
+                    return points[i];
+            }
+
+            return points[tgtIdx].Distance(currentPos) > 1.0f ? points[tgtIdx] : null;
+        }
+
         public WoWPoint? GetBacktrackTarget(WoWPoint currentLeaderPos, WoWPoint trailingMemberPos) =>
             ResolveBacktrackTarget(_breadcrumbs, currentLeaderPos, trailingMemberPos);
 
@@ -1685,7 +1913,30 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (_lastBreadcrumbMapId != mapId)
             {
                 ClearBreadcrumbs();
+                _preservedDungeonRoute.Clear();
                 _lastBreadcrumbMapId = mapId;
+            }
+
+            if (isDungeonMode && allowAppend && _dungeonRegroupPhase == SquadDungeonRegroupPhase.Idle)
+            {
+                bool canAppendPreserved = _preservedDungeonRoute.Count == 0;
+                if (!canAppendPreserved)
+                {
+                    float distFromPreserved = new WoWPoint(_preservedDungeonRoute[^1].X, _preservedDungeonRoute[^1].Y, _preservedDungeonRoute[^1].Z)
+                        .Distance(new WoWPoint(x, y, z));
+                    canAppendPreserved = distFromPreserved >= PreservedRouteSpacingYards &&
+                                         distFromPreserved <= BreadcrumbDiscontinuityResetDistance;
+                }
+                if (canAppendPreserved)
+                {
+                    _preservedDungeonRoute.Add(new SquadBreadcrumb
+                    {
+                        MapId = mapId, X = x, Y = y, Z = z, TimestampUtcMs = nowUtcMs,
+                        RouteGeneration = _breadcrumbGeneration, Sequence = _breadcrumbSequence
+                    });
+                    while (_preservedDungeonRoute.Count > MaxDungeonBreadcrumbs)
+                        _preservedDungeonRoute.RemoveAt(0);
+                }
             }
 
             var current = new WoWPoint(x, y, z);
@@ -1834,7 +2085,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ulong effectiveTankGuid = 0UL,
             bool allowDungeonItems = false,
             bool anyInsideDungeon = false,
-            uint? expectedDungeonMapId = null)
+            uint? expectedDungeonMapId = null,
+            bool allowNewAssignment = true)
         {
             if (!allowFoodAndDrink && (_assignedFood || _assignedDrink))
             {
@@ -1996,6 +2248,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
                 }
             }
+
+            if (!allowNewAssignment)
+                return;
 
             if (isDungeonMode && allowDungeonItems)
             {

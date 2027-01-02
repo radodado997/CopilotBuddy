@@ -8,6 +8,7 @@ namespace Styx.Logic.Combat
         public static GroundCastSafety Shared { get; } = new();
         private const long FailureRetryMs = 3000;
         private readonly Dictionary<string, long> _retryAfter = new(StringComparer.OrdinalIgnoreCase);
+        private long _unknownRetryAfter;
 
         public static bool CanDispatchWithTargetingState(string? targetingState) =>
             string.Equals(targetingState, "off", StringComparison.Ordinal);
@@ -23,7 +24,11 @@ namespace Styx.Logic.Combat
 
         public bool CanAttempt(string spell, long nowMs) =>
             !string.IsNullOrEmpty(spell) &&
+            nowMs >= _unknownRetryAfter &&
             (!_retryAfter.TryGetValue(spell, out long retryAfter) || nowMs >= retryAfter);
+
+        public void RecordUnknownState(long nowMs) =>
+            _unknownRetryAfter = nowMs + FailureRetryMs;
 
         public void RecordFailure(string spell, long nowMs)
         {
@@ -37,6 +42,10 @@ namespace Styx.Logic.Combat
                 _retryAfter.Remove(spell);
         }
 
-        public void Reset() => _retryAfter.Clear();
+        public void Reset()
+        {
+            _retryAfter.Clear();
+            _unknownRetryAfter = 0;
+        }
     }
 }

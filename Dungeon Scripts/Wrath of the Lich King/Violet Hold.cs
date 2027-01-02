@@ -68,7 +68,7 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                 {
                     if (StyxWoW.Me.IsTank() && unit.IsHostile && !unit.IsCritter && !IsLockedPrisonBoss(unit))
                         outgoingunits.Add(unit);
-                    if (unit.Entry == 29364 && unit.CanSelect && unit.Attackable) // Void Sentry
+                    if ((unit.Entry == 29364 || unit.Entry == 29321) && unit.CanSelect && unit.Attackable && !unit.Dead)
                         outgoingunits.Add(unit);
                 }
             }
@@ -81,6 +81,9 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
                 var unit = priority.Object as WoWUnit;
                 if (unit != null)
                 {
+                    if (unit.Entry == 29321)
+                        priority.Score += 700;
+
                     if (unit.Entry == 30893 || unit.Entry == 30695 || unit.Entry == 30660)
                         priority.Score += 600;
 
@@ -294,19 +297,102 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
         public Composite IchoronEncounter()
         {
             WoWUnit boss = null;
-            WoWGameObject activationCrystal = null;
+            bool clickedThisDrainedPhase = false;
+            ulong activeCrystalGuid = 0UL;
+            long attemptStartedMs = 0L;
+            long lastAttemptMs = 0L;
+            long nextRetryMs = 0L;
+            var failedCrystalGuidsThisPhase = new HashSet<ulong>();
 
             return new PrioritySelector(
-                ctx =>
+                ctx => boss = ctx as WoWUnit,
+                new Action(ctx =>
+                {
+                    if (boss == null || !boss.IsValid || boss.Dead ||
+                        !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsIchoronDrainedUnit(boss))
                     {
-                        activationCrystal =
-                            ObjectManager.GetObjectsOfType<WoWGameObject>().Where(o => o.Entry == 193611 && o.CanUse()).
-                                OrderBy(o => o.DistanceSqr).FirstOrDefault();
-                        return boss = ctx as WoWUnit;
-                    },
-                new Decorator(
-                    ctx => boss.HasAura("Drained") && activationCrystal != null,
-                    ScriptHelpers.CreateInteractWithObject(() => activationCrystal, 0, true))
+                        clickedThisDrainedPhase = false;
+                        activeCrystalGuid = 0UL;
+                        attemptStartedMs = 0L;
+                        nextRetryMs = 0L;
+                        failedCrystalGuidsThisPhase.Clear();
+                        return RunStatus.Failure;
+                    }
+
+                    long nowMs = Environment.TickCount64;
+                    bool isDesignated = CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.CanLocalPlayerUseVioletHoldCrystal();
+                    if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ShouldTriggerVioletHoldCrystal(
+                            isDesignated,
+                            true,
+                            clickedThisDrainedPhase,
+                            lastAttemptMs,
+                            nowMs))
+                        return RunStatus.Failure;
+
+                    if (activeCrystalGuid == 0UL && nowMs < nextRetryMs)
+                        return RunStatus.Failure;
+
+                    var crystals = ObjectManager.GetObjectsOfType<WoWGameObject>()
+                        .Where(o => o != null && o.IsValid && o.Entry == 193611 &&
+                                    !failedCrystalGuidsThisPhase.Contains(o.Guid) &&
+                                    o.State == WoWGameObjectState.Ready &&
+                                    o.DistanceSqr <= 40 * 40 &&
+                                    o.CanUseNow())
+                        .ToList();
+                    WoWGameObject crystal = activeCrystalGuid != 0UL
+                        ? crystals.FirstOrDefault(o => o.Guid == activeCrystalGuid)
+                        : crystals.OrderBy(o => o.DistanceSqr).FirstOrDefault();
+                    if (crystal == null)
+                    {
+                        activeCrystalGuid = 0UL;
+                        attemptStartedMs = 0L;
+                        return RunStatus.Failure;
+                    }
+
+                    if (activeCrystalGuid != crystal.Guid)
+                    {
+                        activeCrystalGuid = crystal.Guid;
+                        attemptStartedMs = nowMs;
+                    }
+                    else if (attemptStartedMs != 0L && nowMs - attemptStartedMs >= 8000L)
+                    {
+                        failedCrystalGuidsThisPhase.Add(crystal.Guid);
+                        activeCrystalGuid = 0UL;
+                        attemptStartedMs = 0L;
+                        nextRetryMs = nowMs + 3000L;
+                        Navigator.Clear();
+                        return RunStatus.Failure;
+                    }
+
+                    if (crystal.DistanceSqr > 16.0)
+                    {
+                        MoveResult moveResult = Navigator.MoveTo(
+                            crystal.Location,
+                            Math.Min(Navigator.PathPrecision, 3.0f),
+                            "Moving to Activation Crystal");
+                        if (moveResult == MoveResult.Failed || moveResult == MoveResult.PathGenerationFailed)
+                        {
+                            failedCrystalGuidsThisPhase.Add(crystal.Guid);
+                            activeCrystalGuid = 0UL;
+                            attemptStartedMs = 0L;
+                            nextRetryMs = nowMs + 3000L;
+                            return RunStatus.Failure;
+                        }
+                        return RunStatus.Running;
+                    }
+
+                    if (Navigator.HasActivePath)
+                        Navigator.Clear();
+                    if (StyxWoW.Me.IsMoving)
+                        WoWMovement.MoveStop();
+                    crystal.Interact();
+                    clickedThisDrainedPhase = true;
+                    activeCrystalGuid = 0UL;
+                    attemptStartedMs = 0L;
+                    nextRetryMs = 0L;
+                    lastAttemptMs = nowMs;
+                    return RunStatus.Success;
+                })
                 );
         }
 
@@ -314,15 +400,177 @@ namespace Bots.DungeonBuddyDll.Dungeon_Scripts.Wrath_of_the_Lich_King
         public Composite XevozzEncounter()
         {
             WoWUnit boss = null;
-            var tankLoc = new WoWPoint(1937.878, 793.6298, 52.41381);
+            var kiteTracker = new CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.XevozzKiteTracker();
+            long lastCastStopMs = 0L;
+            WoWPoint lastRangedDest = WoWPoint.Zero;
+            bool allowFallbackAvoid = false;
+            var fallbackAvoid = ScriptHelpers.CreateRunAwayFromBad(ctx => allowFallbackAvoid, 16, 29271);
 
             return new PrioritySelector(
                 ctx => boss = ctx as WoWUnit,
-                ScriptHelpers.CreateRunAwayFromBad(ctx => true, 16, 29271),
-                // Ethereal Sphere
-                new Decorator(
-                    ctx => StyxWoW.Me.IsTank() && boss.CurrentTarget == StyxWoW.Me,
-                    ScriptHelpers.CreateTankUnitAtLocation(() => tankLoc, 6))
+                new Action(ctx =>
+                {
+                    allowFallbackAvoid = false;
+                    if (boss == null || !boss.IsValid || boss.Dead || !boss.Combat)
+                    {
+                        CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ClearXevozzTankMoveActive();
+                        kiteTracker.Reset();
+                        lastCastStopMs = 0L;
+                        lastRangedDest = WoWPoint.Zero;
+                        return RunStatus.Failure;
+                    }
+
+                    var me = StyxWoW.Me;
+                    if (me == null || !me.IsValid || !me.IsAlive)
+                    {
+                        CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ClearXevozzTankMoveActive();
+                        lastRangedDest = WoWPoint.Zero;
+                        return RunStatus.Failure;
+                    }
+
+                    var sphereUnits = ObjectManager.GetObjectsOfType<WoWUnit>()
+                        .Where(u => u != null && u.IsValid && !u.Dead &&
+                                    u.Entry == CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.VioletHoldEtherealSphereEntry)
+                        .ToList();
+
+                    if (me.IsTank())
+                    {
+                        long nowMs = Environment.TickCount64;
+                        var sphereData = sphereUnits.Select(u => (u.Guid, u.Location)).ToArray();
+                        bool shouldMove = kiteTracker.TryUpdateTankTarget(
+                            me.Location,
+                            sphereData,
+                            nowMs,
+                            out WoWPoint tankDest,
+                            out bool isKiting,
+                            out _);
+                        if (!shouldMove)
+                        {
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ClearXevozzTankMoveActive();
+                            allowFallbackAvoid = false;
+                            return RunStatus.Failure;
+                        }
+
+                        MoveResult moveResult = Navigator.MoveTo(tankDest, 2.5f);
+                        if (moveResult == MoveResult.Failed || moveResult == MoveResult.PathGenerationFailed)
+                        {
+                            if (kiteTracker.TryHandleMoveFailure())
+                            {
+                                CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.MarkXevozzTankMoveActive(nowMs);
+                                return Styx.PartyGrind.SquadContext.IsDungeonModeActive
+                                    ? RunStatus.Failure
+                                    : RunStatus.Running;
+                            }
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ClearXevozzTankMoveActive();
+                            allowFallbackAvoid = sphereUnits.Count > 0;
+                            return RunStatus.Failure;
+                        }
+                        if (moveResult == MoveResult.ReachedDestination)
+                        {
+                            CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.ClearXevozzTankMoveActive();
+                            return RunStatus.Failure;
+                        }
+                        CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.MarkXevozzTankMoveActive(nowMs);
+                        return Styx.PartyGrind.SquadContext.IsDungeonModeActive
+                            ? RunStatus.Failure
+                            : (isKiting ? RunStatus.Running : RunStatus.Success);
+                    }
+
+                    WoWUnit tank = me.PartyMembers.FirstOrDefault(p => p != null && p.IsValid && p.IsAlive && p.IsTank())
+                        ?? (boss.CurrentTarget != null && boss.CurrentTarget.IsValid && boss.CurrentTarget.IsPlayer
+                            ? boss.CurrentTarget
+                            : null);
+                    if (tank == null || !tank.IsValid)
+                    {
+                        allowFallbackAvoid = sphereUnits.Count > 0;
+                        return RunStatus.Failure;
+                    }
+
+                    bool isHealer = me.IsHealer();
+                    bool isMeleeDps = !isHealer && me.IsMelee();
+                    var sphereLocations = sphereUnits.Select(u => u.Location).ToArray();
+                    bool shouldMoveRanged = CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.TrySelectXevozzRangedDestination(
+                        isHealer,
+                        isMeleeDps,
+                        me.Location,
+                        tank.Location,
+                        tank.InLineOfSpellSight,
+                        sphereLocations,
+                        out WoWPoint rangedDest,
+                        out bool urgentSphereEscape);
+                    if (!shouldMoveRanged)
+                    {
+                        if (lastRangedDest != WoWPoint.Zero &&
+                            Navigator.HasActivePath &&
+                            Navigator.Destination.Distance(lastRangedDest) < 1f)
+                        {
+                            Navigator.Clear();
+                            if (me.IsMoving)
+                                WoWMovement.MoveStop();
+                        }
+                        lastRangedDest = WoWPoint.Zero;
+                        allowFallbackAvoid = urgentSphereEscape;
+                        return RunStatus.Failure;
+                    }
+
+                    WoWPoint[] rangedRawPath = Navigator.ComputeRawPath(me.Location, rangedDest, out bool rangedPartial);
+                    if (rangedPartial || rangedRawPath.Length == 0 ||
+                        !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsXevozzPathSafeFromSpheres(
+                            me.Location, rangedRawPath, sphereLocations))
+                    {
+                        if (lastRangedDest != WoWPoint.Zero &&
+                            Navigator.HasActivePath &&
+                            Navigator.Destination.Distance(lastRangedDest) < 1f)
+                        {
+                            Navigator.Clear();
+                            if (me.IsMoving)
+                                WoWMovement.MoveStop();
+                        }
+                        lastRangedDest = WoWPoint.Zero;
+                        allowFallbackAvoid = urgentSphereEscape;
+                        return RunStatus.Failure;
+                    }
+
+                    if (urgentSphereEscape)
+                    {
+                        bool casting = me.IsCasting || me.ChanneledCastingSpellId != 0;
+                        if (!CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.PrepareXevozzCastStop(
+                                casting,
+                                Environment.TickCount64,
+                                Styx.Logic.Combat.SpellManager.StopCasting,
+                                ref lastCastStopMs))
+                        {
+                            return RunStatus.Running;
+                        }
+                    }
+
+                    if (Navigator.HasActivePath && Navigator.Destination.Distance(rangedDest) < 1f)
+                    {
+                        WoWPoint[] remainingPath = Navigator.GetRemainingNavPath();
+                        if (remainingPath.Length > 0 &&
+                            !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsXevozzPathSafeFromSpheres(
+                                me.Location, remainingPath, sphereLocations))
+                        {
+                            Navigator.Clear();
+                        }
+                    }
+
+                    MoveResult rangedMove = Navigator.MoveTo(rangedDest, 2.0f);
+                    if (rangedMove == MoveResult.Failed || rangedMove == MoveResult.PathGenerationFailed)
+                    {
+                        lastRangedDest = WoWPoint.Zero;
+                        allowFallbackAvoid = urgentSphereEscape;
+                        return RunStatus.Failure;
+                    }
+                    if (rangedMove == MoveResult.ReachedDestination)
+                    {
+                        lastRangedDest = WoWPoint.Zero;
+                        return RunStatus.Failure;
+                    }
+                    lastRangedDest = rangedDest;
+                    return RunStatus.Running;
+                }),
+                fallbackAvoid
                 );
         }
 

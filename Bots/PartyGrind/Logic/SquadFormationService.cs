@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using Styx;
 using Styx.Logic;
+using Styx.Logic.Combat;
 using Styx.Logic.Pathing;
 using Styx.PartyGrind;
 using Styx.PartyGrind.IPC;
 using Styx.WoWInternals;
+using Styx.WoWInternals.WoWObjects;
 
 namespace CopilotBuddy.Bots.PartyGrind.Logic
 {
@@ -755,6 +757,329 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (fallbackCandidate.HasValue)
                 return fallbackCandidate.Value;
             return firstReachableCandidate ?? WoWPoint.Zero;
+        }
+
+        public static float ComputeAngleFromTankAxisDegrees(
+            WoWPoint memberPos,
+            WoWPoint bossPos,
+            WoWPoint tankPos)
+        {
+            float tx = tankPos.X - bossPos.X;
+            float ty = tankPos.Y - bossPos.Y;
+            float mx = memberPos.X - bossPos.X;
+            float my = memberPos.Y - bossPos.Y;
+            float lt = MathF.Sqrt(tx * tx + ty * ty);
+            float lm = MathF.Sqrt(mx * mx + my * my);
+            if (lt < 0.25f || lm < 0.25f)
+                return -1f;
+            float cosA = Math.Clamp((tx * mx + ty * my) / (lt * lm), -1f, 1f);
+            return MathF.Acos(cosA) * (180f / MathF.PI);
+        }
+
+        private static float ComputeAngleFromAxisDegrees(
+            WoWPoint candidatePos,
+            WoWPoint originPos,
+            float axisAngleRadians)
+        {
+            float dx = candidatePos.X - originPos.X;
+            float dy = candidatePos.Y - originPos.Y;
+            float len = MathF.Sqrt(dx * dx + dy * dy);
+            if (len < 0.25f)
+                return -1f;
+            float ax = MathF.Cos(axisAngleRadians);
+            float ay = MathF.Sin(axisAngleRadians);
+            float cosA = Math.Clamp((dx * ax + dy * ay) / len, -1f, 1f);
+            return MathF.Acos(cosA) * (180f / MathF.PI);
+        }
+
+        public static WoWPoint ComputeSideFlankStandoffPosition(
+            WoWPoint bossPos,
+            WoWPoint tankPos,
+            float tankFacingRadians,
+            float standoffDistance,
+            int slotIndex,
+            int totalSlotCount,
+            Func<WoWPoint, WoWPoint, bool>? lineOfSightCheck = null,
+            Func<WoWPoint, bool>? isPointSafe = null,
+            Func<WoWPoint, WoWPoint?>? resolveReachablePoint = null,
+            Func<WoWPoint, bool>? isRouteSafe = null)
+        {
+            float dist = Math.Clamp(standoffDistance, 16f, 24f);
+            float dx = tankPos.X - bossPos.X;
+            float dy = tankPos.Y - bossPos.Y;
+            float tankAxisAngle = (dx * dx + dy * dy) > 0.25f
+                ? MathF.Atan2(dy, dx)
+                : tankFacingRadians + MathF.PI;
+
+            float sideSign = (Math.Abs(slotIndex) % 2 == 0) ? 1f : -1f;
+            float slotFan = totalSlotCount <= 2 ? 0f : ((Math.Abs(slotIndex) / 2) * 15f);
+            float[] offsetsDeg = new[]
+            {
+                sideSign * (90f + slotFan),
+                -sideSign * (90f + slotFan),
+                sideSign * 75f,
+                -sideSign * 75f,
+                sideSign * 105f,
+                -sideSign * 105f,
+                sideSign * 120f,
+                -sideSign * 120f,
+                sideSign * 135f,
+                -sideSign * 135f,
+                180f,
+                sideSign * 60f,
+                -sideSign * 60f
+            };
+
+            WoWPoint? firstReachable = null;
+            foreach (float offsetDeg in offsetsDeg)
+            {
+                float angle = tankAxisAngle + offsetDeg * Deg2Rad;
+                var candidate = new WoWPoint(
+                    bossPos.X + MathF.Cos(angle) * dist,
+                    bossPos.Y + MathF.Sin(angle) * dist,
+                    bossPos.Z);
+                if (isPointSafe != null && !isPointSafe(candidate))
+                    continue;
+                WoWPoint grounded = candidate;
+                if (resolveReachablePoint != null)
+                {
+                    WoWPoint? resolved = resolveReachablePoint(candidate);
+                    if (!resolved.HasValue)
+                        continue;
+                    grounded = resolved.Value;
+                    if (isPointSafe != null && !isPointSafe(grounded))
+                        continue;
+                }
+                float angleFromAxis = ComputeAngleFromAxisDegrees(grounded, bossPos, tankAxisAngle);
+                if (angleFromAxis < 0f || angleFromAxis <= 45f)
+                    continue;
+                if (isRouteSafe != null && !isRouteSafe(grounded))
+                    continue;
+                firstReachable ??= grounded;
+                if (lineOfSightCheck == null || lineOfSightCheck(grounded, bossPos))
+                    return grounded;
+            }
+
+            return firstReachable ?? WoWPoint.Zero;
+        }
+
+        private static float NormalizeSignedAngleDegrees(float radians)
+        {
+            float deg = (radians * (180f / MathF.PI)) % 360f;
+            if (deg > 180f)
+                deg -= 360f;
+            else if (deg < -180f)
+                deg += 360f;
+            return deg;
+        }
+
+        public const int KeristraszaCrystallizeSpellId = 48179;
+        public const int KeristraszaCrystalChainsSpellId = 50997;
+        public const int KeristraszaIntenseColdAuraId1 = 48094;
+        public const int KeristraszaIntenseColdAuraId2 = 48095;
+
+        public static int GetIntenseColdStacks(WoWUnit? unit, out int stacks48094, out int stacks48095)
+        {
+            stacks48094 = 0;
+            stacks48095 = 0;
+            if (unit == null || !unit.IsValid)
+                return 0;
+
+            int maxStacks = 0;
+            foreach (WoWAura aura in unit.GetAllAuras())
+            {
+                if (aura == null)
+                    continue;
+                int id = aura.SpellId;
+                if (id == KeristraszaIntenseColdAuraId1)
+                {
+                    int s = (int)aura.StackCount;
+                    if (s > stacks48094) stacks48094 = s;
+                    if (s > maxStacks) maxStacks = s;
+                }
+                else if (id == KeristraszaIntenseColdAuraId2)
+                {
+                    int s = (int)aura.StackCount;
+                    if (s > stacks48095) stacks48095 = s;
+                    if (s > maxStacks) maxStacks = s;
+                }
+                else if (string.Equals(aura.Name, "Intense Cold", StringComparison.OrdinalIgnoreCase))
+                {
+                    int s = (int)aura.StackCount;
+                    if (s > maxStacks) maxStacks = s;
+                }
+            }
+            return maxStacks;
+        }
+
+        public static bool IsPlayerImmobilized(WoWUnit? unit, out string source)
+        {
+            source = "none";
+            if (unit == null || !unit.IsValid)
+                return false;
+
+            if (unit.HasAura(KeristraszaCrystallizeSpellId) || unit.HasAura("Crystallize"))
+            {
+                source = "crystallize";
+                return true;
+            }
+            if (unit.HasAura(KeristraszaCrystalChainsSpellId) || unit.HasAura("Crystal Chains"))
+            {
+                source = "crystal-chains";
+                return true;
+            }
+            if ((unit.MovementFlags & ((uint)MoveFlags.Root | (uint)MoveFlags.PendingRoot)) != 0U)
+            {
+                source = "move-root";
+                return true;
+            }
+            if (unit.Rooted)
+            {
+                source = "flag-root";
+                return true;
+            }
+            if (unit.Stunned)
+            {
+                source = "flag-stun";
+                return true;
+            }
+            if (unit.HasAuraWithMechanic(WoWSpellMechanic.Rooted) ||
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Frozen) ||
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Shackled) ||
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Stunned) ||
+                unit.HasAuraWithMechanic(WoWSpellMechanic.Incapacitated))
+            {
+                source = "mechanic";
+                return true;
+            }
+            return false;
+        }
+
+        public static bool ShouldAttemptColdDodge(
+            int coldStacks,
+            bool isImmobilized,
+            long jumpGraceElapsedMs,
+            bool jumpGraceActive)
+        {
+            if (isImmobilized || coldStacks < 3)
+                return false;
+            if (coldStacks >= 4)
+                return true;
+            if (jumpGraceActive && jumpGraceElapsedMs < 1000L)
+                return false;
+            return true;
+        }
+
+        public static WoWPoint ComputeTangentialOrbitStep(
+            WoWPoint currentPos,
+            WoWPoint bossPos,
+            float refFacingRadians,
+            float desiredRadius,
+            float arcStepDistance,
+            bool preferClockwise,
+            bool isTank,
+            Func<WoWPoint, bool>? isRouteSafe = null)
+        {
+            float dx = currentPos.X - bossPos.X;
+            float dy = currentPos.Y - bossPos.Y;
+            float distSq = dx * dx + dy * dy;
+            float currentAngle = distSq > 0.0625f ? MathF.Atan2(dy, dx) : refFacingRadians;
+            float signedOffsetDeg = NormalizeSignedAngleDegrees(currentAngle - refFacingRadians);
+            float dir = preferClockwise ? -1f : 1f;
+
+            var candidates = new List<WoWPoint>(6);
+            if (isTank)
+            {
+                float radius = MathF.Sqrt(distSq) < 5.5f ? 6.5f : Math.Clamp(desiredRadius, 5.5f, 6.5f);
+                float targetOffsetDeg = Math.Abs(signedOffsetDeg) > 10f
+                    ? -MathF.Sign(signedOffsetDeg) * 28f
+                    : dir * 28f;
+                float altOffsetDeg = -MathF.Sign(targetOffsetDeg) * 28f;
+                foreach (float deg in new[] { targetOffsetDeg, altOffsetDeg, targetOffsetDeg * 0.65f })
+                {
+                    float a = refFacingRadians + deg * Deg2Rad;
+                    candidates.Add(new WoWPoint(
+                        bossPos.X + MathF.Cos(a) * radius,
+                        bossPos.Y + MathF.Sin(a) * radius,
+                        bossPos.Z));
+                }
+                float pullBackRadius = MathF.Sqrt(distSq) < 5.5f ? 7.5f : 3.8f;
+                candidates.Add(new WoWPoint(
+                    bossPos.X + MathF.Cos(refFacingRadians) * pullBackRadius,
+                    bossPos.Y + MathF.Sin(refFacingRadians) * pullBackRadius,
+                    bossPos.Z));
+            }
+            else
+            {
+                float radius = Math.Clamp(desiredRadius, 15.5f, 24.0f);
+                float stepDist = Math.Max(5.5f, Math.Min(arcStepDistance, radius * 1.2f));
+                float deltaDeg = Math.Clamp((stepDist / radius) * (180f / MathF.PI), 16f, 38f);
+                float sideSign = signedOffsetDeg < 0f ? -1f : 1f;
+                float absOffset = Math.Clamp(Math.Abs(signedOffsetDeg), 55f, 125f);
+
+                float firstTargetAbs = absOffset + dir * sideSign * deltaDeg;
+                if (firstTargetAbs > 125f || firstTargetAbs < 55f)
+                    firstTargetAbs = absOffset - dir * sideSign * deltaDeg;
+                float secondTargetAbs = firstTargetAbs >= absOffset
+                    ? absOffset - deltaDeg
+                    : absOffset + deltaDeg;
+                firstTargetAbs = Math.Clamp(firstTargetAbs, 55f, 125f);
+                secondTargetAbs = Math.Clamp(secondTargetAbs, 55f, 125f);
+
+                foreach (float targetAbs in new[] { firstTargetAbs, secondTargetAbs, 125f, 55f })
+                {
+                    float a = refFacingRadians + sideSign * targetAbs * Deg2Rad;
+                    candidates.Add(new WoWPoint(
+                        bossPos.X + MathF.Cos(a) * radius,
+                        bossPos.Y + MathF.Sin(a) * radius,
+                        bossPos.Z));
+                }
+                float radialShift = radius >= 20f ? 15.5f : 23.5f;
+                float stayAngle = refFacingRadians + sideSign * absOffset * Deg2Rad;
+                candidates.Add(new WoWPoint(
+                    bossPos.X + MathF.Cos(stayAngle) * radialShift,
+                    bossPos.Y + MathF.Sin(stayAngle) * radialShift,
+                    bossPos.Z));
+                float oppAngle = refFacingRadians - sideSign * 90f * Deg2Rad;
+                candidates.Add(new WoWPoint(
+                    bossPos.X + MathF.Cos(oppAngle) * radius,
+                    bossPos.Y + MathF.Sin(oppAngle) * radius,
+                    bossPos.Z));
+            }
+
+            float currentDist = MathF.Sqrt(distSq);
+            float minMoveSq = isTank ? 2.5f * 2.5f : 4.0f * 4.0f;
+            foreach (WoWPoint rawCandidate in candidates)
+            {
+                WoWPoint candidate = rawCandidate;
+                if (!isTank && currentDist > 28.0f)
+                {
+                    float cdx = rawCandidate.X - currentPos.X;
+                    float cdy = rawCandidate.Y - currentPos.Y;
+                    float clen = MathF.Sqrt(cdx * cdx + cdy * cdy);
+                    if (clen > 12.0f)
+                    {
+                        float scale = 12.0f / clen;
+                        candidate = new WoWPoint(
+                            currentPos.X + cdx * scale,
+                            currentPos.Y + cdy * scale,
+                            bossPos.Z);
+                    }
+                }
+                if (!isTank && Math.Abs(signedOffsetDeg) > 50f)
+                {
+                    float candAngle = ComputeAngleFromAxisDegrees(candidate, bossPos, refFacingRadians);
+                    if (candAngle >= 0f && candAngle <= 50f)
+                        continue;
+                }
+                if (candidate.DistanceSqr(currentPos) < minMoveSq)
+                    continue;
+                if (isRouteSafe != null && !isRouteSafe(candidate))
+                    continue;
+                return candidate;
+            }
+
+            return WoWPoint.Zero;
         }
 
         /// <summary>

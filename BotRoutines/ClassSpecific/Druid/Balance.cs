@@ -194,10 +194,11 @@ namespace Singular.ClassSpecific.Druid
                             ret => StyxWoW.Me.CurrentTarget != null ? StyxWoW.Me.CurrentTarget.Location : WoWPoint.Zero),
                         Spell.Cast("Starfall", 
                             ret => StyxWoW.Me, 
-                            ret => SingularSettings.Instance.Druid.UseStarfall && IsStarfallSafe()),
+                            ret => SingularSettings.Instance.Druid.UseStarfall && IsStarfallSafe() &&
+                                   GetEngagedUnits().Any(u => u != null && u.Distance <= StarfallRange && !u.IsImmune(WoWSpellSchool.Arcane))),
                 
                         Spell.Cast("Moonfire", 
-                            ret => GetEngagedUnits().FirstOrDefault(u => !u.HasMyAura("Moonfire") && u.InLineOfSpellSight)),
+                            ret => GetEngagedUnits().FirstOrDefault(u => !u.HasMyAura("Moonfire") && !u.IsImmune(WoWSpellSchool.Arcane) && u.InLineOfSpellSight)),
                         Spell.Cast("Insect Swarm", 
                             ret => GetEngagedUnits().FirstOrDefault(u => !u.HasMyAura("Insect Swarm") && u.InLineOfSpellSight))
                         )),
@@ -205,6 +206,7 @@ namespace Singular.ClassSpecific.Druid
                 // Refresh MF/SF
                 Spell.Cast("Moonfire", 
                     ret => StyxWoW.Me.CurrentTarget != null &&
+                           !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Arcane) &&
                            ((StyxWoW.Me.CurrentTarget.HealthPercent > 20 && StyxWoW.Me.CurrentTarget.GetAuraTimeLeft("Moonfire", true).TotalSeconds < 2) ||
                             StyxWoW.Me.IsMoving)),
 
@@ -352,6 +354,10 @@ namespace Singular.ClassSpecific.Druid
                             ret => BestAoeTarget != null ? BestAoeTarget.Location : WoWPoint.Zero,
                             ret => !StyxWoW.Me.IsMoving &&
                                    StyxWoW.Me.ManaPercent >= 35 &&
+                                   StyxWoW.Me.HealthPercent >= 55 &&
+                                   !GetEngagedUnits().Any(u =>
+                                       u.Distance <= 12f &&
+                                       string.Equals(u.CurrentCastingSpell?.Name, "Whirlwind", StringComparison.OrdinalIgnoreCase)) &&
                                    GetEngagedUnits().Count(u => u.HealthPercent > 40 && !u.IsImmune(WoWSpellSchool.Nature)) >= 3 &&
                                    BestAoeTarget != null &&
                                    Clusters.GetClusterCount(BestAoeTarget, GetEngagedUnits(), ClusterType.Radius, 10f) >= 3)),

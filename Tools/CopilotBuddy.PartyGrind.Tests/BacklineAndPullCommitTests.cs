@@ -675,5 +675,50 @@ namespace CopilotBuddy.PartyGrind.Tests
 
             Assert.Equal(WoWPoint.Zero, tooCloseGrounded);
         }
+
+        [Fact]
+        public void CloseRangeStandOff_StopsAtRangedDistanceInsteadOfTankPosition()
+        {
+            var tank = new WoWPoint(400f, 180f, -35f);
+            var farPlayer = new WoWPoint(360f, 180f, -35f);
+            WoWPoint dest = PartyGrindBot.ResolveCloseRangeStandOffDestination(farPlayer, tank, 20f);
+            Assert.Equal(380f, dest.X, 2);
+            Assert.Equal(180f, dest.Y, 2);
+            Assert.True(dest.Distance(tank) >= 14f);
+
+            var clampedLow = PartyGrindBot.ResolveCloseRangeStandOffDestination(farPlayer, tank, 5f);
+            Assert.Equal(14f, clampedLow.Distance2D(tank), 2);
+
+            var clampedHigh = PartyGrindBot.ResolveCloseRangeStandOffDestination(farPlayer, tank, 35f);
+            Assert.Equal(22f, clampedHigh.Distance2D(tank), 2);
+
+            var alreadyClose = new WoWPoint(385f, 180f, -35f);
+            Assert.Equal(alreadyClose, PartyGrindBot.ResolveCloseRangeStandOffDestination(alreadyClose, tank, 20f));
+        }
+
+        [Fact]
+        public void RangedRetreat_RetreatsFromWhirlwindOrLowHpChannelEvenDuringChannel()
+        {
+            Assert.True(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.DpsRanged, true, true, 12.0f, 2f, targetCastingWhirlwind: true, isChanneling: true, selfHealthPercent: 95f, wasRetreating: false));
+            Assert.False(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.DpsRanged, true, true, 12.5f, 2f, targetCastingWhirlwind: true, isChanneling: true, selfHealthPercent: 95f, wasRetreating: false));
+            Assert.True(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.DpsRanged, true, true, 15.0f, 2f, targetCastingWhirlwind: true, isChanneling: true, selfHealthPercent: 95f, wasRetreating: true));
+            Assert.True(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.DpsRanged, true, true, 6.0f, 2f, targetCastingWhirlwind: false, isChanneling: true, selfHealthPercent: 40f, wasRetreating: false));
+            Assert.True(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.DpsRanged, true, true, 13.0f, 2f, targetCastingWhirlwind: false, isChanneling: true, selfHealthPercent: 40f, wasRetreating: true));
+            Assert.False(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.DpsRanged, true, true, 6.0f, 2f, targetCastingWhirlwind: false, isChanneling: true, selfHealthPercent: 80f, wasRetreating: false));
+            Assert.False(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.Healer, true, true, 11.0f, 2f, targetCastingWhirlwind: true, isChanneling: false, selfHealthPercent: 90f, wasRetreating: false));
+            Assert.False(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.DpsRanged, false, true, 5.0f, 2f, targetCastingWhirlwind: true, isChanneling: true, selfHealthPercent: 20f, wasRetreating: false));
+            Assert.True(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.Healer, true, true, 6.0f, 2f, targetCastingWhirlwind: true, isChanneling: false, selfHealthPercent: 90f, wasRetreating: false));
+            Assert.True(PartyGrindBot.ShouldRangedRetreatFromThreat(
+                SquadRole.DpsRanged, true, true, 5.0f, 2f, targetCastingWhirlwind: false, isChanneling: false, selfHealthPercent: 90f, wasRetreating: false));
+        }
     }
 }

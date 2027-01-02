@@ -39,7 +39,9 @@ namespace Styx.Logic.Relogin
     {
         NotSubmitted = 0,
         Submitted,
-        Unknown
+        Unknown,
+        UiHiddenOrBusy,
+        DialogVisible
     }
 
     internal enum ProcessIdentityCheck
@@ -1042,16 +1044,21 @@ namespace Styx.Logic.Relogin
                 "for i = 1, GetNumGameAccounts() do " +
                     "if GetGameAccountInfo(i):upper() == acct:upper() then WoWAccountSelect_SelectAccount(i) end " +
                 "end " +
+                "return 0 " +
+            "elseif (GlueDialog and GlueDialog:IsVisible()) then " +
+                "return 3 " +
             "elseif (AccountLoginUI and AccountLoginUI:IsVisible()) then " +
                 "if allowSubmit then " +
                     "DefaultServerLogin(user, pass) " +
                     "AccountLoginUI:Hide() " +
                     "return 1 " +
                 "end " +
+                "return 0 " +
             "elseif (RealmList and RealmList:IsVisible()) then " +
                 "{3}" +
+                "return 0 " +
             "end " +
-            "return 0 ";
+            "return 2 ";
 
         // Realm loop: {0} is the (escaped) realm name. Declares its own local so it can be
         // used both from the login chunk and from the character-selection chunk.
@@ -1124,15 +1131,129 @@ namespace Styx.Logic.Relogin
                 acct, user, pass, realmLoop, allowCredentialSubmit ? "true" : "false");
 
             List<string> values = Lua.GetReturnValues(script, "ReloginLogin", logScriptOnError: false);
+            if (values == null || values.Count == 0)
+                return allowCredentialSubmit ? LoginSubmitResult.Unknown : LoginSubmitResult.NotSubmitted;
+            if (values[0] == "3")
+                return LoginSubmitResult.DialogVisible;
+            if (values[0] == "2")
+                return LoginSubmitResult.UiHiddenOrBusy;
             if (!allowCredentialSubmit)
                 return LoginSubmitResult.NotSubmitted;
-            if (values == null || values.Count == 0)
-                return LoginSubmitResult.Unknown;
             if (values[0] == "1")
                 return LoginSubmitResult.Submitted;
             if (values[0] == "0")
                 return LoginSubmitResult.NotSubmitted;
             return LoginSubmitResult.Unknown;
+        }
+
+        internal readonly struct GlueDialogInfo
+        {
+            public readonly string Which;
+            public readonly string Text;
+            public readonly string Button1Text;
+
+            public GlueDialogInfo(string which, string text, string button1Text)
+            {
+                Which = which ?? "";
+                Text = text ?? "";
+                Button1Text = button1Text ?? "";
+            }
+
+            public bool IsVisible => !string.IsNullOrEmpty(Which) || !string.IsNullOrEmpty(Text) || !string.IsNullOrEmpty(Button1Text);
+        }
+
+        internal static GlueDialogInfo ReadGlueDialogInfo()
+        {
+            try
+            {
+                List<string> values = Lua.GetReturnValues(
+                    "if (GlueDialog and GlueDialog:IsVisible()) then " +
+                        "local w = GlueDialog.which or '' " +
+                        "local t = '' " +
+                        "if (GlueDialogText and GlueDialogText:IsVisible() and GlueDialogText.GetText) then t = GlueDialogText:GetText() or '' " +
+                        "elseif (GlueDialogHTML and GlueDialogHTML:IsVisible()) then " +
+                            "if (GlueDialogHTML.GetText) then t = GlueDialogHTML:GetText() or '' " +
+                            "elseif (GlueDialogHTML.GetRegions) then " +
+                                "local parts = {} " +
+                                "for _, r in ipairs({GlueDialogHTML:GetRegions()}) do " +
+                                    "if (r and r.GetObjectType and r:GetObjectType() == 'FontString' and r.GetText) then " +
+                                        "local s = r:GetText() " +
+                                        "if (s and s ~= '') then parts[#parts + 1] = s end " +
+                                    "end " +
+                                "end " +
+                                "t = table.concat(parts, ' ') " +
+                            "end " +
+                        "end " +
+                        "local b = (GlueDialogButton1 and GlueDialogButton1.GetText and GlueDialogButton1:GetText()) or '' " +
+                        "return w, t, b " +
+                    "end return '', '', ''",
+                    "ReloginDialogInfo",
+                    logScriptOnError: false);
+                if (values == null || values.Count == 0)
+                    return new GlueDialogInfo("", "", "");
+                string which = values[0] ?? "";
+                string text = values.Count > 1 ? (values[1] ?? "") : "";
+                string button1 = values.Count > 2 ? (values[2] ?? "") : "";
+                return new GlueDialogInfo(which, text, button1);
+            }
+            catch
+            {
+                return new GlueDialogInfo("", "", "");
+            }
+        }
+
+        internal static bool IsAccountLoginUiVisible()
+        {
+            try
+            {
+                List<string> values = Lua.GetReturnValues(
+                    "if (AccountLoginUI and AccountLoginUI:IsVisible()) then return '1' end return '0'",
+                    "ReloginLoginVisible",
+                    logScriptOnError: false);
+                return values != null && values.Count > 0 && values[0] == "1";
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static void DismissGlueDialog()
+        {
+            try
+            {
+                Lua.DoString(
+                    "if (GlueDialog and GlueDialog:IsVisible()) then " +
+                        "if (GlueDialog.which == 'CONNECTION_HELP_HTML' or GlueDialog.which == 'CONNECTION_HELP') then " +
+                            "if (GlueDialogButton2 and GlueDialogButton2:IsVisible()) then GlueDialogButton2:Click() " +
+                            "else GlueDialog:Hide() end " +
+                        "elseif (GlueDialogButton1 and GlueDialogButton1:IsVisible()) then GlueDialogButton1:Click() " +
+                        "elseif (GlueDialog_OnClick) then GlueDialog_OnClick(1) " +
+                        "else GlueDialog:Hide() end " +
+                    "end",
+                    "ReloginDismissDialog");
+            }
+            catch
+            {
+            }
+        }
+
+        internal static void ShowAccountLoginUi()
+        {
+            try
+            {
+                Lua.DoString(
+                    "if (AccountLoginUI and not AccountLoginUI:IsVisible() " +
+                        "and not (GlueDialog and GlueDialog:IsVisible()) " +
+                        "and not (WoWAccountSelectDialog and WoWAccountSelectDialog:IsVisible()) " +
+                        "and not (RealmList and RealmList:IsVisible())) then " +
+                        "AccountLoginUI:Show() " +
+                    "end",
+                    "ReloginShowLogin");
+            }
+            catch
+            {
+            }
         }
 
         /// <summary>

@@ -216,6 +216,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
             _lastAvoidanceEscapeDestination = WoWPoint.Zero;
             _lastAvoidanceEscapeUntilMs = 0;
+            _xevozzTankMoveUntilMs = 0L;
             lock (PullStateLock)
             {
                 _lastDungeonPullCastUtcMs = 0;
@@ -340,6 +341,15 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const uint SkitteringSwarmerGauntletEntry = 32593U;
         private const uint HallsOfStoneMapId = 599U;
         internal const uint VioletHoldMapId = 608U;
+        internal const uint IchoronBossEntry = 29313U;
+        internal const uint IchorGlobuleEntry = 29321U;
+        internal const int IchoronDrainedSpellId = 59820;
+        internal const uint VioletHoldActivationCrystalEntry = 193611U;
+        internal const float VioletHoldCrystalMaxDistance = 40f;
+        internal const long VioletHoldCrystalCooldownMs = 15000L;
+        internal const long VioletHoldCrystalAttemptTimeoutMs = 8000L;
+        internal const double VioletHoldIchorGlobuleTankBonus = 16000.0;
+        internal const double VioletHoldIchorGlobuleDpsBonus = 65000.0;
         internal const double VioletHoldPortalTankBonus = 8000.0;
         internal const double VioletHoldPortalDpsBonus = 55000.0;
         internal const long VioletHoldPortalRetryBlacklistMs = 5000L;
@@ -619,6 +629,33 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static bool HasUnsafeVerticalDrop(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint> path,
+            float maxDropPerStep = 6f,
+            float maxDropSlope = 1.5f)
+        {
+            if (path == null || path.Count == 0)
+                return false;
+
+            WoWPoint cursor = from;
+            for (int i = 0; i < path.Count; i++)
+            {
+                WoWPoint next = path[i];
+                if (next == WoWPoint.Zero)
+                    continue;
+                float drop = cursor.Z - next.Z;
+                if (drop > maxDropPerStep)
+                {
+                    float dist2D = cursor.Distance2D(next);
+                    if (dist2D < 1f || drop / dist2D > maxDropSlope)
+                        return true;
+                }
+                cursor = next;
+            }
+            return false;
+        }
+
         internal static bool EvaluateSafeTankMove(
             WoWPoint destination,
             ulong excludedGuid,
@@ -643,6 +680,13 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (me == null || destination == WoWPoint.Zero ||
                 !SquadContext.IsDungeonModeActive || !SquadDungeonService.IsInDungeonMap(me))
                 return true;
+
+            if (me.IsFalling)
+            {
+                LogTankDecision(source + ":falling", $"move=hold source={source} reason=falling from={me.Location} destination={destination}");
+                blockReason = TankMoveBlockReason.PathUnavailable;
+                return false;
+            }
 
             var idleUnits = GetIdleHostileUnits(
                 excludedGuid,
@@ -675,6 +719,34 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         idleUnits.RemoveAll(u => !u.IsCrowdControlled && expectedPack.Contains(u.Guid));
                 }
             }
+            if (Navigator.IsRidingElevator && idleUnits.Count == 0 && pullTarget == null)
+                return true;
+
+            WoWPoint from = me.Location;
+            long nowCacheMs = Environment.TickCount64;
+            bool hasActiveNav = Navigator.HasActivePath;
+            WoWPoint navDest = hasActiveNav ? Navigator.Destination : WoWPoint.Zero;
+            if (!TryGetCachedRawPath(nowCacheMs, me.MapId, from, destination, out WoWPoint[] path, out bool partial))
+            {
+                path = Navigator.ComputeRawPath(from, destination, out partial);
+                CacheRawPath(nowCacheMs, me.MapId, from, destination, path, partial);
+            }
+            if (path.Length == 0 || partial || path[path.Length - 1].Distance(destination) > 3f)
+            {
+                LogTankDecision(source + ":path", $"move=hold source={source} reason=path-unavailable from={from} destination={destination} points={path.Length} partial={partial}");
+                blockReason = TankMoveBlockReason.PathUnavailable;
+                return false;
+            }
+
+            WoWPoint[] activePath = hasActiveNav && navDest.Distance(destination) < 1f
+                ? Navigator.GetRemainingNavPath() : Array.Empty<WoWPoint>();
+            if (HasUnsafeVerticalDrop(from, path) || (activePath.Length != 0 && HasUnsafeVerticalDrop(from, activePath)))
+            {
+                LogTankDecision(source + ":drop", $"move=hold source={source} reason=unsafe-vertical-drop from={from} destination={destination} points={path.Length}");
+                blockReason = TankMoveBlockReason.PathUnavailable;
+                return false;
+            }
+
             if (idleUnits.Count == 0 && pullTarget == null)
                 return true;
 
@@ -695,29 +767,12 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     pathClearance = ResolveCombatMeleeClearance(source, targetEngaged: true, targetIsRangedOrCaster: true);
                 }
             }
-            WoWPoint from = me.Location;
-            long nowCacheMs = Environment.TickCount64;
-            bool hasActiveNav = Navigator.HasActivePath;
-            WoWPoint navDest = hasActiveNav ? Navigator.Destination : WoWPoint.Zero;
-            if (!TryGetCachedRawPath(nowCacheMs, me.MapId, from, destination, out WoWPoint[] path, out bool partial))
-            {
-                path = Navigator.ComputeRawPath(from, destination, out partial);
-                CacheRawPath(nowCacheMs, me.MapId, from, destination, path, partial);
-            }
-            if (path.Length == 0 || partial || path[path.Length - 1].Distance(destination) > 3f)
-            {
-                LogTankDecision(source + ":path", $"move=hold source={source} reason=path-unavailable from={from} destination={destination} points={path.Length} partial={partial}");
-                blockReason = TankMoveBlockReason.PathUnavailable;
-                return false;
-            }
 
             var idleSnapshots = idleUnits.Select(u => (Unit: u, Location: u.Location, Clearance: combatMeleePerHostileClearance
                 ? ResolveCombatMeleeClearance(source, targetEngaged: true, targetIsRangedOrCaster: true, me.Level, u.Level)
                 : (prePullCcPackMembers != null && !u.IsCrowdControlled && prePullCcPackMembers.Contains(u.Guid)
                     ? ResolvePrePullCcPackMemberClearance(me.Level, u.Level)
                     : pathClearance))).ToList();
-            WoWPoint[] activePath = hasActiveNav && navDest.Distance(destination) < 1f
-                ? Navigator.GetRemainingNavPath() : Array.Empty<WoWPoint>();
             var blocker = idleSnapshots
                 .Where(u => !IsPathSafeFromSingleHostile(from, path, u.Location, u.Clearance) ||
                             (activePath.Length != 0 && !IsPathSafeFromSingleHostile(from, activePath, u.Location, u.Clearance)))
@@ -725,7 +780,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 .FirstOrDefault();
             if (blocker.Unit != null)
             {
-                LogTankDecision(source + ":hostiles", $"move=hold source={source} reason=idle-hostile-on-path clearance={blocker.Clearance:0.#} from={from} destination={destination} focus={me.CurrentTargetGuid} idleCount={idleUnits.Count} blocker={blocker.Unit.Name}:{blocker.Unit.Guid}@{blocker.Location}");
+                LogTankDecision(source + ":hostiles", $"move=hold source={source} reason=idle-hostile-on-path clearance={blocker.Clearance:0.#} blockerDist={blocker.Location.Distance(from):F1} from={from} destination={destination} focus={me.CurrentTargetGuid} idleCount={idleUnits.Count} blocker={blocker.Unit.Name}:{blocker.Unit.Guid}@{blocker.Location}");
                 blockReason = TankMoveBlockReason.IdleHostileOnPath;
                 blockingUnit = blocker.Unit;
                 return false;
@@ -921,6 +976,47 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             return false;
         }
 
+        internal static bool ShouldSuppressUnsafeTankStopForRejoinOrMelee(
+            WoWPoint currentLocation,
+            WoWPoint destination,
+            bool inCombat,
+            bool hasEngagedCurrentTarget,
+            WoWPoint currentTargetLocation,
+            float currentTargetMeleeReach,
+            bool healerKnown,
+            WoWPoint healerLocation,
+            IReadOnlyList<WoWPoint> idleHostiles,
+            float clearance,
+            IReadOnlyList<WoWPoint>? routeWaypoints = null)
+        {
+            if (!inCombat || destination == WoWPoint.Zero)
+                return false;
+
+            if (!IsPointSafeFromIdleHostiles(destination, idleHostiles, clearance, currentLocation))
+                return false;
+
+            IReadOnlyList<WoWPoint> pathToCheck = routeWaypoints is { Count: > 0 }
+                ? routeWaypoints
+                : new[] { destination };
+            if (!IsTankChasePathSafe(currentLocation, pathToCheck, idleHostiles, clearance))
+                return false;
+
+            if (healerKnown && healerLocation != WoWPoint.Zero)
+            {
+                float currentHealerDist = currentLocation.Distance2D(healerLocation);
+                if (currentHealerDist > 25f && destination.Distance2D(healerLocation) <= currentHealerDist - 1f)
+                    return true;
+            }
+
+            if (hasEngagedCurrentTarget &&
+                currentTargetLocation != WoWPoint.Zero &&
+                currentLocation.Distance2D(currentTargetLocation) <= 20f &&
+                destination.Distance2D(currentTargetLocation) <= currentTargetMeleeReach + 2f)
+                return true;
+
+            return false;
+        }
+
         internal static void StopUnsafeTankCombatMove()
         {
             var me = StyxWoW.Me;
@@ -951,6 +1047,56 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (!IsSafeTankCombatMove(destination))
             {
+                var target = me.CurrentTarget;
+                bool hasEngagedTarget = target != null && target.IsValid && !target.Dead &&
+                    (target.Combat || target.IsTargetingMeOrPet || target.IsTargetingMyPartyMember);
+                float meleeReach = target != null && target.IsValid
+                    ? Math.Max(5f, me.CombatReach + 1.3333334f + target.CombatReach)
+                    : 5f;
+                var leader = SquadContext.GetLeaderStateSnapshot();
+                var healerMember = leader?.Members?.FirstOrDefault(m =>
+                    m.IsConnected && m.HasTelemetry && !m.IsDead && !m.IsGhost &&
+                    m.MapId == me.MapId && m.Role == SquadRole.Healer);
+                WoWPoint healerLocation = healerMember != null
+                    ? new WoWPoint(healerMember.X, healerMember.Y, healerMember.Z)
+                    : WoWPoint.Zero;
+                var idleLocations = GetIdleHostileUnits(hasEngagedTarget ? target!.Guid : 0UL, leader?.FocusTargetGuid ?? 0UL)
+                    .Select(u => u.Location)
+                    .ToArray();
+                float clearance = hasEngagedTarget &&
+                    destination.Distance(target!.Location) <= meleeReach + 2f
+                    ? TankCombatMeleeClearance
+                    : TankChaseClearance;
+                long nowCacheMs = Environment.TickCount64;
+                if (!TryGetCachedRawPath(nowCacheMs, me.MapId, me.Location, destination, out WoWPoint[] rawPath, out bool partial))
+                {
+                    rawPath = Navigator.ComputeRawPath(me.Location, destination, out partial);
+                    CacheRawPath(nowCacheMs, me.MapId, me.Location, destination, rawPath, partial);
+                }
+                WoWPoint[] activePath = Navigator.HasActivePath && Navigator.Destination.Distance(destination) < 1f
+                    ? Navigator.GetRemainingNavPath()
+                    : Array.Empty<WoWPoint>();
+                bool routeAvailable = rawPath.Length > 0 && !partial && rawPath[rawPath.Length - 1].Distance(destination) <= 3f;
+                bool activePathSafe = activePath.Length == 0 ||
+                    IsTankChasePathSafe(me.Location, activePath, idleLocations, clearance);
+                bool noVerticalDrop = !me.IsFalling &&
+                    !HasUnsafeVerticalDrop(me.Location, rawPath) &&
+                    (activePath.Length == 0 || !HasUnsafeVerticalDrop(me.Location, activePath));
+                if (routeAvailable && activePathSafe && noVerticalDrop &&
+                    ShouldSuppressUnsafeTankStopForRejoinOrMelee(
+                        me.Location,
+                        destination,
+                        me.Combat,
+                        hasEngagedTarget,
+                        hasEngagedTarget ? target!.Location : WoWPoint.Zero,
+                        meleeReach,
+                        healerMember != null,
+                        healerLocation,
+                        idleLocations,
+                        clearance,
+                        rawPath))
+                    return;
+
                 LogTankDecision("combat:stop", $"move=stop reason=unsafe-active-path position={me.Location} destination={destination} ctm={ctm.Type} navActive={Navigator.HasActivePath}");
                 Navigator.Clear();
                 WoWMovement.MoveStop();
@@ -1006,6 +1152,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private static bool TrySafePeelMove(WoWUnit target, string reason)
         {
             if (StyxWoW.Me?.IsFalling == true)
+                return false;
+            if (StyxWoW.Me != null && IsXevozzTankMoveActive(StyxWoW.Me.MapId, Environment.TickCount64))
                 return false;
             if (!IsSafeTankMove(target.Location, 0UL, "peel"))
                 return false;
@@ -1153,6 +1301,149 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         internal const double RegeneratingFrayerNonPeelPenalty = 16000.0;
         internal const long RegeneratingFrayerPullCooldownMs = 120000L;
 
+        private static readonly HashSet<string> EnemyHealSpellNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Flash Heal", "Heal", "Lesser Heal", "Greater Heal",
+            "Holy Light", "Flash of Light",
+            "Healing Wave", "Lesser Healing Wave",
+            "Healing Touch", "Regrowth", "Nourish",
+            "Chain Heal", "Prayer of Healing",
+            "Renew", "Rejuvenation"
+        };
+
+        internal const double EnemyHealerDpsBonus = 65000.0;
+        internal const double EnemyHealerTankBonus = 14000.0;
+
+        public static bool IsEnemyCastingHealSpell(string? spellName) =>
+            !string.IsNullOrEmpty(spellName) && EnemyHealSpellNames.Contains(spellName);
+
+        public static bool IsEnemyHealerUnitName(string? name) =>
+            string.Equals(name, "Alliance Cleric", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "Horde Cleric", StringComparison.OrdinalIgnoreCase);
+
+        internal static bool ShouldPrioritizeEnemyHealerForDps(
+            bool isBoss,
+            bool unitInCombat,
+            bool isEnemyHealerUnit,
+            bool isCastingHeal) =>
+            !isBoss && unitInCombat && (isEnemyHealerUnit || isCastingHeal);
+
+        internal static bool IsEnemyHealerConnectedToSquad(
+            bool taggedByMe,
+            bool taggedByOther,
+            bool targetingSquad,
+            bool isLeaderTarget,
+            bool currentTargetConnectedToSquad)
+        {
+            if (targetingSquad || isLeaderTarget)
+                return true;
+            if (taggedByOther && !taggedByMe)
+                return false;
+            return taggedByMe || currentTargetConnectedToSquad;
+        }
+
+        internal static bool ShouldIncludeEngagedEnemyHealer(
+            bool squadEngaged,
+            bool isPriorityEnemyHealerAdd,
+            bool connectedToSquad,
+            float distanceToPlayer,
+            float maxDistance = 60f) =>
+            squadEngaged && isPriorityEnemyHealerAdd && connectedToSquad && distanceToPlayer <= maxDistance;
+
+        private static bool IsEnemyHealerUnitConnectedToSquad(
+            WoWUnit unit,
+            HashSet<ulong> memberGuids,
+            SquadLeaderState? leader,
+            bool squadEngaged)
+        {
+            ulong unitTargetGuid = unit.CurrentTargetGuid;
+            bool targetingSquad = unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
+                (unitTargetGuid != 0 && memberGuids.Contains(unitTargetGuid));
+            bool isLeaderTarget = leader != null &&
+                (unit.Guid == leader.FocusTargetGuid ||
+                 (leader.SecondaryTargetGuid != 0 && unit.Guid == leader.SecondaryTargetGuid));
+            bool taggedByMe = unit.TaggedByMe;
+            bool taggedByOther = unit.TaggedByOther;
+            bool currentTargetConnected = false;
+
+            if (!targetingSquad && !isLeaderTarget && !(taggedByOther && !taggedByMe) && !taggedByMe &&
+                unitTargetGuid != 0 && unitTargetGuid != unit.Guid)
+            {
+                WoWUnit? healTarget = unit.CurrentTarget;
+                if (healTarget != null && healTarget.IsValid && !healTarget.Dead && healTarget.Combat)
+                {
+                    ulong healTargetTargetGuid = healTarget.CurrentTargetGuid;
+                    bool healTargetTargetingSquad = healTarget.IsTargetingMyPartyMember || healTarget.IsTargetingMeOrPet ||
+                        (healTargetTargetGuid != 0 && memberGuids.Contains(healTargetTargetGuid));
+                    bool healTargetIsLeaderTarget = leader != null &&
+                        (healTarget.Guid == leader.FocusTargetGuid ||
+                         (leader.SecondaryTargetGuid != 0 && healTarget.Guid == leader.SecondaryTargetGuid));
+                    currentTargetConnected = IsEnemyHealerConnectedToSquad(
+                        healTarget.TaggedByMe,
+                        healTarget.TaggedByOther,
+                        healTargetTargetingSquad,
+                        healTargetIsLeaderTarget,
+                        IsBossOrTrapEngagedWithSquad(healTarget, squadEngaged));
+                }
+            }
+
+            return IsEnemyHealerConnectedToSquad(
+                taggedByMe,
+                taggedByOther,
+                targetingSquad,
+                isLeaderTarget,
+                currentTargetConnected);
+        }
+
+        internal static bool ShouldPrioritizeEnemyHealerForTank(
+            bool isBoss,
+            bool unitInCombat,
+            bool isEnemyHealerUnit,
+            bool isCastingHeal,
+            float distanceToTank,
+            bool tankInCombat) =>
+            ShouldPrioritizeEnemyHealerForTank(
+                isBoss,
+                unitInCombat,
+                isEnemyHealerUnit,
+                isCastingHeal,
+                distanceToTank,
+                tankInCombat,
+                isCurrentFocus: false);
+
+        internal static bool ShouldPrioritizeEnemyHealerForTank(
+            bool isBoss,
+            bool unitInCombat,
+            bool isEnemyHealerUnit,
+            bool isCastingHeal,
+            float distanceToTank,
+            bool tankInCombat,
+            bool isCurrentFocus)
+        {
+            if (isBoss || !unitInCombat)
+                return false;
+
+            if (isCurrentFocus && (isEnemyHealerUnit || isCastingHeal))
+                return distanceToTank <= 36f;
+
+            return distanceToTank <= 28f &&
+                   (isCastingHeal || (isEnemyHealerUnit && (distanceToTank <= 22f || !tankInCombat)));
+        }
+
+        public static bool IsPriorityEnemyHealerAddUnit(WoWUnit? unit)
+        {
+            if (unit == null || !unit.IsValid || unit.Dead || !unit.Combat ||
+                !unit.Attackable || unit.IsFriendly || unit.IsPlayer || unit.IsPet ||
+                unit.ControllingPlayer != null || SquadDungeonService.IsKnownBossUnit(unit))
+                return false;
+
+            if (SquadCcSafety.IsCrowdControlDisqualifyingTarget(unit))
+                return false;
+
+            return IsEnemyHealerUnitName(unit.Name) ||
+                   IsEnemyCastingHealSpell(unit.CurrentCastingSpell?.Name);
+        }
+
         internal static bool IsPriorityEncounterTrap(uint entry) => entry == 23965U || entry == 26918U || entry == 28619U;
 
         public static bool IsPriorityEncounterTrapUnit(WoWUnit? unit) =>
@@ -1231,6 +1522,576 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             !unit.Dead &&
             IsVioletHoldPortalUnit(StyxWoW.Me?.MapId ?? 0U, unit.Entry);
 
+        internal static bool IsIchoronDrained(uint mapId, uint entry, bool hasDrainedAura) =>
+            mapId == VioletHoldMapId && entry == IchoronBossEntry && hasDrainedAura;
+
+        public static bool IsIchoronDrainedUnit(WoWUnit? unit) =>
+            unit != null &&
+            unit.IsValid &&
+            IsIchoronDrained(
+                StyxWoW.Me?.MapId ?? 0U,
+                unit.Entry,
+                unit.HasAura(IchoronDrainedSpellId) || unit.HasAura("Drained"));
+
+        internal static bool ShouldPrioritizeIchorGlobule(uint mapId, uint entry, bool unitCombat, bool squadInCombat) =>
+            mapId == VioletHoldMapId && entry == IchorGlobuleEntry && (unitCombat || squadInCombat);
+
+        public static bool IsIchorGlobulePriorityUnit(WoWUnit? unit) =>
+            unit != null &&
+            unit.IsValid &&
+            !unit.Dead &&
+            ShouldPrioritizeIchorGlobule(
+                StyxWoW.Me?.MapId ?? 0U,
+                unit.Entry,
+                unit.Combat,
+                StyxWoW.Me?.Combat == true || SquadContext.GetLeaderStateSnapshot()?.InCombat == true);
+
+        internal static bool IsDesignatedVioletHoldCrystalClicker(
+            SquadRole localRole,
+            string? localName,
+            SquadLeaderState? leader,
+            uint localMapId = VioletHoldMapId)
+        {
+            if (localRole is not (SquadRole.DpsRanged or SquadRole.DpsMelee or SquadRole.HybridOffHeal))
+                return false;
+            if (string.IsNullOrEmpty(localName) || leader?.Members == null || leader.Members.Count == 0)
+                return leader?.Members == null || leader.Members.Count == 0;
+
+            var eligible = leader.Members
+                .Where(m => m != null && m.IsConnected && !m.IsDead && !m.IsGhost &&
+                            (!leader.HasValidMap || m.MapId == localMapId) &&
+                            m.Role is SquadRole.DpsRanged or SquadRole.DpsMelee)
+                .OrderBy(m => m.CharacterName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(m => m.Guid)
+                .ToList();
+
+            if (eligible.Count == 0)
+            {
+                eligible = leader.Members
+                    .Where(m => m != null && m.IsConnected && !m.IsDead && !m.IsGhost &&
+                                (!leader.HasValidMap || m.MapId == localMapId) &&
+                                m.Role == SquadRole.HybridOffHeal)
+                    .OrderBy(m => m.CharacterName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(m => m.Guid)
+                    .ToList();
+            }
+
+            if (eligible.Count == 0)
+                return false;
+
+            return string.Equals(eligible[0].CharacterName, localName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool ShouldTriggerVioletHoldCrystal(
+            bool isDesignatedClicker,
+            bool isDrained,
+            bool clickedThisDrainedPhase,
+            long lastAttemptMs,
+            long nowMs,
+            long cooldownMs = VioletHoldCrystalCooldownMs) =>
+            isDesignatedClicker &&
+            isDrained &&
+            !clickedThisDrainedPhase &&
+            (lastAttemptMs == 0L || nowMs - lastAttemptMs >= cooldownMs);
+
+        public static bool CanLocalPlayerUseVioletHoldCrystal()
+        {
+            var me = StyxWoW.Me;
+            if (me == null || !me.IsValid || !me.IsAlive || me.MapId != VioletHoldMapId)
+                return false;
+            if (me.IsTank() || me.IsHealer())
+                return false;
+            var settings = SquadContext.ActiveSettings ?? SquadSettings.Instance;
+            var leader = SquadContext.GetLeaderStateSnapshot();
+            return IsDesignatedVioletHoldCrystalClicker(settings.Role, me.Name, leader, me.MapId);
+        }
+
+        public const uint VioletHoldXevozzEntry = 29266U;
+        public const uint VioletHoldEtherealSphereEntry = 29271U;
+        public const int VioletHoldArcaneBuffetNormalSpellId = 54226;
+        public const int VioletHoldArcaneBuffetHeroicSpellId = 59485;
+        public const float XevozzSphereTriggerRadius = 18f;
+        public const float XevozzSphereAvoidRadius = 16f;
+        public const float XevozzRangedMaxTankDistance = 28f;
+        public const float XevozzWaypointPrecision = 5f;
+        public const float XevozzAnchorPrecision = 6f;
+        public const long XevozzMinHoldAfterArrivalMs = 2000L;
+        public const long XevozzTankMoveLeaseMs = 500L;
+        private static long _xevozzTankMoveUntilMs;
+
+        public static void MarkXevozzTankMoveActive(long nowMs) =>
+            _xevozzTankMoveUntilMs = nowMs + XevozzTankMoveLeaseMs;
+
+        public static void ClearXevozzTankMoveActive() =>
+            _xevozzTankMoveUntilMs = 0L;
+
+        internal static bool IsXevozzTankMoveActive(uint mapId, long nowMs) =>
+            mapId == VioletHoldMapId && nowMs < _xevozzTankMoveUntilMs;
+
+        public static readonly WoWPoint[] XevozzKiteWaypoints =
+        {
+            new(1915.66f, 818.90f, 39.44f),
+            new(1922.25f, 819.63f, 43.21f),
+            new(1928.23f, 813.63f, 50.52f),
+            new(1933.41f, 809.48f, 52.41f),
+            new(1937.88f, 793.63f, 52.41f),
+            new(1935.46f, 779.48f, 52.41f),
+            new(1930.77f, 763.38f, 51.49f),
+            new(1919.13f, 760.30f, 50.40f),
+            new(1895.80f, 753.40f, 47.70f)
+        };
+
+        internal static bool IsArcaneBuffetMatch(uint mapId, bool hasNormalId, bool hasHeroicId, bool hasName) =>
+            hasNormalId || hasHeroicId || (mapId == VioletHoldMapId && hasName);
+
+        public static bool HasArcaneBuffetAura(WoWUnit? unit, uint mapId)
+        {
+            if (unit == null || !unit.IsValid)
+                return false;
+            return IsArcaneBuffetMatch(
+                mapId,
+                unit.HasAura(VioletHoldArcaneBuffetNormalSpellId),
+                unit.HasAura(VioletHoldArcaneBuffetHeroicSpellId),
+                mapId == VioletHoldMapId && unit.HasAura("Arcane Buffet"));
+        }
+
+        public static bool PrepareXevozzCastStop(bool isCasting, long nowMs, System.Action stopCast, ref long lastStopRequestMs)
+        {
+            if (!isCasting)
+            {
+                lastStopRequestMs = 0L;
+                return true;
+            }
+            if (lastStopRequestMs == 0L || nowMs < lastStopRequestMs || nowMs - lastStopRequestMs >= 250L)
+            {
+                lastStopRequestMs = nowMs;
+                stopCast();
+            }
+            return false;
+        }
+
+        public sealed class XevozzKiteTracker
+        {
+            private int _targetAnchorIndex;
+            private int _waypointIndex;
+            private bool _isKiting;
+            private bool _hasArrivedAtAnchor;
+            private long _arrivedAtMs;
+            private readonly HashSet<ulong> _seenSphereGuids = new();
+
+            public int TargetAnchorIndex => _targetAnchorIndex;
+            public int WaypointIndex => _waypointIndex;
+            public bool IsKiting => _isKiting;
+
+            public void Reset()
+            {
+                _targetAnchorIndex = 0;
+                _waypointIndex = 0;
+                _isKiting = false;
+                _hasArrivedAtAnchor = false;
+                _arrivedAtMs = 0L;
+                _seenSphereGuids.Clear();
+            }
+
+            public bool TryUpdateTankTarget(
+                WoWPoint tankLocation,
+                IReadOnlyList<(ulong Guid, WoWPoint Location)> spheres,
+                long nowMs,
+                out WoWPoint destination,
+                out bool isKiting,
+                out bool skipRadialAvoidance)
+            {
+                int lastIndex = XevozzKiteWaypoints.Length - 1;
+
+                if (_isKiting)
+                {
+                    int dir = _targetAnchorIndex > _waypointIndex ? 1 : -1;
+                    int nearestIdx = FindNearestXevozzWaypointIndex(tankLocation);
+                    if ((nearestIdx - _waypointIndex) * dir > 0 && (nearestIdx - _targetAnchorIndex) * dir <= 0)
+                        _waypointIndex = nearestIdx;
+                    while (_waypointIndex != _targetAnchorIndex &&
+                           tankLocation.Distance(XevozzKiteWaypoints[_waypointIndex]) <= XevozzWaypointPrecision)
+                    {
+                        _waypointIndex += dir;
+                    }
+
+                    if (_waypointIndex == _targetAnchorIndex &&
+                        tankLocation.Distance(XevozzKiteWaypoints[_targetAnchorIndex]) <= XevozzAnchorPrecision)
+                    {
+                        _isKiting = false;
+                        _hasArrivedAtAnchor = true;
+                        _arrivedAtMs = nowMs;
+                        RecordSphereGuids(spheres);
+                        destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                        isKiting = false;
+                        skipRadialAvoidance = false;
+                        return false;
+                    }
+
+                    destination = XevozzKiteWaypoints[_waypointIndex];
+                    isKiting = true;
+                    skipRadialAvoidance = true;
+                    return true;
+                }
+
+                float distToAnchor = tankLocation.Distance(XevozzKiteWaypoints[_targetAnchorIndex]);
+                if (!_hasArrivedAtAnchor)
+                {
+                    if (distToAnchor > XevozzAnchorPrecision)
+                    {
+                        destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                        isKiting = false;
+                        skipRadialAvoidance = true;
+                        return true;
+                    }
+
+                    _hasArrivedAtAnchor = true;
+                    _arrivedAtMs = nowMs;
+                    RecordSphereGuids(spheres);
+                    if (!HasSphereWithin(tankLocation, spheres, 12f))
+                    {
+                        destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                        isKiting = false;
+                        skipRadialAvoidance = false;
+                        return false;
+                    }
+                }
+
+                bool newSphereSeen = false;
+                bool closeSphere = false;
+                for (int i = 0; i < spheres.Count; i++)
+                {
+                    if (!_seenSphereGuids.Contains(spheres[i].Guid))
+                        newSphereSeen = true;
+                    if (tankLocation.Distance(spheres[i].Location) < XevozzSphereTriggerRadius)
+                        closeSphere = true;
+                }
+
+                bool holdElapsed = nowMs < _arrivedAtMs || nowMs - _arrivedAtMs >= XevozzMinHoldAfterArrivalMs;
+                bool veryCloseSphere = HasSphereWithin(tankLocation, spheres, 12f);
+                if (newSphereSeen || veryCloseSphere || (holdElapsed && closeSphere))
+                {
+                    int currentAnchor = _targetAnchorIndex;
+                    _targetAnchorIndex = currentAnchor == 0 ? lastIndex : 0;
+                    _waypointIndex = currentAnchor + (_targetAnchorIndex > currentAnchor ? 1 : -1);
+                    _isKiting = true;
+                    destination = XevozzKiteWaypoints[_waypointIndex];
+                    isKiting = true;
+                    skipRadialAvoidance = true;
+                    return true;
+                }
+
+                if (distToAnchor > XevozzAnchorPrecision)
+                {
+                    destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                    isKiting = false;
+                    skipRadialAvoidance = true;
+                    return true;
+                }
+
+                destination = XevozzKiteWaypoints[_targetAnchorIndex];
+                isKiting = false;
+                skipRadialAvoidance = false;
+                return false;
+            }
+
+            public bool TryHandleMoveFailure()
+            {
+                if (!_isKiting || _waypointIndex == _targetAnchorIndex)
+                    return false;
+                _waypointIndex += _targetAnchorIndex > _waypointIndex ? 1 : -1;
+                return true;
+            }
+
+            private void RecordSphereGuids(IReadOnlyList<(ulong Guid, WoWPoint Location)> spheres)
+            {
+                _seenSphereGuids.Clear();
+                for (int i = 0; i < spheres.Count; i++)
+                    _seenSphereGuids.Add(spheres[i].Guid);
+            }
+
+            private static bool HasSphereWithin(
+                WoWPoint location,
+                IReadOnlyList<(ulong Guid, WoWPoint Location)> spheres,
+                float radius)
+            {
+                float radiusSqr = radius * radius;
+                for (int i = 0; i < spheres.Count; i++)
+                {
+                    if (location.DistanceSqr(spheres[i].Location) < radiusSqr)
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        private static int FindNearestXevozzWaypointIndex(WoWPoint location)
+        {
+            int bestIdx = 0;
+            float bestDistSqr = float.MaxValue;
+            for (int i = 0; i < XevozzKiteWaypoints.Length; i++)
+            {
+                float distSqr = location.DistanceSqr(XevozzKiteWaypoints[i]);
+                if (distSqr < bestDistSqr)
+                {
+                    bestDistSqr = distSqr;
+                    bestIdx = i;
+                }
+            }
+            return bestIdx;
+        }
+
+        private static float GetMinDistanceToPoints(WoWPoint location, IReadOnlyList<WoWPoint> points)
+        {
+            float min = float.MaxValue;
+            for (int i = 0; i < points.Count; i++)
+            {
+                float d = location.Distance(points[i]);
+                if (d < min)
+                    min = d;
+            }
+            return min;
+        }
+
+        public static bool IsXevozzPathSafeFromSpheres(
+            WoWPoint from,
+            IReadOnlyList<WoWPoint> path,
+            IReadOnlyList<WoWPoint> sphereLocations) =>
+            sphereLocations.Count == 0 || IsTankChasePathSafe(from, path, sphereLocations, XevozzSphereAvoidRadius);
+
+        private static bool TryPickSafeXevozzRecoveryWaypoint(
+            WoWPoint meLocation,
+            WoWPoint tankLocation,
+            int tankIdx,
+            IReadOnlyList<WoWPoint> sphereLocations,
+            float maxTankDistance,
+            out WoWPoint destination)
+        {
+            int bestIdx = -1;
+            int bestTankStepDist = int.MaxValue;
+            float bestMeDistSqr = float.MaxValue;
+
+            for (int i = 0; i < XevozzKiteWaypoints.Length; i++)
+            {
+                WoWPoint wp = XevozzKiteWaypoints[i];
+                if (wp.Distance(tankLocation) > maxTankDistance)
+                    continue;
+                if (GetMinDistanceToPoints(wp, sphereLocations) < XevozzSphereAvoidRadius + 0.5f)
+                    continue;
+                int tankStepDist = Math.Abs(i - tankIdx);
+                float meDistSqr = meLocation.DistanceSqr(wp);
+                if (bestIdx < 0 || tankStepDist < bestTankStepDist || (tankStepDist == bestTankStepDist && meDistSqr < bestMeDistSqr))
+                {
+                    bestIdx = i;
+                    bestTankStepDist = tankStepDist;
+                    bestMeDistSqr = meDistSqr;
+                }
+            }
+
+            if (bestIdx >= 0)
+            {
+                destination = XevozzKiteWaypoints[bestIdx];
+                return true;
+            }
+            destination = WoWPoint.Zero;
+            return false;
+        }
+
+        private static bool TryPickSafeXevozzEscapeWaypoint(
+            WoWPoint meLocation,
+            WoWPoint tankLocation,
+            int meIdx,
+            int preferredDir,
+            IReadOnlyList<WoWPoint> sphereLocations,
+            float currentClosestSphereDist,
+            float maxTankDistance,
+            out WoWPoint destination)
+        {
+            int bestIdx = -1;
+            bool bestFullySafe = false;
+            int bestDirMatch = -1;
+            float bestMinSphereDist = currentClosestSphereDist + 1f;
+            int bestStepDist = int.MaxValue;
+
+            for (int i = 0; i < XevozzKiteWaypoints.Length; i++)
+            {
+                WoWPoint wp = XevozzKiteWaypoints[i];
+                if (wp.Distance(tankLocation) > maxTankDistance)
+                    continue;
+                if (meLocation.Distance(wp) < 2f)
+                    continue;
+                float minSphereDist = GetMinDistanceToPoints(wp, sphereLocations);
+                bool fullySafe = minSphereDist >= XevozzSphereAvoidRadius + 0.5f;
+                if (!fullySafe && minSphereDist <= currentClosestSphereDist + 1f)
+                    continue;
+
+                int dirMatch = (i - meIdx) * preferredDir > 0 ? 1 : 0;
+                int stepDist = Math.Abs(i - meIdx);
+                bool better = bestIdx < 0 ||
+                    (fullySafe && !bestFullySafe) ||
+                    (fullySafe == bestFullySafe && dirMatch > bestDirMatch) ||
+                    (fullySafe == bestFullySafe && dirMatch == bestDirMatch &&
+                     ((fullySafe && stepDist < bestStepDist) || (!fullySafe && minSphereDist > bestMinSphereDist)));
+                if (better)
+                {
+                    bestIdx = i;
+                    bestFullySafe = fullySafe;
+                    bestDirMatch = dirMatch;
+                    bestMinSphereDist = minSphereDist;
+                    bestStepDist = stepDist;
+                }
+            }
+
+            if (bestIdx >= 0)
+            {
+                destination = XevozzKiteWaypoints[bestIdx];
+                return true;
+            }
+            destination = WoWPoint.Zero;
+            return false;
+        }
+
+        public static bool TrySelectXevozzRangedDestination(
+            bool isHealer,
+            bool isMeleeDps,
+            WoWPoint meLocation,
+            WoWPoint tankLocation,
+            bool hasTankLos,
+            IReadOnlyList<WoWPoint> sphereLocations,
+            out WoWPoint destination,
+            out bool urgentSphereEscape)
+        {
+            int lastIndex = XevozzKiteWaypoints.Length - 1;
+            int meIdx = FindNearestXevozzWaypointIndex(meLocation);
+            int tankIdx = FindNearestXevozzWaypointIndex(tankLocation);
+
+            bool hasSphere = sphereLocations.Count > 0;
+            float closestSphereDist = float.MaxValue;
+            int closestSphereIdx = tankIdx;
+            for (int i = 0; i < sphereLocations.Count; i++)
+            {
+                float d = meLocation.Distance(sphereLocations[i]);
+                if (d < closestSphereDist)
+                {
+                    closestSphereDist = d;
+                    closestSphereIdx = FindNearestXevozzWaypointIndex(sphereLocations[i]);
+                }
+            }
+
+            if (hasSphere && closestSphereDist < XevozzSphereAvoidRadius)
+            {
+                urgentSphereEscape = true;
+                int escapeDir = closestSphereIdx <= meIdx ? 1 : -1;
+                if (TryPickSafeXevozzEscapeWaypoint(meLocation, tankLocation, meIdx, escapeDir, sphereLocations, closestSphereDist, XevozzRangedMaxTankDistance, out destination) ||
+                    TryPickSafeXevozzEscapeWaypoint(meLocation, tankLocation, meIdx, escapeDir, sphereLocations, closestSphereDist, 34f, out destination))
+                {
+                    return true;
+                }
+                destination = WoWPoint.Zero;
+                return false;
+            }
+
+            urgentSphereEscape = false;
+            if (isMeleeDps)
+            {
+                destination = WoWPoint.Zero;
+                return false;
+            }
+            int aheadDir = hasSphere
+                ? (closestSphereIdx <= tankIdx ? 1 : -1)
+                : (tankIdx <= XevozzKiteWaypoints.Length / 2 ? 1 : -1);
+
+            int targetIdx = tankIdx;
+            for (int step = 1; step <= 2; step++)
+            {
+                int candidateIdx = tankIdx + aheadDir * step;
+                if (candidateIdx < 0 || candidateIdx > lastIndex)
+                    break;
+                WoWPoint candidate = XevozzKiteWaypoints[candidateIdx];
+                if (candidate.Distance(tankLocation) <= XevozzRangedMaxTankDistance &&
+                    GetMinDistanceToPoints(candidate, sphereLocations) >= XevozzSphereAvoidRadius + 0.5f)
+                {
+                    targetIdx = candidateIdx;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            WoWPoint targetWp = XevozzKiteWaypoints[targetIdx];
+            float distToTank = meLocation.Distance(tankLocation);
+            bool outOfRangeOrLos = distToTank > XevozzRangedMaxTankDistance || !hasTankLos;
+            bool onTrailingSide = hasSphere && (closestSphereIdx <= tankIdx ? meIdx < tankIdx : meIdx > tankIdx);
+            bool targetSafe = GetMinDistanceToPoints(targetWp, sphereLocations) >= XevozzSphereAvoidRadius + 0.5f;
+
+            if (!targetSafe)
+            {
+                if (!outOfRangeOrLos)
+                {
+                    destination = WoWPoint.Zero;
+                    return false;
+                }
+                if (TryPickSafeXevozzRecoveryWaypoint(meLocation, tankLocation, tankIdx, sphereLocations, XevozzRangedMaxTankDistance, out destination) ||
+                    TryPickSafeXevozzRecoveryWaypoint(meLocation, tankLocation, tankIdx, sphereLocations, 34f, out destination))
+                {
+                    return meLocation.Distance(destination) > 2.5f;
+                }
+                urgentSphereEscape = hasSphere;
+                destination = WoWPoint.Zero;
+                return false;
+            }
+
+            if (!hasTankLos &&
+                !onTrailingSide &&
+                GetMinDistanceToPoints(tankLocation, sphereLocations) >= XevozzSphereAvoidRadius + 0.5f)
+            {
+                destination = tankLocation;
+                return meLocation.Distance(destination) > 2.5f;
+            }
+
+            if (isHealer)
+            {
+                if (!outOfRangeOrLos && !(onTrailingSide && closestSphereDist < 24f))
+                {
+                    destination = WoWPoint.Zero;
+                    return false;
+                }
+                destination = targetWp;
+                return meLocation.Distance(destination) > 2.5f;
+            }
+
+            if (!outOfRangeOrLos && !onTrailingSide && meLocation.Distance(targetWp) <= 8f)
+            {
+                destination = WoWPoint.Zero;
+                return false;
+            }
+
+            destination = targetWp;
+            return meLocation.Distance(destination) > 2.5f;
+        }
+
+        internal static bool IsVioletHoldCellDoorEntry(uint entry) =>
+            entry is 191556U or 191562U or 191563U or 191564U or 191565U or 191566U or 191606U or 191722U;
+
+        internal static bool IsCellDoorForVioletHoldBoss(uint bossEntry, uint doorEntry) =>
+            bossEntry switch
+            {
+                29266U => doorEntry == 191556U,
+                29312U => doorEntry == 191566U,
+                29313U => doorEntry == 191722U,
+                29314U => doorEntry == 191565U,
+                29315U => doorEntry == 191564U,
+                29395U => doorEntry is 191562U or 191563U,
+                29316U => doorEntry == 191606U,
+                _ => false
+            };
+
+        internal static bool IsVioletHoldCellDoor(uint entry, WoWGameObjectType subType, string? name) =>
+            subType == WoWGameObjectType.Door &&
+            (IsVioletHoldCellDoorEntry(entry) ||
+             string.Equals(name, "Cell", StringComparison.OrdinalIgnoreCase));
+
         private static List<(uint Entry, WoWPoint Location, WoWGameObjectState State)> GetVioletHoldCellDoors(long nowMs)
         {
             lock (VioletHoldCellCacheLock)
@@ -1241,16 +2102,67 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 var doors = new List<(uint Entry, WoWPoint Location, WoWGameObjectState State)>();
                 foreach (var go in ObjectManager.GetObjectsOfType<WoWGameObject>())
                 {
-                    if (go != null && go.IsValid && go.SubType == WoWGameObjectType.Door &&
-                        string.Equals(go.Name, "Cell", StringComparison.OrdinalIgnoreCase))
+                    if (go != null && go.IsValid)
                     {
-                        doors.Add((go.Entry, go.Location, go.State));
+                        uint entry = go.Entry;
+                        WoWGameObjectType subType = go.SubType;
+                        if (IsVioletHoldCellDoor(
+                                entry,
+                                subType,
+                                subType == WoWGameObjectType.Door && !IsVioletHoldCellDoorEntry(entry) ? go.Name : null))
+                        {
+                            doors.Add((entry, go.Location, go.State));
+                        }
                     }
                 }
                 _violetHoldCellDoorsCache = doors;
                 _violetHoldCellDoorsCachedAtMs = nowMs;
                 return doors;
             }
+        }
+
+        internal static bool EvaluateVioletHoldBossCellDoors(
+            uint bossEntry,
+            WoWPoint unitLoc,
+            IReadOnlyList<(uint Entry, WoWPoint Location, WoWGameObjectState State)> doors,
+            out bool ownDoorFound,
+            out uint nearestCellEntry,
+            out WoWGameObjectState nearestCellState,
+            out float nearestCellDist,
+            out bool nearestCellDoorWithinRange,
+            out bool nearestCellDoorOpen)
+        {
+            bool hasAnyCellDoorNearby = false;
+            ownDoorFound = false;
+            nearestCellEntry = 0U;
+            nearestCellState = WoWGameObjectState.Ready;
+            nearestCellDist = float.MaxValue;
+            nearestCellDoorWithinRange = false;
+            nearestCellDoorOpen = false;
+
+            foreach (var door in doors)
+            {
+                float dist = door.Location.Distance(unitLoc);
+                if (dist <= 100f)
+                    hasAnyCellDoorNearby = true;
+                if (!IsCellDoorForVioletHoldBoss(bossEntry, door.Entry))
+                    continue;
+                ownDoorFound = true;
+                if (dist < nearestCellDist)
+                {
+                    nearestCellDist = dist;
+                    nearestCellEntry = door.Entry;
+                    nearestCellState = door.State;
+                }
+            }
+
+            if (hasAnyCellDoorNearby && ownDoorFound && nearestCellDist <= 25f)
+            {
+                nearestCellDoorWithinRange = true;
+                nearestCellDoorOpen = nearestCellState == WoWGameObjectState.Active;
+            }
+
+            return hasAnyCellDoorNearby;
         }
 
         public static bool IsLockedVioletHoldBossUnit(WoWUnit? unit)
@@ -1271,6 +2183,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             bool attackable = unit.Attackable;
 
             bool hasAnyCellDoorNearby = false;
+            bool ownDoorFound = false;
             bool nearestCellDoorWithinRange = false;
             bool nearestCellDoorOpen = false;
             uint nearestCellEntry = 0U;
@@ -1281,24 +2194,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             if (!combat && !targetingParty && !targetingMeOrPet && currentTargetGuid == 0UL && !taggedByMe)
             {
                 var doors = GetVioletHoldCellDoors(nowMs);
-                WoWPoint unitLoc = unit.Location;
-                foreach (var door in doors)
-                {
-                    float dist = door.Location.Distance(unitLoc);
-                    if (dist <= 100f)
-                        hasAnyCellDoorNearby = true;
-                    if (dist < nearestCellDist)
-                    {
-                        nearestCellDist = dist;
-                        nearestCellEntry = door.Entry;
-                        nearestCellState = door.State;
-                    }
-                }
-                if (hasAnyCellDoorNearby && nearestCellDist <= 25f)
-                {
-                    nearestCellDoorWithinRange = true;
-                    nearestCellDoorOpen = nearestCellState == WoWGameObjectState.Active;
-                }
+                hasAnyCellDoorNearby = EvaluateVioletHoldBossCellDoors(
+                    unit.Entry,
+                    unit.Location,
+                    doors,
+                    out ownDoorFound,
+                    out nearestCellEntry,
+                    out nearestCellState,
+                    out nearestCellDist,
+                    out nearestCellDoorWithinRange,
+                    out nearestCellDoorOpen);
             }
 
             bool locked = IsLockedVioletHoldBoss(
@@ -1329,10 +2234,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     VioletHoldBossDiagStates[unit.Guid] = (nowMs, locked, isNonAttackable, attackable, nearestCellState, combat);
                     DiagnosticLog.TryWrite(() => Logging.WriteDiagnostic(
-                        "[Violet Hold Boss] entry={0} name={1} pos={2} combat={3} uFlags=0x{4:X} nonAttackable={5} canSelect={6} attackable={7} cellEntry={8} cellState={9} cellDist={10:F1} locked={11}",
+                        "[Violet Hold Boss] entry={0} name={1} pos={2} combat={3} uFlags=0x{4:X} nonAttackable={5} canSelect={6} attackable={7} cellEntry={8} cellState={9} cellDist={10:F1} ownDoor={11} locked={12}",
                         unit.Entry, unit.Name, unit.Location, combat, (uint)unit.UFlags,
                         isNonAttackable, canSelect, attackable, nearestCellEntry, nearestCellState,
-                        nearestCellDist < float.MaxValue ? nearestCellDist : -1f, locked));
+                        nearestCellDist < float.MaxValue ? nearestCellDist : -1f, ownDoorFound, locked));
                 }
             }
 
@@ -1369,6 +2274,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             (IsNexusSeedPodUnit(unit) ||
              IsHallsOfStoneTribunalStatue(unit) ||
              IsLockedVioletHoldBossUnit(unit) ||
+             IsIchoronDrainedUnit(unit) ||
              (unit.Entry == AnomalusBossEntry && unit.HasAura("Rift Shield")) ||
              unit.HasAuraWithMechanic(WoWSpellMechanic.Banished) ||
              unit.HasAura("Banish") ||
@@ -1660,9 +2566,16 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                             continue;
 
                         bool squadEngaged = StyxWoW.Me.Combat || leader?.InCombat == true;
+                        bool isPriorityEnemyHealer = squadEngaged && IsPriorityEnemyHealerAddUnit(unit);
                         bool partyThreat = unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
                                            (unit.Combat && unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid)) ||
-                                           IsBossOrTrapEngagedWithSquad(unit, squadEngaged);
+                                           IsBossOrTrapEngagedWithSquad(unit, squadEngaged) ||
+                                           ShouldIncludeEngagedEnemyHealer(
+                                               squadEngaged,
+                                               isPriorityEnemyHealer,
+                                               isPriorityEnemyHealer &&
+                                                   IsEnemyHealerUnitConnectedToSquad(unit, memberGuids, leader, squadEngaged),
+                                               (float)unit.Location.Distance(meLoc));
 
                         if (ShouldIncludePartyThreatUnit(
                                 Blacklist.Contains(unit.Guid),
@@ -1773,10 +2686,17 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     }
 
                     bool squadEngaged = StyxWoW.Me.Combat || leader?.InCombat == true;
+                    bool isPriorityEnemyHealer = squadEngaged && IsPriorityEnemyHealerAddUnit(unit);
                     if (unit.Combat &&
                         (unit.IsTargetingMyPartyMember || unit.IsTargetingMeOrPet ||
                          (unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid))) ||
-                        IsBossOrTrapEngagedWithSquad(unit, squadEngaged))
+                        IsBossOrTrapEngagedWithSquad(unit, squadEngaged) ||
+                        ShouldIncludeEngagedEnemyHealer(
+                            squadEngaged,
+                            isPriorityEnemyHealer,
+                            isPriorityEnemyHealer &&
+                                IsEnemyHealerUnitConnectedToSquad(unit, memberGuids, leader, squadEngaged),
+                            (float)unit.Location.Distance(StyxWoW.Me.Location)))
                     {
                         outgoingUnits.Add(unit);
                     }
@@ -1846,9 +2766,11 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 bool targetingParty = unit.IsTargetingMyPartyMember ||
                     (unit.CurrentTargetGuid != 0 && memberGuids.Contains(unit.CurrentTargetGuid));
                 bool bossOrTrapEngaged = IsBossOrTrapEngagedWithSquad(unit, squadEngaged);
+                bool isPriorityGlobule = ShouldPrioritizeIchorGlobule(StyxWoW.Me.MapId, unit.Entry, unit.Combat, squadEngaged);
 
                 return unit.Guid != pugTankTargetGuid &&
                     !bossOrTrapEngaged &&
+                    !isPriorityGlobule &&
                     !IsAllowedDpsTarget(
                         unit.Guid,
                         unit.Combat,
@@ -1858,7 +2780,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         leader,
                         distToTank,
                         tankAlive,
-                        IsPriorityEncounterTrapUnit(unit) || (unit.Combat && IsVioletHoldPriorityUnit(unit)));
+                        IsPriorityEncounterTrapUnit(unit) ||
+                        (unit.Combat && IsVioletHoldPriorityUnit(unit)) ||
+                        (squadEngaged && IsPriorityEnemyHealerAddUnit(unit) &&
+                         IsEnemyHealerUnitConnectedToSquad(unit, memberGuids, leader, squadEngaged)));
             });
         }
 
@@ -1913,8 +2838,23 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                         isBoss,
                         isPriorityTrap,
                         isDeprioritizedFrayer);
-                    if (isDungeon && IsVioletHoldPriorityUnit(unit))
+                    bool isCurrentLeaderFocus = leader != null && unit.Guid == leader.FocusTargetGuid;
+                    bool healerInCombat = inCombatWithSquad ||
+                        (isDungeon && tankInCombat && IsPriorityEnemyHealerAddUnit(unit) &&
+                         IsEnemyHealerUnitConnectedToSquad(unit, memberGuids, leader, tankInCombat));
+                    if (isDungeon && ShouldPrioritizeIchorGlobule(me.MapId, unit.Entry, unit.Combat, tankInCombat))
+                        tp.Score += VioletHoldIchorGlobuleTankBonus;
+                    else if (isDungeon && IsVioletHoldPriorityUnit(unit))
                         tp.Score += VioletHoldPortalTankBonus;
+                    else if (isDungeon && ShouldPrioritizeEnemyHealerForTank(
+                        isBoss,
+                        healerInCombat,
+                        IsEnemyHealerUnitName(unit.Name),
+                        IsEnemyCastingHealSpell(unit.CurrentCastingSpell?.Name),
+                        distToTank,
+                        tankInCombat,
+                        isCurrentLeaderFocus))
+                        tp.Score += isCurrentLeaderFocus ? EnemyHealerTankBonus + 6000.0 : EnemyHealerTankBonus;
                     if (isDungeon && !tankInCombat)
                     {
                         tp.Score -= unit.Distance * 2.0;
@@ -1925,12 +2865,26 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
             else if (leader != null)
             {
+                bool leaderFocusIsEnemyHealer = leader.FocusTargetGuid != 0 &&
+                    units.Any(p => p.Object is WoWUnit candidate && candidate.IsValid &&
+                        candidate.Guid == leader.FocusTargetGuid &&
+                        IsPriorityEnemyHealerAddUnit(candidate));
                 foreach (var tp in units)
                 {
                     if (tp.Object is not WoWUnit unit || !unit.IsValid)
                         continue;
 
-                    if (unit.Combat && IsPriorityEncounterTrapUnit(unit))
+                    if (ShouldPrioritizeIchorGlobule(me.MapId, unit.Entry, unit.Combat, leader.InCombat || me.Combat))
+                        tp.Score += VioletHoldIchorGlobuleDpsBonus;
+                    else if (ShouldPrioritizeEnemyHealerForDps(
+                        SquadDungeonService.IsKnownBossUnit(unit),
+                        unit.Combat,
+                        IsEnemyHealerUnitName(unit.Name),
+                        IsEnemyCastingHealSpell(unit.CurrentCastingSpell?.Name)))
+                        tp.Score += leaderFocusIsEnemyHealer && unit.Guid == leader.FocusTargetGuid
+                            ? EnemyHealerDpsBonus + 10000.0
+                            : EnemyHealerDpsBonus;
+                    else if (unit.Combat && IsPriorityEncounterTrapUnit(unit))
                         tp.Score += 60000.0;
                     else if (unit.Combat && IsVioletHoldPriorityUnit(unit))
                         tp.Score += VioletHoldPortalDpsBonus;
@@ -3315,17 +4269,19 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                                 }
                             }
                         }
-                        if (pullBlockReason == TankMoveBlockReason.IdleHostileOnPath && !target.InLineOfSpellSight)
+                        if (pullBlockReason == TankMoveBlockReason.IdleHostileOnPath && !target.InLineOfSpellSight && !me.IsFalling && !Navigator.IsRidingElevator)
                         {
                             WoWPoint[] approachPath = Navigator.GeneratePath(me.Location, pullPoint);
-                            WoWPoint safePartialPoint = SquadDungeonService.ResolveSafePartialAdvanceStep(
-                                me.Location,
-                                approachPath,
-                                pullPoint,
-                                candidate => candidate != WoWPoint.Zero &&
-                                             IsSafeTankMove(candidate, target.Guid, "pull-approach", target),
-                                minProgressYards: 1.5f,
-                                sampleIntervalYards: 1.0f);
+                            WoWPoint safePartialPoint = HasUnsafeVerticalDrop(me.Location, approachPath)
+                                ? WoWPoint.Zero
+                                : SquadDungeonService.ResolveSafePartialAdvanceStep(
+                                    me.Location,
+                                    approachPath,
+                                    pullPoint,
+                                    candidate => candidate != WoWPoint.Zero &&
+                                                 IsSafeTankMove(candidate, target.Guid, "pull-approach", target),
+                                    minProgressYards: 1.5f,
+                                    sampleIntervalYards: 1.0f);
                             if (safePartialPoint != WoWPoint.Zero)
                             {
                                 if (PullApproach.TryMove(target, "Approaching dungeon pull " + target.Name, out bool partialRetryDeferred, safePartialPoint))

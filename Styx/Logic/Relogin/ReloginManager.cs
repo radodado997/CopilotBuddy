@@ -170,6 +170,7 @@ namespace Styx.Logic.Relogin
         private const int RespondingGraceMs = 20_000;
 
         private static readonly object _sync = new object();
+        private static volatile bool _shutdownRequested;
         private static Thread? _thread;
 
         /// <summary>
@@ -284,6 +285,7 @@ namespace Styx.Logic.Relogin
 
             lock (_sync)
             {
+                _shutdownRequested = false;
                 // Retire the previous monitor. Any thread still winding down sees the new
                 // generation on its next poll and exits without touching anything.
                 RetireMonitorThread();
@@ -417,6 +419,11 @@ namespace Styx.Logic.Relogin
         /// Stops the monitor (application exit, or the option was turned off). A running
         /// sequence observes the stop request on its next poll and aborts cleanly.
         /// </summary>
+        public static void BeginShutdown()
+        {
+            _shutdownRequested = true;
+        }
+
         public static void Stop()
         {
             lock (_sync)
@@ -642,7 +649,7 @@ namespace Styx.Logic.Relogin
         private static bool CanAttach(MonitorRun run, int pid)
         {
             lock (_stateSync)
-                return IsCurrent(run.Generation) && ReferenceEquals(_run, run) && _processId == pid;
+                return !_shutdownRequested && IsCurrent(run.Generation) && ReferenceEquals(_run, run) && _processId == pid;
         }
 
         private static bool ApplyForAttachment(MonitorRun run, int pid, Action action)
@@ -662,7 +669,7 @@ namespace Styx.Logic.Relogin
             bool published = false;
             ApplyIfCurrent(run, () =>
             {
-                if (_processId != expectedPid) return;
+                if (_shutdownRequested || _processId != expectedPid) return;
                 _processId = run.ProcessId = pid;
                 if (replaceStartTime || expectedPid != pid || !_processStartTimeUtcTicks.HasValue)
                     _processStartTimeUtcTicks = run.ProcessStartTimeUtcTicks = startTimeUtcTicks;
@@ -1007,6 +1014,137 @@ namespace Styx.Logic.Relogin
         /// </summary>
         private const int MaxRealmSwitches = 5;
         private const int MaxLoginSubmissionsPerAttempt = 3;
+        internal const double MinLoginRejectGraceSeconds = 8.0;
+        internal const int ShowLoginUiAfterBlockedPolls = 5;
+        internal const int MaxConsecutiveBlockedLoginPolls = 8;
+
+        internal static bool IsCredentialRejectionDialogText(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            string normalized = text.Trim();
+            return normalized.Contains("information you have entered is not valid", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("account has been closed", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("suspended", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("banned", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("converted", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("account is locked", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("wrong account", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("invalid password", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("not allowed to log in", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsTransientConnectionDialogText(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            string normalized = text.Trim();
+            if (IsProgressOrQueueDialogText(normalized))
+                return false;
+
+            return normalized.Contains("disconnected from server", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("unable to connect", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("login server is busy", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("could not log in", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("login failed", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("server is not available", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("connection", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("time out", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("timed out", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsProgressOrQueueDialogText(string normalized)
+        {
+            return normalized.Contains("establishing", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("authenticating", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("connecting", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("handshaking", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("retrieving", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("queue", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("position", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("waiting", StringComparison.OrdinalIgnoreCase)
+                || normalized.Contains("switching", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsDismissibleErrorDialog(string? which, string? text, string? button1Text)
+        {
+            string normalizedWhich = (which ?? "").Trim();
+            string normalizedText = (text ?? "").Trim();
+            string normalizedButton = (button1Text ?? "").Trim();
+
+            if (IsCredentialRejectionDialogText(normalizedText))
+                return false;
+            if (string.Equals(normalizedWhich, "CANCEL", StringComparison.OrdinalIgnoreCase)
+                || normalizedWhich.StartsWith("QUEUED", StringComparison.OrdinalIgnoreCase)
+                || normalizedWhich.Contains("PROGRESS", StringComparison.OrdinalIgnoreCase)
+                || normalizedWhich.Contains("RETRIEV", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (normalizedButton.Contains("cancel", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedButton, "change realm", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedButton, "wait", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (!string.IsNullOrEmpty(normalizedText) && IsProgressOrQueueDialogText(normalizedText))
+                return false;
+
+            return string.Equals(normalizedWhich, "DISCONNECTED", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedWhich, "CONNECTION_HELP_HTML", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedWhich, "LOGIN_FAILED", StringComparison.OrdinalIgnoreCase)
+                || IsTransientConnectionDialogText(normalizedText);
+        }
+
+        internal static double GetLoginRejectGraceSeconds(int loginRejectSeconds) =>
+            loginRejectSeconds <= 0
+                ? 0.0
+                : Math.Min(MinLoginRejectGraceSeconds, loginRejectSeconds * 0.5);
+
+        internal static bool ShouldFailAsRefusedLogin(
+            double sinceSubmitSeconds,
+            int loginRejectSeconds,
+            bool unknownSinceSubmit,
+            bool sawLoadingSinceSubmit,
+            bool loginUiVisible,
+            int consecutiveVisibleLoginPolls,
+            string? dialogText)
+        {
+            if (IsCredentialRejectionDialogText(dialogText))
+                return true;
+            if (unknownSinceSubmit || sawLoadingSinceSubmit || loginRejectSeconds <= 0)
+                return false;
+
+            double graceSeconds = GetLoginRejectGraceSeconds(loginRejectSeconds);
+            return loginUiVisible
+                && consecutiveVisibleLoginPolls >= 2
+                && sinceSubmitSeconds >= graceSeconds
+                && sinceSubmitSeconds < loginRejectSeconds;
+        }
+
+        internal static bool ShouldWaitForRefusalObservation(
+            double sinceSubmitSeconds,
+            int loginRejectSeconds,
+            bool unknownSinceSubmit,
+            bool sawLoadingSinceSubmit,
+            bool loginUiVisible,
+            int consecutiveVisibleLoginPolls)
+        {
+            if (unknownSinceSubmit || sawLoadingSinceSubmit || loginRejectSeconds <= 0)
+                return false;
+            if (sinceSubmitSeconds >= loginRejectSeconds)
+                return false;
+
+            double graceSeconds = GetLoginRejectGraceSeconds(loginRejectSeconds);
+            if (sinceSubmitSeconds < graceSeconds)
+                return true;
+
+            return loginUiVisible && consecutiveVisibleLoginPolls < 2;
+        }
+
+        internal static bool ShouldStopForHiddenOrBlockedLogin(int consecutiveBlockedPolls, out bool shouldTryShowLoginUi)
+        {
+            shouldTryShowLoginUi = consecutiveBlockedPolls == ShowLoginUiAfterBlockedPolls;
+            return consecutiveBlockedPolls >= MaxConsecutiveBlockedLoginPolls;
+        }
 
         private static bool IsWindowNotResponding(Process client)
         {
@@ -1035,6 +1173,8 @@ namespace Styx.Logic.Relogin
             lock (_stateSync)
             {
                 if (!run.Config.Enabled || run.GaveUp || !IsCurrent(run.Generation) || !ReferenceEquals(_run, run) || run.SequenceActive)
+                    return false;
+                if (_shutdownRequested && trigger == ReloginTrigger.ProcessExited)
                     return false;
 
                 run.SequenceActive = true;
@@ -1316,7 +1456,7 @@ namespace Styx.Logic.Relogin
                     return false;
                 }
 
-                if (!IsCurrent(run.Generation))
+                if (_shutdownRequested || !IsCurrent(run.Generation))
                 {
                     failure = "stopped";
                     return false;
@@ -1438,13 +1578,15 @@ namespace Styx.Logic.Relogin
             bool characterMissing = false;
             bool reachedCharSelect = false;
             bool sawCharacterMissing = false;
+            int consecutiveVisibleLoginPolls = 0;
+            int consecutiveBlockedLoginPolls = 0;
+            bool blockedLoginFailure = false;
+            string lastDialogText = "";
             double submittedAt = 0;
 
-            void SendLogin(bool allowCredentialSubmit)
+            bool SendLogin(bool allowCredentialSubmit, out string blockedFailure)
             {
-                // Enforce both pendingUnknownSubmit and MaxLoginSubmissionsPerAttempt at the
-                // point Lua would call DefaultServerLogin, while keeping WoWAccountSelectDialog
-                // and RealmList handlers active whenever credentials are blocked.
+                blockedFailure = "";
                 bool canSubmit = allowCredentialSubmit
                     && !pendingUnknownSubmit
                     && submissions < MaxLoginSubmissionsPerAttempt;
@@ -1452,8 +1594,65 @@ namespace Styx.Logic.Relogin
                 double startedAt = selectWait.Elapsed.TotalSeconds;
                 LoginSubmitResult submitResult = ReloginClient.SendLogin(
                     run.Config.AccountName, run.Config.Password, run.Config.RealmName, canSubmit);
+                if (submitResult == LoginSubmitResult.DialogVisible)
+                {
+                    ReloginClient.GlueDialogInfo dialog = ReloginClient.ReadGlueDialogInfo();
+                    if (!string.IsNullOrEmpty(dialog.Text))
+                        lastDialogText = dialog.Text;
+                    if (IsCredentialRejectionDialogText(dialog.Text))
+                    {
+                        blockedFailure = string.Format(
+                            "the server refused the login for '{0}' ({1})",
+                            run.Config.AccountName, dialog.Text);
+                        return false;
+                    }
+
+                    if (IsDismissibleErrorDialog(dialog.Which, dialog.Text, dialog.Button1Text))
+                    {
+                        Logging.Write("[Relogin] Glue dialog shown during login: {0}; dismissing and retrying.",
+                            string.IsNullOrEmpty(dialog.Text) ? dialog.Which : dialog.Text);
+                        ReloginClient.DismissGlueDialog();
+                    }
+                    else
+                    {
+                        Logging.WriteDebug("[Relogin] Leaving non-error glue dialog open during login (which='{0}', button='{1}', text='{2}').",
+                            dialog.Which, dialog.Button1Text, dialog.Text);
+                    }
+                    consecutiveBlockedLoginPolls = 0;
+                    consecutiveVisibleLoginPolls = 0;
+                    return true;
+                }
+
+                if (submitResult == LoginSubmitResult.UiHiddenOrBusy)
+                {
+                    consecutiveVisibleLoginPolls = 0;
+                    if (!probe.Loading && probe.Glue == GlueKind.Login && !pendingUnknownSubmit)
+                    {
+                        consecutiveBlockedLoginPolls++;
+                        if (ShouldStopForHiddenOrBlockedLogin(consecutiveBlockedLoginPolls, out bool shouldTryShow))
+                        {
+                            blockedFailure = "login form remained hidden or blocked by a dialog";
+                            blockedFailure = string.IsNullOrEmpty(lastDialogText)
+                                ? blockedFailure
+                                : string.Format("{0} (last dialog: {1})", blockedFailure, lastDialogText);
+                            return false;
+                        }
+                        if (shouldTryShow && submissions == 0)
+                        {
+                            Logging.WriteDebug("[Relogin] Login UI stayed hidden for {0} polls without loading; re-showing AccountLoginUI.", consecutiveBlockedLoginPolls);
+                            ReloginClient.ShowAccountLoginUi();
+                        }
+                    }
+                    else
+                    {
+                        consecutiveBlockedLoginPolls = 0;
+                    }
+                    return true;
+                }
+
+                consecutiveBlockedLoginPolls = 0;
                 if (!canSubmit)
-                    return;
+                    return true;
 
                 Logging.WriteDebug("[Relogin] Login submission result: {0}.", submitResult);
 
@@ -1466,6 +1665,7 @@ namespace Styx.Logic.Relogin
                     pendingUnknownSubmit = false;
                     reachedCharSelect = false;
                     sawCharacterMissing = false;
+                    consecutiveVisibleLoginPolls = 0;
                 }
                 else if (submitResult == LoginSubmitResult.Unknown)
                 {
@@ -1474,7 +1674,9 @@ namespace Styx.Logic.Relogin
                     sawLoadingSinceSubmit = false;
                     unknownSinceSubmit = true;
                     pendingUnknownSubmit = true;
+                    consecutiveVisibleLoginPolls = 0;
                 }
+                return true;
             }
 
             while (selectWait.Elapsed.TotalSeconds < run.Config.LoginScreenTimeoutSeconds)
@@ -1487,6 +1689,7 @@ namespace Styx.Logic.Relogin
                 if (!probe.Readable)
                 {
                     if (submissions > 0) unknownSinceSubmit = true;
+                    consecutiveBlockedLoginPolls = 0;
                     characterMissing = false;
                     Thread.Sleep(2000);
                     continue;
@@ -1503,7 +1706,10 @@ namespace Styx.Logic.Relogin
                 // separates "the server refused these credentials" from "the server was not
                 // reachable", and the client exposes no explicit rejection flag.
                 if (probe.Loading)
+                {
                     sawLoadingSinceSubmit = true;
+                    consecutiveBlockedLoginPolls = 0;
+                }
 
                 switch (probe.Glue)
                 {
@@ -1533,11 +1739,12 @@ namespace Styx.Logic.Relogin
                                 break;
 
                             case 2:
-                                // Not really on the character screen (realm list / account select / loading).
-                                // Keep pendingUnknownSubmit set; SendLogin handles account/realm dialogs
-                                // while blocking credential resubmission if uncertain or at the limit.
                                 realmSwitches = 0;
-                                SendLogin(allowCredentialSubmit: true);
+                                if (!SendLogin(allowCredentialSubmit: true, out failure))
+                                {
+                                    blockedLoginFailure = failure.Contains("remained hidden", StringComparison.OrdinalIgnoreCase);
+                                    return false;
+                                }
                                 break;
 
                             case 3:
@@ -1558,7 +1765,11 @@ namespace Styx.Logic.Relogin
                                 }
                                 Logging.WriteVerbose("[Relogin] Switching to realm '{0}' ({1}/{2}).",
                                     run.Config.RealmName, realmSwitches, MaxRealmSwitches);
-                                SendLogin(allowCredentialSubmit: false);
+                                if (!SendLogin(allowCredentialSubmit: false, out failure))
+                                {
+                                    blockedLoginFailure = failure.Contains("remained hidden", StringComparison.OrdinalIgnoreCase);
+                                    return false;
+                                }
                                 break;
 
                             case 0:
@@ -1578,25 +1789,68 @@ namespace Styx.Logic.Relogin
                     case GlueKind.Login:
                         run.Step = ReloginStep.LoggingIn;
 
-                        // Credentials bounce back to this screen when the attempt failed, and
-                        // the client gives no explicit "rejected" flag. Two independent signals
-                        // are therefore required before calling it a credential problem:
-                        //   1. the client never entered the loading/connecting state, i.e.
-                        //      authentication never got far enough to talk to the world server,
-                        //      and
-                        //   2. it came back faster than LoginRejectSeconds.
-                        // If the client did connect (or came back slowly) authentication may
-                        // still have been in progress, so the attempt stays retryable.
                         if (submissions > 0)
                         {
+                            ReloginClient.GlueDialogInfo dialog = ReloginClient.ReadGlueDialogInfo();
+                            if (!string.IsNullOrEmpty(dialog.Text))
+                                lastDialogText = dialog.Text;
+                            if (IsCredentialRejectionDialogText(dialog.Text))
+                            {
+                                failure = string.Format(
+                                    "the server refused the login for '{0}' ({1})",
+                                    run.Config.AccountName, dialog.Text);
+                                return false;
+                            }
+                            if (dialog.IsVisible)
+                            {
+                                if (IsDismissibleErrorDialog(dialog.Which, dialog.Text, dialog.Button1Text))
+                                {
+                                    Logging.Write("[Relogin] Transient login dialog shown: {0}; dismissing and retrying.",
+                                        string.IsNullOrEmpty(dialog.Text) ? dialog.Which : dialog.Text);
+                                    ReloginClient.DismissGlueDialog();
+                                    if (pendingUnknownSubmit)
+                                        pendingUnknownSubmit = false;
+                                }
+                                else
+                                {
+                                    Logging.WriteDebug("[Relogin] Leaving non-error login dialog open (which='{0}', button='{1}', text='{2}').",
+                                        dialog.Which, dialog.Button1Text, dialog.Text);
+                                }
+                                consecutiveVisibleLoginPolls = 0;
+                                consecutiveBlockedLoginPolls = 0;
+                                break;
+                            }
+
+                            bool loginUiVisible = !probe.Loading && ReloginClient.IsAccountLoginUiVisible();
+                            if (loginUiVisible)
+                                consecutiveVisibleLoginPolls++;
+                            else
+                                consecutiveVisibleLoginPolls = 0;
+
                             double sinceSubmit = selectWait.Elapsed.TotalSeconds - submittedAt;
-                            if (!unknownSinceSubmit && !sawLoadingSinceSubmit && sinceSubmit < run.Config.LoginRejectSeconds)
+                            if (ShouldFailAsRefusedLogin(
+                                    sinceSubmit,
+                                    run.Config.LoginRejectSeconds,
+                                    unknownSinceSubmit,
+                                    sawLoadingSinceSubmit,
+                                    loginUiVisible,
+                                    consecutiveVisibleLoginPolls,
+                                    dialog.Text))
                             {
                                 failure = string.Format(
                                     "the server refused the login for '{0}' (wrong account name or password, or the account is not allowed to log in)",
                                     run.Config.AccountName);
                                 return false;
                             }
+
+                            if (ShouldWaitForRefusalObservation(
+                                    sinceSubmit,
+                                    run.Config.LoginRejectSeconds,
+                                    unknownSinceSubmit,
+                                    sawLoadingSinceSubmit,
+                                    loginUiVisible,
+                                    consecutiveVisibleLoginPolls))
+                                break;
 
                             if (sawLoadingSinceSubmit)
                             {
@@ -1606,10 +1860,12 @@ namespace Styx.Logic.Relogin
 
                         if (pendingUnknownSubmit)
                         {
-                            // A previous SendLogin returned an empty/unknown Lua result: still
-                            // allow account/realm dialogs if open, but do not submit credentials again.
                             Logging.WriteDebug("[Relogin] Login submission outcome was unknown; polling dialogs without re-submitting credentials.");
-                            SendLogin(allowCredentialSubmit: false);
+                            if (!SendLogin(allowCredentialSubmit: false, out failure))
+                            {
+                                blockedLoginFailure = failure.Contains("remained hidden", StringComparison.OrdinalIgnoreCase);
+                                return false;
+                            }
                             break;
                         }
 
@@ -1621,15 +1877,21 @@ namespace Styx.Logic.Relogin
 
                         Logging.WriteVerbose("[Relogin] Submitting credentials for {0} (attempt {1}).",
                             run.Config.AccountName, submissions + 1);
-                        SendLogin(allowCredentialSubmit: true);
+                        if (!SendLogin(allowCredentialSubmit: true, out failure))
+                        {
+                            blockedLoginFailure = failure.Contains("remained hidden", StringComparison.OrdinalIgnoreCase);
+                            return false;
+                        }
                         break;
 
                     case GlueKind.RealmWizard:
                     case GlueKind.Other:
                         run.Step = ReloginStep.LoggingIn;
-                        // Keep realm/account selection working even after an unknown submission
-                        // or after the credential submission limit is reached.
-                        SendLogin(allowCredentialSubmit: true);
+                        if (!SendLogin(allowCredentialSubmit: true, out failure))
+                        {
+                            blockedLoginFailure = failure.Contains("remained hidden", StringComparison.OrdinalIgnoreCase);
+                            return false;
+                        }
                         break;
 
                         case GlueKind.CharCreate:
@@ -1666,6 +1928,10 @@ namespace Styx.Logic.Relogin
                             run.Config.LoginScreenTimeoutSeconds)
                         : string.Format("character selection for '{0}' did not complete within {1}s",
                             run.Config.CharacterName, run.Config.LoginScreenTimeoutSeconds))
+                    : blockedLoginFailure || (consecutiveBlockedLoginPolls > 0 && submissions == 0)
+                    ? (string.IsNullOrEmpty(lastDialogText)
+                        ? "login form remained hidden or blocked by a dialog"
+                        : string.Format("login form remained hidden or blocked by a dialog (last dialog: {0})", lastDialogText))
                     : submissions > 0
                     ? "the server did not answer the login attempt (server unreachable or realm offline)"
                     : string.Format("character selection was not reached within {0}s", run.Config.LoginScreenTimeoutSeconds);

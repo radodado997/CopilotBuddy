@@ -333,15 +333,31 @@ namespace Singular.ClassSpecific.Paladin
                 .FirstOrDefault();
         }
 
+        internal static bool CanTankCleanseNow(double healthPercent, bool hasArcaneBuffet) =>
+            healthPercent >= 65.0 || (hasArcaneBuffet && healthPercent >= 45.0);
+
         internal static Composite CreatePaladinCleanseBehavior()
         {
             return new PrioritySelector(
                 new Throttle(2, Spell.Cast(
                     "Cleanse",
-                    ret => GetCleanseTarget(DispelCapabilities.Magic | DispelCapabilities.Poison | DispelCapabilities.Disease),
+                    ret =>
+                    {
+                        var me = StyxWoW.Me;
+                        if (me != null && Group.MeIsTank && me.HealthPercent < 65.0)
+                        {
+                            bool selfArcaneBuffet = (Dispelling.GetDispellableTypesOnUnit(me) & DispelCapabilities.Magic) != 0 &&
+                                                    CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.HasArcaneBuffetAura(me, me.MapId);
+                            return selfArcaneBuffet && CanTankCleanseNow(me.HealthPercent, true) ? me : null;
+                        }
+                        return GetCleanseTarget(DispelCapabilities.Magic | DispelCapabilities.Poison | DispelCapabilities.Disease);
+                    },
                     ret => SpellManager.HasSpell("Cleanse") &&
                            StyxWoW.Me.ManaPercent >= 25 &&
-                           (!Group.MeIsTank || StyxWoW.Me.HealthPercent >= 65))),
+                           (!Group.MeIsTank ||
+                            StyxWoW.Me.HealthPercent >= 65 ||
+                            (CanTankCleanseNow(StyxWoW.Me.HealthPercent, true) &&
+                             CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.HasArcaneBuffetAura(StyxWoW.Me, StyxWoW.Me.MapId))))),
                 new Throttle(2, Spell.Cast(
                     "Purify",
                     ret => GetCleanseTarget(DispelCapabilities.Disease | DispelCapabilities.Poison),

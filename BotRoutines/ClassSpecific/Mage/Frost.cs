@@ -25,6 +25,87 @@ namespace Singular.ClassSpecific.Mage
         private static bool HasFrostfireBolt { get { return SpellManager.HasSpell("Frostfire Bolt"); } }
         private static bool HasMirrorImage { get { return SpellManager.HasSpell("Mirror Image"); } }
 
+        private static long _lastFrostDiagMs;
+
+        private static WoWAura? FindFirstAuraByName(WoWUnit unit, string auraName)
+        {
+            if (unit == null || !unit.IsValid || string.IsNullOrEmpty(auraName))
+                return null;
+
+            foreach (WoWAura aura in unit.GetAllAuras())
+            {
+                if (aura != null && string.Equals(aura.Name, auraName, System.StringComparison.OrdinalIgnoreCase))
+                    return aura;
+            }
+            return null;
+        }
+
+        private static string FormatAuraTimeLeft(WoWAura? aura)
+        {
+            if (aura == null)
+                return "-1";
+            return aura.TimeLeftMs == uint.MaxValue ? "perm" : aura.TimeLeftMs.ToString();
+        }
+
+        private static bool HasActiveProcAura(WoWUnit unit, string auraName, out double timeLeftMs)
+        {
+            timeLeftMs = -1.0;
+            if (unit == null || !unit.IsValid)
+                return false;
+
+            foreach (WoWAura aura in unit.GetAllAuras())
+            {
+                if (aura != null &&
+                    aura.IsActive &&
+                    string.Equals(aura.Name, auraName, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    timeLeftMs = aura.TimeLeftMs;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool LogFrostDiag(WoWUnit target, string branch)
+        {
+            long now = System.Environment.TickCount64;
+            if (now - _lastFrostDiagMs < 5000L)
+                return false;
+
+            _lastFrostDiagMs = now;
+            var me = StyxWoW.Me;
+            bool hasBf = HasActiveProcAura(me, "Brain Freeze", out _);
+            bool hasFbProc = HasActiveProcAura(me, "Fireball!", out _);
+            WoWAura? bfAura = FindFirstAuraByName(me, "Brain Freeze");
+            WoWAura? fbAura = FindFirstAuraByName(me, "Fireball!");
+            bool frostImmune = target != null && target.IsImmune(WoWSpellSchool.Frost);
+            bool fireImmune = target != null && target.IsImmune(WoWSpellSchool.Fire);
+            bool hasFrostbolt = SpellManager.HasSpell("Frostbolt");
+            bool canCastFrostbolt = hasFrostbolt && target != null && SpellManager.CanCast("Frostbolt", target, true, false);
+            Logging.WriteDebug(
+                "[Frost Diag] branch={0} target={1} bf={2} bfId={3} bfFlags={4} bfDur={5} bfMs={6} bfPass={7} bfNoDur={8} fbProc={9} fbId={10} fbFlags={11} fbDur={12} fbMs={13} frostImm={14} fireImm={15} hasFb={16} canCastFb={17} hasFfb={18}",
+                branch,
+                target != null ? target.Name : "-",
+                hasBf,
+                bfAura?.SpellId ?? -1,
+                bfAura != null ? (int)bfAura.Flags : -1,
+                bfAura != null ? (long)bfAura.Duration : -1L,
+                FormatAuraTimeLeft(bfAura),
+                bfAura?.IsPassive ?? false,
+                bfAura?.HasNoDuration ?? false,
+                hasFbProc,
+                fbAura?.SpellId ?? -1,
+                fbAura != null ? (int)fbAura.Flags : -1,
+                fbAura != null ? (long)fbAura.Duration : -1L,
+                FormatAuraTimeLeft(fbAura),
+                frostImmune,
+                fireImmune,
+                hasFrostbolt,
+                canCastFrostbolt,
+                HasFrostfireBolt);
+            return true;
+        }
+
         private static IEnumerable<WoWUnit> GetEngagedInstanceUnits()
         {
             return Unit.GetEngagedInstanceUnits();
@@ -124,7 +205,7 @@ namespace Singular.ClassSpecific.Mage
                             StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
                             StyxWoW.Me.CurrentTarget.HasAura("Frost Nova"))),
                 new Decorator(
-                    ret => StyxWoW.Me.HasAnyAura("Fireball!", "Brain Freeze") && StyxWoW.Me.CurrentTarget != null,
+                    ret => HasActiveProcAura(StyxWoW.Me, "Fireball!", out _) && StyxWoW.Me.CurrentTarget != null,
                     new PrioritySelector(
                         Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire) && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
                         Spell.Cast("Fireball", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire))
@@ -201,7 +282,7 @@ namespace Singular.ClassSpecific.Mage
                            StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
                            StyxWoW.Me.CurrentTarget.HasAura("Frost Nova")),
                 new Decorator(
-                    ret => StyxWoW.Me.HasAnyAura("Fireball!", "Brain Freeze") && StyxWoW.Me.CurrentTarget != null,
+                    ret => HasActiveProcAura(StyxWoW.Me, "Fireball!", out _) && StyxWoW.Me.CurrentTarget != null,
                     new PrioritySelector(
                         Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire) && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
                         Spell.Cast("Fireball", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire))
@@ -226,6 +307,30 @@ namespace Singular.ClassSpecific.Mage
 
         #region Instance Rotation
 
+        private static WoWUnit? GetDungeonCounterspellTarget()
+        {
+            var me = StyxWoW.Me;
+            if (me == null || !Styx.PartyGrind.SquadContext.IsDungeonModeActive)
+                return null;
+
+            bool IsInterruptibleCandidate(WoWUnit? unit) =>
+                unit != null && unit.IsValid && !unit.Dead && unit.Attackable &&
+                !unit.IsFriendly && !unit.IsCrowdControlled() &&
+                (unit.Combat || unit.IsTargetingMeOrPet || unit.IsTargetingMyPartyMember) &&
+                unit.IsCasting && unit.CanInterruptCurrentSpellCast;
+
+            if (IsInterruptibleCandidate(me.CurrentTarget))
+                return me.CurrentTarget;
+
+            return GetEngagedInstanceUnits()
+                .FirstOrDefault(u =>
+                    IsInterruptibleCandidate(u) &&
+                    u.Distance <= 30.0 &&
+                    u.InLineOfSpellSight &&
+                    CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsEnemyHealerUnitName(u.Name) &&
+                    CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsEnemyCastingHealSpell(u.CurrentCastingSpell?.Name));
+        }
+
         [Class(WoWClass.Mage)]
         [Spec(TalentSpec.FrostMage)]
         [Behavior(BehaviorType.Pull)]
@@ -237,15 +342,31 @@ namespace Singular.ClassSpecific.Mage
                 Safers.EnsureTarget(),
                 Movement.CreateMoveToLosBehavior(),
                 Movement.CreateFaceTargetBehavior(),
+                new Decorator(
+                    ret =>
+                    {
+                        if (!Styx.PartyGrind.SquadContext.IsDungeonModeActive)
+                            return false;
+                        WoWUnit csTarget = GetDungeonCounterspellTarget();
+                        return csTarget != null &&
+                               CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsEnemyCastingHealSpell(csTarget.CurrentCastingSpell?.Name) &&
+                               SpellManager.HasSpell("Counterspell") &&
+                               SpellManager.Spells.TryGetValue("Counterspell", out WoWSpell csSpell) &&
+                               csSpell != null && csSpell.CooldownTimeLeft <= System.TimeSpan.Zero &&
+                               csSpell.PowerCost <= StyxWoW.Me.CurrentMana &&
+                               csTarget.Distance <= 30.0 && csTarget.InLineOfSpellSight;
+                    },
+                    new Sequence(
+                        new Action(ret =>
+                        {
+                            if (StyxWoW.Me.IsCasting || StyxWoW.Me.ChanneledCastingSpellId != 0)
+                                SpellManager.StopCasting();
+                            return RunStatus.Success;
+                        }),
+                        Spell.Cast("Counterspell", ret => GetDungeonCounterspellTarget()))),
+                Spell.Cast("Counterspell", ret => GetDungeonCounterspellTarget(),
+                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive && GetDungeonCounterspellTarget() != null),
                 Spell.WaitForCastOrChannel(),
-                Spell.Cast("Counterspell", ret => StyxWoW.Me.CurrentTarget,
-                    ret => Styx.PartyGrind.SquadContext.IsDungeonModeActive &&
-                           StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsValid &&
-                           !StyxWoW.Me.CurrentTarget.Dead && StyxWoW.Me.CurrentTarget.Attackable &&
-                           !StyxWoW.Me.CurrentTarget.IsFriendly && !StyxWoW.Me.CurrentTarget.IsCrowdControlled() &&
-                           (StyxWoW.Me.CurrentTarget.Combat || StyxWoW.Me.CurrentTarget.IsTargetingMeOrPet ||
-                            StyxWoW.Me.CurrentTarget.IsTargetingMyPartyMember) &&
-                           StyxWoW.Me.CurrentTarget.IsCasting && StyxWoW.Me.CurrentTarget.CanInterruptCurrentSpellCast),
                 Helpers.Common.CreatePetAttack(),
                 new Decorator(
                     ret => !Spell.IsGlobalCooldown(),
@@ -364,8 +485,14 @@ namespace Singular.ClassSpecific.Mage
                             StyxWoW.Me.CurrentTarget.HasAura("Freeze") ||
                             StyxWoW.Me.CurrentTarget.HasAura("Frost Nova"))),
                 new Decorator(
-                    ret => StyxWoW.Me.HasAnyAura("Fireball!", "Brain Freeze") && StyxWoW.Me.CurrentTarget != null,
+                    ret => StyxWoW.Me.CurrentTarget != null &&
+                           HasActiveProcAura(StyxWoW.Me, "Fireball!", out _),
                     new PrioritySelector(
+                        new Action(ret =>
+                        {
+                            LogFrostDiag(StyxWoW.Me.CurrentTarget, "proc");
+                            return RunStatus.Failure;
+                        }),
                         Spell.Cast("Frostfire Bolt", ret => HasFrostfireBolt && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire) && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
                         Spell.Cast("Fireball", ret => !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire))
                         )),
@@ -380,6 +507,12 @@ namespace Singular.ClassSpecific.Mage
                 // Level 60 movement filler: instant Fire Blast instead of Ice Lance.
                 Spell.Cast("Fire Blast",
                     ret => StyxWoW.Me.IsMoving && StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Fire)),
+                new Action(ret =>
+                {
+                    if (StyxWoW.Me.CurrentTarget != null)
+                        LogFrostDiag(StyxWoW.Me.CurrentTarget, "filler");
+                    return RunStatus.Failure;
+                }),
                 Spell.Cast("Frostbolt", ret => StyxWoW.Me.CurrentTarget != null && !StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),
                 // Frost-immune targets.
                 Spell.Cast("Fireball", ret => StyxWoW.Me.CurrentTarget != null && StyxWoW.Me.CurrentTarget.IsImmune(WoWSpellSchool.Frost)),

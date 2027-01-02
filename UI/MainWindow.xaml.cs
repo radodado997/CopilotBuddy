@@ -61,6 +61,7 @@ namespace CopilotBuddy.UI
         /// HB 4.3.4 pattern.
         /// </summary>
         private int? _selectedWoWProc;
+        private int? _runningWorkerProcessId;
 
         #endregion
 
@@ -703,6 +704,7 @@ namespace CopilotBuddy.UI
             // ObjectManager.Shutdown() — keeps it from touching the client during teardown.
             try
             {
+                ReloginManager.BeginShutdown();
                 ReloginManager.Stop();
                 ReloginManager.ResumeBot -= ReloginManager_ResumeBot;
             }
@@ -899,6 +901,11 @@ namespace CopilotBuddy.UI
 
             return false;
         }
+
+        internal static bool ShouldSkipResumeForLiveBot(TreeRootState treeRootState, bool sameProcessId) =>
+            sameProcessId &&
+            treeRootState != TreeRootState.Stopped &&
+            treeRootState != TreeRootState.Stopping;
 
         private static bool WaitForTreeRootStop(int timeoutMs)
         {
@@ -1174,6 +1181,9 @@ namespace CopilotBuddy.UI
                     });
                 }
                 TreeRoot.Start();
+                _runningWorkerProcessId = TreeRoot.State != TreeRootState.Stopped
+                    ? (_selectedWoWProc ?? ObjectManager.WoWProcess?.Id)
+                    : null;
                 SetStatus("Running...");
             }
             catch (HonorbuddyUnableToStartException ex)
@@ -1601,8 +1611,28 @@ namespace CopilotBuddy.UI
                 if (!ValidateConfirmedIdentity(token, ObjectManager.Me))
                     return;
 
-                // LoadNew remembers profile changes in memory, not necessarily on disk.
-                // Capture that path before LoadSettings replaces it with an older saved path.
+                bool sameAttachedProcess = token.ProcessId > 0 && _runningWorkerProcessId == token.ProcessId;
+                if (ShouldSkipResumeForLiveBot(TreeRoot.State, sameAttachedProcess))
+                {
+                    Logging.Write("[Relogin] Existing bot thread is still active on pid {0}; keeping current profile/settings and skipping duplicate start.",
+                        token.ProcessId);
+                    return;
+                }
+
+                if (TreeRoot.State != TreeRootState.Stopped)
+                {
+                    if (!WaitForTreeRootStop(5000))
+                    {
+                        Logging.Write(Colors.Red, "[Relogin] Resume skipped: the previous bot thread did not stop within 5s.");
+                        return;
+                    }
+                    if (_isClosing || !_resumeBotAfterRelogin || !ReloginManager.IsCurrentResume(token))
+                    {
+                        Logging.WriteDebug("[Relogin] Resume cancelled while waiting for the previous bot thread to stop.");
+                        return;
+                    }
+                }
+
                 string lastProfile = LevelbotSettings.Instance.LastUsedPath ?? "";
                 if (string.IsNullOrEmpty(lastProfile))
                     lastProfile = CharacterSettings.Instance.LastUsedPath ?? "";
@@ -1610,7 +1640,6 @@ namespace CopilotBuddy.UI
                 LoadSettings();
                 LevelbotSettings.Instance.LastUsedPath = lastProfile;
 
-                // Restore the active profile before TreeRoot.Start reloads the same path.
                 if (!string.IsNullOrEmpty(lastProfile) && File.Exists(lastProfile))
                 {
                     ProfileManager.LoadNew(lastProfile);
@@ -1625,21 +1654,6 @@ namespace CopilotBuddy.UI
                 {
                     Logging.Write(Colors.Red, "[Relogin] Cannot resume: no botbase is selected.");
                     return;
-                }
-
-                // In-world state is confirmed; only now does the routine/profile resume.
-                if (TreeRoot.State != TreeRootState.Stopped)
-                {
-                    // The worker was stopped when the client died ("WoW process has exited").
-                    // Wait for that shutdown to finish so a new worker is not started over it.
-                    // Starting a second worker over a live one is exactly the situation
-                    // TreeRoot.Start() guards against, so a timeout means the resume is skipped
-                    // rather than attempted anyway.
-                    if (!WaitForTreeRootStop(5000))
-                    {
-                        Logging.Write(Colors.Red, "[Relogin] Resume skipped: the previous bot thread did not stop within 5s.");
-                        return;
-                    }
                 }
 
                 // Last gate: the profile load above is file I/O, so cancellation, token currency,

@@ -487,13 +487,18 @@ namespace Styx.WoWInternals.WoWObjects
         /// Uses Executor to call WoW's internal name retrieval function.
         /// Based on HB 3.3.5a WoWObject.GetObjectName() implementation.
         /// </summary>
+        internal static bool IsCacheableObjectName(string? name) =>
+            !string.IsNullOrWhiteSpace(name) &&
+            name != "Unknown" &&
+            !name.StartsWith("Object_", StringComparison.Ordinal);
+
         public string GetObjectName()
         {
             try
             {
                 // Return cached name if valid
-                if (_cachedName != null && _cachedName != "Unknown" && !_cachedName.StartsWith("Object_"))
-                    return _cachedName;
+                if (IsCacheableObjectName(_cachedName))
+                    return _cachedName!;
 
                 var executor = ObjectManager.Executor;
                 if (executor == null)
@@ -532,8 +537,13 @@ namespace Styx.WoWInternals.WoWObjects
                     return $"Object_{Entry}";
                 }
 
-                _cachedName = result;
-                return _cachedName;
+                if (IsCacheableObjectName(result))
+                {
+                    _cachedName = result;
+                    return _cachedName;
+                }
+
+                return result ?? string.Empty;
             }
             catch
             {

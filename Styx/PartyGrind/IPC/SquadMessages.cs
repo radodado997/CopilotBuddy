@@ -253,6 +253,9 @@ namespace Styx.PartyGrind.IPC
         public float ActiveHotspotY { get; set; }
         public float ActiveHotspotZ { get; set; }
         public List<SquadBreadcrumb> Breadcrumbs { get; set; } = new List<SquadBreadcrumb>();
+        public List<SquadBreadcrumb> PreservedDungeonRoute { get; set; } = new List<SquadBreadcrumb>();
+        public SquadDungeonRegroupPhase DungeonRegroupPhase { get; set; } = SquadDungeonRegroupPhase.Idle;
+        public string DungeonRegroupReason { get; set; } = string.Empty;
 
         // TownRun Rally
         public float TownRallyX { get; set; }
@@ -428,5 +431,7 @@ namespace Styx.PartyGrind.IPC
         public bool LfgProposalPending { get; set; }
         public bool HasDungeonDeserter { get; set; }
         public int ObservedResetGeneration { get; set; }
+        public bool NeedsEntranceRegroup { get; set; }
+        public string EntranceRegroupReason { get; set; } = string.Empty;
     }
 }

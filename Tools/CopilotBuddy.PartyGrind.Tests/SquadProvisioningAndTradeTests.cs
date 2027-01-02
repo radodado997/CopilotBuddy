@@ -11,6 +11,7 @@ using Xunit;
 
 namespace CopilotBuddy.PartyGrind.Tests
 {
+    [Collection("DungeonBossManager")]
     public sealed class SquadProvisioningAndTradeTests : IDisposable
     {
         private readonly string _tempDir;

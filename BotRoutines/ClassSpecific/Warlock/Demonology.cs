@@ -333,7 +333,10 @@ namespace Singular.ClassSpecific.Warlock
                                                                    u.InLineOfSpellSight &&
                                                                    u.DistanceSqr <= 30 * 30);
                             },
-                            ret => SpellManager.HasSpell("Seed of Corruption") && StyxWoW.Me.ManaPercent > 20),
+                            ret => SpellManager.HasSpell("Seed of Corruption") &&
+                                   StyxWoW.Me.ManaPercent > 20 &&
+                                   (StyxWoW.Me.CurrentTarget == null ||
+                                    !CopilotBuddy.Bots.PartyGrind.Logic.SquadTankBridge.IsPriorityEnemyHealerAddUnit(StyxWoW.Me.CurrentTarget))),
                         Spell.CastOnGround(
                             "Rain of Fire",
                             ret =>

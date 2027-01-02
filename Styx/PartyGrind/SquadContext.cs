@@ -117,6 +117,35 @@ namespace Styx.PartyGrind
             return next;
         }
 
+        private static bool _skipBossRequested;
+        private static uint _pendingSkipBossEntry;
+
+        public static void RequestSkipBoss(uint bossEntry)
+        {
+            lock (_sync)
+            {
+                _pendingSkipBossEntry = bossEntry;
+                _skipBossRequested = true;
+            }
+            Logging.Write("[PartyGrind BossSkip] Skip requested for boss entry={0}", bossEntry);
+        }
+
+        public static bool TryConsumeSkipBossRequest(out uint bossEntry)
+        {
+            lock (_sync)
+            {
+                if (!_skipBossRequested)
+                {
+                    bossEntry = 0U;
+                    return false;
+                }
+                bossEntry = _pendingSkipBossEntry;
+                _pendingSkipBossEntry = 0U;
+                _skipBossRequested = false;
+                return true;
+            }
+        }
+
         /// <summary>
         /// Returns the effective level used by <c>ProfileManager.LevelOverrideSelector</c>.
         /// </summary>
@@ -255,6 +284,8 @@ namespace Styx.PartyGrind
                 LastSyncTimestampUtcMs = 0;
                 ActivePullCommitGuid = 0;
                 ActivePullCommitUntilMs = 0;
+                _skipBossRequested = false;
+                _pendingSkipBossEntry = 0U;
             }
         }
     }
