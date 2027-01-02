@@ -337,6 +337,11 @@ namespace CopilotBuddy.PartyGrind.Tests
             string balanceSource = File.ReadAllText(Path.Combine(repoRoot!, "BotRoutines", "ClassSpecific", "Druid", "Balance.cs"));
             Assert.Contains("StyxWoW.Me.HealthPercent >= 55", balanceSource, StringComparison.Ordinal);
             Assert.Contains("\"Whirlwind\"", balanceSource, StringComparison.Ordinal);
+            Assert.Contains("IsImmune(WoWSpellSchool.Arcane)", balanceSource, StringComparison.Ordinal);
+
+            string itemHelperSource = File.ReadAllText(Path.Combine(repoRoot!, "BotRoutines", "Helpers", "Item.cs"));
+            Assert.Contains("TrinketUseBackoffMs", itemHelperSource, StringComparison.Ordinal);
+            Assert.Contains("LastEntryUseUtcMs[item.Entry] = Environment.TickCount64;", itemHelperSource, StringComparison.Ordinal);
 
             int stopCastIdx = frostMethod.IndexOf("SpellManager.StopCasting();", StringComparison.Ordinal);
             int healCastIdx = frostMethod.IndexOf("IsEnemyCastingHealSpell", StringComparison.Ordinal);

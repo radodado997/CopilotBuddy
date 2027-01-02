@@ -154,21 +154,32 @@ namespace Bots.DungeonBuddy.Avoidance
                 _avoidLocations[a] = a.Location;
 
             if (avoids.Count == 0)
+            {
+                ClearAvoidPath();
                 return null;
+            }
 
             var pathArray = Styx.Logic.Pathing.Navigator.GetRemainingNavPath().Select(WoWPointToVector3).ToArray();
+            var filteredAvoids = FilterAndDeduplicateAvoidsForPath(avoids, pathArray, @class.woWPoint_0, @class.woWPoint_1);
+            if (filteredAvoids.Count == 0)
+            {
+                _cachedAvoidPathResult = null;
+                _lastDestination = originalDestination;
+                return null;
+            }
+            var activeAvoids = FilterAndDeduplicateAvoidsForPath(avoids, pathArray, @class.woWPoint_0, @class.woWPoint_1, applyBounds: false);
+            var activeClusters = new List<AvoidCluster>();
+            BuildClusters(activeAvoids, activeClusters);
             AvoidPathResult avoidPathResult;
             try
             {
-                // HB 6.2.3 smethod_1(woWPoint_0, woWPoint_1, array2, 0): first arg is CURRENT player position.
-                // _lastLocation is only updated AFTER this call (would be Zero on first tick).
-                avoidPathResult = ComputeAvoidPathRecursive(@class.woWPoint_0, @class.woWPoint_1, pathArray, 0);
+                avoidPathResult = ComputeAvoidPathRecursive(@class.woWPoint_0, @class.woWPoint_1, pathArray, 0, activeAvoids, activeClusters);
             }
             catch (AvoidPathNotFoundException ex)
             {
                 Logging.WriteDebug("Avoid path generation has failed: {0}", ex.Message);
                 Logging.WriteDebug("Start:{0}, End:{1}", @class.woWPoint_0, @class.woWPoint_1);
-                foreach (var a in avoids)
+                foreach (var a in activeAvoids)
                     Logging.WriteDebug("\tLocation:{0}, Radius {1} ", a.Location, a.Radius);
                 ClearAvoidPath();
                 return null;
@@ -228,13 +239,82 @@ namespace Bots.DungeonBuddy.Avoidance
             return result.Path.Skip(idx).Select(v => new WoWPoint(v.X, v.Y, v.Z)).ToArray();
         }
 
-        private static AvoidPathResult ComputeAvoidPathRecursive(Vector3 from, Vector3 to, Vector3[] points, int depth)
+        internal static List<Avoid> FilterAndDeduplicateAvoidsForPath(
+            IReadOnlyList<Avoid> avoids,
+            IReadOnlyList<Vector3> pathPoints,
+            Vector3 start,
+            Vector3 end,
+            float margin = 8f,
+            bool applyBounds = true)
         {
+            var result = new List<Avoid>();
+            if (avoids == null || avoids.Count == 0)
+                return result;
+
+            float minX = 0f;
+            float maxX = 0f;
+            float minY = 0f;
+            float maxY = 0f;
+            if (applyBounds)
+            {
+                minX = Math.Min(start.X, end.X);
+                maxX = Math.Max(start.X, end.X);
+                minY = Math.Min(start.Y, end.Y);
+                maxY = Math.Max(start.Y, end.Y);
+                if (pathPoints != null)
+                {
+                    for (int i = 0; i < pathPoints.Count; i++)
+                    {
+                        Vector3 pt = pathPoints[i];
+                        if (pt.X < minX) minX = pt.X;
+                        if (pt.X > maxX) maxX = pt.X;
+                        if (pt.Y < minY) minY = pt.Y;
+                        if (pt.Y > maxY) maxY = pt.Y;
+                    }
+                }
+            }
+
+            foreach (var avoid in avoids)
+            {
+                if (avoid == null || !avoid.IsValid || avoid.Radius <= 0f || avoid.Location == WoWPoint.Zero)
+                    continue;
+                if (applyBounds)
+                {
+                    float pad = avoid.Radius + margin;
+                    if (avoid.Location.X < minX - pad || avoid.Location.X > maxX + pad ||
+                        avoid.Location.Y < minY - pad || avoid.Location.Y > maxY + pad)
+                        continue;
+                }
+
+                bool containedByExisting = false;
+                for (int i = result.Count - 1; i >= 0; i--)
+                {
+                    var existing = result[i];
+                    float dist = existing.Location.Distance(avoid.Location);
+                    if (dist + avoid.Radius <= existing.Radius)
+                    {
+                        containedByExisting = true;
+                        break;
+                    }
+                    if (dist + existing.Radius <= avoid.Radius)
+                        result.RemoveAt(i);
+                }
+                if (!containedByExisting)
+                    result.Add(avoid);
+            }
+
+            return result;
+        }
+
+        private static AvoidPathResult ComputeAvoidPathRecursive(Vector3 from, Vector3 to, Vector3[] points, int depth, List<Avoid>? activeAvoids = null, List<AvoidCluster>? activeClusters = null)
+        {
+            var avoidsToUse = activeAvoids ?? AvoidanceManager.Avoids;
+            var clustersToUse = activeClusters ?? AvoidanceManager.AvoidClusters;
             for (int i = 0; i < points.Length; i++)
             {
                 var segStart = i == 0 ? from : points[i - 1];
                 var segEnd = points[i];
-                var hit = AvoidClusterTraceline(AvoidanceManager.AvoidClusters, segStart, segEnd);
+                var hit = AvoidClusterTraceline(clustersToUse, segStart, segEnd);
                 if (hit == null)
                     continue;
 
@@ -248,11 +328,11 @@ namespace Bots.DungeonBuddy.Avoidance
                 var preferred = side == AvoidSide.Right ? rightTarget : leftTarget;
                 var alternative = side == AvoidSide.Right ? leftTarget : rightTarget;
 
-                var preferredResult = ComputeAvoidForTarget(preferred, segStart, to, depth);
+                var preferredResult = ComputeAvoidForTarget(preferred, segStart, to, depth, avoidsToUse, clustersToUse);
                 if (preferredResult.Result > PathResult.Partial)
                     return preferredResult;
 
-                var altResult = ComputeAvoidForTarget(alternative, segStart, to, depth);
+                var altResult = ComputeAvoidForTarget(alternative, segStart, to, depth, avoidsToUse, clustersToUse);
                 if (altResult.Result > PathResult.Partial)
                     return altResult;
 
@@ -269,8 +349,10 @@ namespace Bots.DungeonBuddy.Avoidance
             return new AvoidPathResult(PathResult.Unchanged, points);
         }
 
-        private static AvoidPathResult ComputeAvoidForTarget(AvoidTarget target, Vector3 from, Vector3 to, int depth)
+        private static AvoidPathResult ComputeAvoidForTarget(AvoidTarget target, Vector3 from, Vector3 to, int depth, List<Avoid>? activeAvoids = null, List<AvoidCluster>? activeClusters = null)
         {
+            var avoidsToUse = activeAvoids ?? AvoidanceManager.Avoids;
+            var clustersToUse = activeClusters ?? AvoidanceManager.AvoidClusters;
             if (depth >= 80)
                 throw new AvoidPathNotFoundException(string.Format("Recursion limit was reached ({0})", 80));
 
@@ -288,7 +370,7 @@ namespace Bots.DungeonBuddy.Avoidance
             if (edgePoint.DistanceSqr(to) < 0.25f)
                 return new AvoidPathResult(PathResult.Changed, new Vector3[] { from, to });
 
-            var directResult = ComputeDirectPath(edgePoint, to, avoid, depth);
+            var directResult = ComputeDirectPath(edgePoint, to, avoid, depth, avoidsToUse, clustersToUse);
             if (directResult.Result <= PathResult.Partial)
                 return directResult;
 
@@ -307,13 +389,13 @@ namespace Bots.DungeonBuddy.Avoidance
                 if (iterations++ > 100)
                     break;
 
-                var hits = GetAvoidsHitByTraceline(AvoidanceManager.Avoids, edgePoint, to)
+                var hits = GetAvoidsHitByTraceline(avoidsToUse, edgePoint, to)
                     .OrderBy(h => h.Enter.DistanceSqr(to) - h.Avoid.RadiusSqr)
                     .ToArray();
 
                 if (hits.Length == 0)
                 {
-                    var emptyResult = ComputeDirectPath(edgePoint, to, avoid, depth);
+                    var emptyResult = ComputeDirectPath(edgePoint, to, avoid, depth, avoidsToUse, clustersToUse);
                     path.AddRange(detourPoints);
                     path.AddRange(emptyResult.Path);
                     overallResult = emptyResult.Result;
@@ -331,7 +413,7 @@ namespace Bots.DungeonBuddy.Avoidance
                             continue;
 
                         var tangentPoint = side == AvoidSide.Right ? tangents.RightPoint : tangents.LeftPoint;
-                        blocked = GetAvoidsHitByTraceline(AvoidanceManager.Avoids, detourPoints[idx], tangentPoint).Any();
+                        blocked = GetAvoidsHitByTraceline(avoidsToUse, detourPoints[idx], tangentPoint).Any();
                         if (!blocked)
                         {
                             if (idx + 1 < detourPoints.Count)
@@ -349,7 +431,7 @@ namespace Bots.DungeonBuddy.Avoidance
                     offset = tanPt - new Vector3(avoid.Location.X, avoid.Location.Y, avoid.Location.Z);
                     angle = (float)Math.Atan2(offset.Y, offset.X);
                     var rayEnd = avoid.Location.RayCast(angle, avoid.Radius + 0.5f);
-                    lastResult = ComputeDirectPath(edgePoint, rayEnd, avoid, depth);
+                    lastResult = ComputeDirectPath(edgePoint, rayEnd, avoid, depth, avoidsToUse, clustersToUse);
                     detourPoints.AddRange(lastResult.Path);
                     if (lastResult.Result > PathResult.Partial)
                     {
@@ -360,7 +442,7 @@ namespace Bots.DungeonBuddy.Avoidance
                     break;
                 }
 
-                var otherClusters = AvoidanceManager.AvoidClusters.Where(c => c != null).ToList();
+                var otherClusters = clustersToUse.Where(c => c != null).ToList();
                 var clusterHit = AvoidClusterTraceline(otherClusters, edgePoint, to);
                 var clusterTangents = clusterHit?.Cluster.GetLineTangentPoints(edgePoint);
                 if (clusterTangents != null)
@@ -376,13 +458,13 @@ namespace Bots.DungeonBuddy.Avoidance
                     {
                         if (toggleSide)
                         {
-                            var recurseResult = ComputeAvoidForTarget(primaryTarget, edgePoint, to, depth);
+                            var recurseResult = ComputeAvoidForTarget(primaryTarget, edgePoint, to, depth, avoidsToUse, clustersToUse);
                             path.AddRange(detourPoints);
                             path.AddRange(recurseResult.Path);
                             return new AvoidPathResult(recurseResult.Result > PathResult.Partial ? PathResult.Changed : recurseResult.Result, path.ToArray());
                         }
 
-                        lastResult = ComputeAvoidForTarget(primaryTarget, edgePoint, to, depth);
+                        lastResult = ComputeAvoidForTarget(primaryTarget, edgePoint, to, depth, avoidsToUse, clustersToUse);
                         if (lastResult.Result <= PathResult.Partial)
                         {
                             step = 0.05f;
@@ -412,7 +494,7 @@ namespace Bots.DungeonBuddy.Avoidance
             }
             else if (detourPoints.Count == 0)
             {
-                var fallback = ComputeDirectPath(edgePoint, to, avoid, depth);
+                var fallback = ComputeDirectPath(edgePoint, to, avoid, depth, avoidsToUse, clustersToUse);
                 path.AddRange(detourPoints);
                 path.AddRange(fallback.Path);
                 overallResult = fallback.Result;
@@ -426,16 +508,15 @@ namespace Bots.DungeonBuddy.Avoidance
             return new AvoidPathResult(overallResult > PathResult.Partial ? PathResult.Changed : overallResult, path.ToArray());
         }
 
-        private static AvoidPathResult ComputeDirectPath(Vector3 from, Vector3 to, Avoid avoid, int depth)
+        private static AvoidPathResult ComputeDirectPath(Vector3 from, Vector3 to, Avoid avoid, int depth, List<Avoid>? activeAvoids = null, List<AvoidCluster>? activeClusters = null)
         {
-            // HB smethod_3: FindPath from → to, fail if empty, recurse to check for more avoids.
             var rawPts = Styx.Logic.Pathing.Navigator.ComputeRawPath(from, to);
             if (rawPts == null || rawPts.Length == 0)
                 return new AvoidPathResult(PathResult.Failed, null);
             var pathPts = rawPts.Select(WoWPointToVector3).ToArray();
             if (avoid != null && pathPts.Any(p => avoid.IsPointInAvoid(p)))
                 return new AvoidPathResult(PathResult.Failed, pathPts);
-            return ComputeAvoidPathRecursive(from, to, pathPts, depth + 1);
+            return ComputeAvoidPathRecursive(from, to, pathPts, depth + 1, activeAvoids, activeClusters);
         }
 
         /// <summary>

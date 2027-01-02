@@ -181,7 +181,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
         private long _lastCompletionLootSeenUtcMs;
         private int _resetBaselineGeneration;
         private readonly HashSet<ulong> _dungeonRunParticipants = new();
+        internal const long MaxLootWindowResPauseMs = 60000L;
         private long _lootWindowEndsUtcMs;
+        private long _lootWindowPausedAtUtcMs;
+        private long _lootWindowPausedTotalMs;
         private long _lootWindowHardCappedAtUtcMs;
         private readonly HashSet<string> _hardCappedLootingNames = new(StringComparer.OrdinalIgnoreCase);
         private bool _wasAnyInCombat;
@@ -242,6 +245,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _allTownTasksComplete = false;
             _inLootWindow = false;
             _lootWindowEndsUtcMs = 0;
+            _lootWindowPausedAtUtcMs = 0;
+            _lootWindowPausedTotalMs = 0;
             _lootWindowHardCappedAtUtcMs = 0;
             _hardCappedLootingNames.Clear();
             _wasAnyInCombat = false;
@@ -270,6 +275,43 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             _townRunRequestReason = string.Empty;
             _townRunRequestedUtcMs = 0;
             _townRunRequestAckUtcMs.Clear();
+        }
+
+        internal static bool UpdateLootWindowPause(
+            bool inLootWindow,
+            bool pauseForResurrection,
+            bool anyInCombat,
+            long nowUtcMs,
+            ref long pausedAtUtcMs,
+            ref long lootWindowEndsUtcMs,
+            ref long pausedTotalMs,
+            long maxPauseMs = MaxLootWindowResPauseMs)
+        {
+            if (!inLootWindow || anyInCombat)
+            {
+                pausedAtUtcMs = 0;
+                pausedTotalMs = 0;
+                return false;
+            }
+
+            if (pauseForResurrection)
+            {
+                if (pausedAtUtcMs == 0)
+                    pausedAtUtcMs = nowUtcMs;
+                if (pausedTotalMs + Math.Max(0L, nowUtcMs - pausedAtUtcMs) < maxPauseMs)
+                    return true;
+            }
+
+            if (pausedAtUtcMs > 0)
+            {
+                long remainingBudget = Math.Max(0L, maxPauseMs - pausedTotalMs);
+                long delta = Math.Clamp(nowUtcMs - pausedAtUtcMs, 0L, remainingBudget);
+                lootWindowEndsUtcMs += delta;
+                pausedTotalMs += delta;
+                pausedAtUtcMs = 0;
+            }
+
+            return false;
         }
 
         internal static bool ShouldSelectRestingPhase(bool anyNeedsRest, bool pullCommitActive) =>
@@ -566,6 +608,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 {
                     _inLootWindow = true;
                     _lootWindowEndsUtcMs = nowUtcMs + Math.Max(1, settings.MaxLootWindowSeconds) * 1000L;
+                    _lootWindowPausedAtUtcMs = 0;
+                    _lootWindowPausedTotalMs = 0;
                     _lootWindowHardCappedAtUtcMs = 0;
                     _hardCappedLootingNames.Clear();
                 }
@@ -577,6 +621,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             }
             if (anyInCombat)
             {
+                _lootWindowPausedAtUtcMs = 0;
+                _lootWindowPausedTotalMs = 0;
                 _lootWindowHardCappedAtUtcMs = 0;
                 _hardCappedLootingNames.Clear();
             }
@@ -584,11 +630,22 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
 
             if (_inLootWindow)
             {
+                bool pauseLootForRes = anyDead && !anyInCombat && !_inCorpseRun;
+                bool lootWindowPaused = UpdateLootWindowPause(
+                    _inLootWindow,
+                    pauseLootForRes,
+                    anyInCombat,
+                    nowUtcMs,
+                    ref _lootWindowPausedAtUtcMs,
+                    ref _lootWindowEndsUtcMs,
+                    ref _lootWindowPausedTotalMs);
                 bool anyLooting = rosterStates.Any(m => m.IsLooting);
-                bool hardCapReached = nowUtcMs >= (_lootWindowEndsUtcMs + 4000L);
-                if (anyInCombat || (!anyLooting && nowUtcMs >= _lootWindowEndsUtcMs) || hardCapReached)
+                bool hardCapReached = !lootWindowPaused && nowUtcMs >= (_lootWindowEndsUtcMs + 4000L);
+                if (anyInCombat || (!lootWindowPaused && ((!anyLooting && nowUtcMs >= _lootWindowEndsUtcMs) || hardCapReached)))
                 {
                     _inLootWindow = false;
+                    _lootWindowPausedAtUtcMs = 0;
+                    _lootWindowPausedTotalMs = 0;
                     if (hardCapReached && !anyInCombat && anyLooting)
                     {
                         _lootWindowHardCappedAtUtcMs = nowUtcMs;
@@ -837,7 +894,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
             }
 
-            // Provisioning arbitration.
+            bool pullCommitActive = SquadContext.IsActivePullCommit(nowUtcMs);
             if (anyInCombat || anyDead || _inTownRun || _migratingZone || _dungeonResetPhase != SquadDungeonResetPhase.Idle)
             {
                 if (!string.IsNullOrEmpty(_activeProvisioner))
@@ -848,7 +905,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
                 ClearProvisioning();
             }
-            else
+            else if (!pullCommitActive || !string.IsNullOrEmpty(_activeProvisioner))
             {
                 bool recentLootHardCap = _lootWindowHardCappedAtUtcMs > 0 && nowUtcMs - _lootWindowHardCappedAtUtcMs < 15000L;
                 if (!recentLootHardCap)
@@ -872,10 +929,10 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     dungeon?.EffectiveTankGuid ?? (settings.Role == SquadRole.TankLeader ? leaderLocal.Guid : 0UL),
                     lootClear,
                     anyInsideDungeon,
-                    anyInsideDungeon && leaderLocal.IsInsideDungeon && leaderLocal.HasValidMap ? leaderLocal.MapId : (uint?)null);
+                    anyInsideDungeon && leaderLocal.IsInsideDungeon && leaderLocal.HasValidMap ? leaderLocal.MapId : (uint?)null,
+                    allowNewAssignment: !pullCommitActive);
             }
 
-            bool pullCommitActive = SquadContext.IsActivePullCommit(nowUtcMs);
             SquadPhase phase;
             string pauseReason = string.Empty;
             if (IsPausedManually)
@@ -941,6 +998,7 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                     phase = SquadPhase.Looting;
                 }
                 else if (!string.IsNullOrEmpty(_activeProvisioner) &&
+                         !pullCommitActive &&
                          (_assignedDungeonItems || _assignedHealthstone || dungeon?.HasRandomPartyMembers != true))
                 {
                     phase = SquadPhase.Provisioning;
@@ -2027,7 +2085,8 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
             ulong effectiveTankGuid = 0UL,
             bool allowDungeonItems = false,
             bool anyInsideDungeon = false,
-            uint? expectedDungeonMapId = null)
+            uint? expectedDungeonMapId = null,
+            bool allowNewAssignment = true)
         {
             if (!allowFoodAndDrink && (_assignedFood || _assignedDrink))
             {
@@ -2189,6 +2248,9 @@ namespace CopilotBuddy.Bots.PartyGrind.Logic
                 }
                 }
             }
+
+            if (!allowNewAssignment)
+                return;
 
             if (isDungeonMode && allowDungeonItems)
             {
